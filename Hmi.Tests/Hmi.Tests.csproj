@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="Microsoft.Windows.Compatibility" Version="10.0.9" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hmi.Core\Hmi.Core.csproj" />
+    <ProjectReference Include="..\Hmi.Controls\Hmi.Controls.csproj" />
+    <!-- 插件端到端集成测试：验证第三方控件经 SampleWidgetModule 注册后的完整链路 -->
+    <ProjectReference Include="..\Hmi.Plugins.Sample\Hmi.Plugins.Sample.csproj" />
+    <ProjectReference Include="..\Hmi.Scripting\Hmi.Scripting.csproj" />
+    <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
+    <ProjectReference Include="..\Hmi.Engine\Hmi.Engine.csproj" />
+    <ProjectReference Include="..\Hmi.Drivers\Hmi.Drivers.csproj" />
+  </ItemGroup>
+
+</Project>

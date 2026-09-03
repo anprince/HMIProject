@@ -1,0 +1,36 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ==================== 浅色主题调色板（冷色系） ==================== -->
+
+    <!-- 全局默认字体（拉丁用 Consolas，中文回退 Microsoft YaHei） -->
+    <FontFamily x:Key="ThemeFontFamily">Consolas, Microsoft YaHei</FontFamily>
+    <FontFamily x:Key="ThemeFontFamilyMono">Consolas</FontFamily>
+
+    <!-- 三层背景：根底 → 面板 → 卡片 -->
+    <SolidColorBrush x:Key="ThemeBackground" Color="#FFF4F7FA"/>
+    <SolidColorBrush x:Key="ThemeSecondaryBackground" Color="#FFEDF2F7"/>
+    <SolidColorBrush x:Key="ThemePanelBackground" Color="#FFE4EAF1"/>
+    <SolidColorBrush x:Key="ThemeDropdownBackground" Color="#FFF7F9FC"/>
+    <SolidColorBrush x:Key="ThemeControlBackground" Color="#FFDCE5EE"/>
+    <SolidColorBrush x:Key="ThemeHoverBackground" Color="#FFCDEAF3"/>
+    <SolidColorBrush x:Key="ThemeAccentColor" Color="#FF0E9B92"/>
+    <SolidColorBrush x:Key="ThemeAccentAlt" Color="#FF2E75C9"/>
+    <SolidColorBrush x:Key="ThemeBorderColor" Color="#FFC9D6E2"/>
+    <SolidColorBrush x:Key="ThemePrimaryText" Color="#FF22303E"/>
+    <SolidColorBrush x:Key="ThemeSecondaryText" Color="#FF5A6B7C"/>
+    <SolidColorBrush x:Key="ThemeDisabledText" Color="#FF9AA7B3"/>
+    <SolidColorBrush x:Key="ThemeDropdownArrow" Color="#FF7A8A9A"/>
+    <SolidColorBrush x:Key="ThemeSeparatorColor" Color="#FFCBD5DF"/>
+    <SolidColorBrush x:Key="ThemeScrollBarThumb" Color="#FFB3C0CE"/>
+    <SolidColorBrush x:Key="ThemeDangerColor" Color="#FFC42B1C"/>
+    <SolidColorBrush x:Key="ThemeSelectedDark" Color="#FF9FD9D3"/>
+    <SolidColorBrush x:Key="ThemeInputBackground" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="ThemeCardBackground" Color="#FFF0F4F8"/>
+    <SolidColorBrush x:Key="ThemeAccentBackground" Color="#FFE3F2F5"/>
+
+    <!-- 功能色（不随主题变化） -->
+    <SolidColorBrush x:Key="ThemeSuccessColor" Color="#FF2E7D32"/>
+    <SolidColorBrush x:Key="ThemeChromeBackground" Color="#FFE4EAF1"/>
+
+</ResourceDictionary>

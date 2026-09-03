@@ -1,0 +1,34 @@
+<Window x:Class="Hmi.Studio.Views.Dialogs.HelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding Title}" Height="480" Width="700"
+        WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 帮助目录 -->
+        <ListBox Grid.Column="0" x:Name="TocList" Background="#F5F5F5"
+                 SelectionChanged="TocList_SelectionChanged" FontSize="13">
+            <ListBoxItem Content="📖 概述" Tag="overview"/>
+            <ListBoxItem Content="🖱 基础操作" Tag="basics"/>
+            <ListBoxItem Content="📐 基础图元控件" Tag="shapes"/>
+            <ListBoxItem Content="💡 指示类控件" Tag="indicators"/>
+            <ListBoxItem Content="⌨ 输入类控件" Tag="inputs"/>
+            <ListBoxItem Content="📊 数据显示控件" Tag="display"/>
+            <ListBoxItem Content="📈 图表类控件" Tag="charts"/>
+            <ListBoxItem Content="🏭 系统类控件" Tag="system"/>
+            <ListBoxItem Content="🔧 M3/M4 新功能" Tag="m3m4"/>
+            <ListBoxItem Content="⚙ 快捷键" Tag="shortcuts"/>
+            <ListBoxItem Content="ℹ 关于" Tag="about"/>
+        </ListBox>
+
+        <!-- 帮助内容 -->
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Margin="12,8,8,8">
+            <TextBlock x:Name="ContentBlock" Text="" FontSize="13"
+                       TextWrapping="Wrap" LineHeight="22"/>
+        </ScrollViewer>
+    </Grid>
+</Window>

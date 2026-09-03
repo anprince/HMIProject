@@ -1,0 +1,13 @@
+<Solution>
+  <Project Path="Hmi.Agent/Hmi.Agent.csproj" />
+  <Project Path="Hmi.Controls/Hmi.Controls.csproj" />
+  <Project Path="Hmi.Core/Hmi.Core.csproj" />
+  <Project Path="Hmi.Drivers/Hmi.Drivers.csproj" />
+  <Project Path="Hmi.Engine/Hmi.Engine.csproj" />
+  <Project Path="Hmi.Plugins.Sample/Hmi.Plugins.Sample.csproj" />
+  <Project Path="Hmi.Runtime/Hmi.Runtime.csproj" />
+  <Project Path="Hmi.Scripting/Hmi.Scripting.csproj" />
+  <Project Path="Hmi.Storage/Hmi.Storage.csproj" />
+  <Project Path="Hmi.Studio/Hmi.Studio.csproj" />
+  <Project Path="Hmi.Tests/Hmi.Tests.csproj" />
+</Solution>

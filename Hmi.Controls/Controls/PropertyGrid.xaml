@@ -1,0 +1,453 @@
+<UserControl x:Class="Hmi.Controls.PropertyGrid"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/winfx/2008"
+             xmlns:ctrl="clr-namespace:Hmi.Controls"
+             mc:Ignorable="d"
+             d:DesignHeight="400" d:DesignWidth="500">
+    <UserControl.Resources>
+        <!-- Validation ErrorTemplate -->
+        <ControlTemplate x:Key="PropertyEditorErrorTemplate">
+            <AdornedElementPlaceholder/>
+        </ControlTemplate>
+
+        <!-- PropertyEditor TextBox style -->
+        <Style x:Key="PropertyEditorTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="{DynamicResource ThemeControlBackground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderColor}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource ThemePrimaryText}"/>
+            <Setter Property="Validation.ErrorTemplate" Value="{StaticResource PropertyEditorErrorTemplate}"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderColor}"/>
+                </Trigger>
+                <Trigger Property="IsFocused" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeAccentColor}"/>
+                </Trigger>
+                <Trigger Property="Validation.HasError" Value="True">
+                    <Setter Property="BorderBrush" Value="#E74C3C"/>
+                    <Setter Property="BorderThickness" Value="2"/>
+                    <Setter Property="ToolTip"
+                            Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)[0].ErrorContent}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- CheckBox style -->
+        <Style x:Key="PropertyEditorCheckBox" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+
+        <!-- File Path Browse button -->
+        <Style x:Key="BrowseButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Background" Value="{DynamicResource ThemeControlBackground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderColor}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontFamily" Value="{DynamicResource FASolid}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Content" Value="&#xf07c;"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTip" Value="浏览..."/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource ThemeAccentColor}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeAccentColor}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Template Selector -->
+        <ctrl:PropertyEditorTemplateSelector x:Key="EditorSelector"/>
+
+        <!-- ─── Editor DataTemplates ─── -->
+
+        <DataTemplate x:Key="CollectionEditor">
+            <Button HorizontalAlignment="Stretch" Margin="4,3"
+                    Background="{DynamicResource ThemeControlBackground}"
+                    Foreground="{DynamicResource ThemeAccentColor}"
+                    BorderBrush="{DynamicResource ThemeBorderColor}"
+                    BorderThickness="1" Padding="8" Cursor="Hand"
+                    FontSize="12">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource ThemeAccentColor}"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <TextBlock>
+                    <Run Text="&#xf044; " FontFamily="{DynamicResource FASolid}"/>
+                    <Run Text="编辑..."/>
+                </TextBlock>
+            </Button>
+        </DataTemplate>
+
+        <DataTemplate x:Key="FallbackEditor">
+            <TextBox Text="{Binding Value, Mode=OneWay}" IsReadOnly="True"
+                     Style="{StaticResource PropertyEditorTextBox}"
+                     Margin="4,3" VerticalAlignment="Stretch"
+                     ToolTip="{Binding Description}"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="StringEditor">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0"
+                         Text="{Binding Value, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}"
+                         Style="{StaticResource PropertyEditorTextBox}"
+                         Margin="4,3" VerticalAlignment="Stretch"
+                         ToolTip="{Binding Description}"
+                         KeyDown="OnEditorKeyDown"/>
+                <Button Grid.Column="1" x:Name="btnBrowse"
+                        Style="{StaticResource BrowseButtonStyle}"
+                        Margin="0,3,4,3"/>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding HasBrowseButton}" Value="False">
+                    <Setter TargetName="btnBrowse" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <DataTemplate x:Key="IntEditor">
+            <TextBox
+                Text="{Binding Value, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}"
+                Style="{StaticResource PropertyEditorTextBox}"
+                Margin="4,3" VerticalAlignment="Stretch"
+                ToolTip="{Binding Description}"
+                KeyDown="OnEditorKeyDown"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="DoubleEditor">
+            <TextBox
+                Text="{Binding Value, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True, StringFormat=F3}"
+                Style="{StaticResource PropertyEditorTextBox}"
+                Margin="4,3" VerticalAlignment="Stretch"
+                ToolTip="{Binding Description}"
+                KeyDown="OnEditorKeyDown"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="PointEditor">
+            <TextBox
+                Text="{Binding Value, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}"
+                Style="{StaticResource PropertyEditorTextBox}"
+                Margin="4,3" VerticalAlignment="Stretch"
+                ToolTip="{Binding Description}"
+                KeyDown="OnEditorKeyDown"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="EnumEditor">
+            <ComboBox ItemsSource="{Binding EnumValues}"
+                      SelectedItem="{Binding Value, ValidatesOnExceptions=True}"
+                      Margin="4,3" VerticalAlignment="Stretch"
+                      ToolTip="{Binding Description}"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="StringComboEditor">
+            <ComboBox ItemsSource="{Binding EditorParams}"
+                      Text="{Binding Value, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}"
+                      IsEditable="True"
+                      Margin="4,3" VerticalAlignment="Stretch"
+                      ToolTip="{Binding Description}"
+                      PreviewKeyDown="OnComboEditorKeyDown"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="IconGlyphComboEditor">
+            <ComboBox ItemsSource="{Binding EditorParams}"
+                      SelectedValue="{Binding Value, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                      SelectedValuePath="Glyph" DisplayMemberPath="Name"
+                      IsEditable="False"
+                      Margin="4,3" VerticalAlignment="Stretch"
+                      ToolTip="{Binding Description}"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="BoolEditor">
+            <CheckBox IsChecked="{Binding Value, ValidatesOnExceptions=True}"
+                      Style="{StaticResource PropertyEditorCheckBox}"
+                      Margin="10,3" VerticalAlignment="Center"
+                      ToolTip="{Binding Description}"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ExpandableObjectEditor">
+            <ToggleButton IsChecked="{Binding IsObjectExpanded}"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Left"
+                          Background="{DynamicResource ThemeControlBackground}"
+                          Foreground="{DynamicResource ThemeSecondaryText}"
+                          BorderThickness="0" Padding="6,3" Margin="4,2" FontSize="12">
+                <ToggleButton.Style>
+                    <Style TargetType="ToggleButton">
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border Background="{TemplateBinding Background}"
+                                            CornerRadius="2" Padding="{TemplateBinding Padding}" Cursor="Hand">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="Arrow" Text="&#xf0fe;"
+                                                       FontFamily="{DynamicResource FASolid}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource ThemeSecondaryText}"
+                                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{Binding Value}"
+                                                       Foreground="{DynamicResource ThemeSecondaryText}"
+                                                       FontSize="12" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Arrow" Property="Text" Value="&#xf146;"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ToggleButton.Style>
+            </ToggleButton>
+        </DataTemplate>
+
+        <!-- ColorEditor: 色块指示器 + Popup 拾色器 -->
+        <DataTemplate x:Key="ColorEditor">
+            <Grid Margin="4,3" VerticalAlignment="Stretch">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.Resources>
+                    <ctrl:StringToBrushConverter x:Key="HexToBrush"/>
+                </Grid.Resources>
+                <!-- 色块矩形指示器 -->
+                <Rectangle x:Name="ColorSwatch" Grid.Column="0"
+                           Width="24" Height="24" RadiusX="3" RadiusY="3"
+                           HorizontalAlignment="Left"
+                           Fill="{Binding Value, Converter={StaticResource HexToBrush}}"
+                           Stroke="{DynamicResource ThemeBorderColor}" StrokeThickness="1"
+                           Cursor="Hand" ToolTip="{Binding Value}"
+                           PreviewMouseLeftButtonDown="OnColorSwatchClick"/>
+                <!-- 颜色值文本 -->
+                <TextBlock Grid.Column="1" Text="{Binding Value}" Margin="8,0,4,0"
+                           Foreground="{DynamicResource ThemeSecondaryText}"
+                           FontSize="12" VerticalAlignment="Center"/>
+                <!-- Popup 拾色器 -->
+                <Popup x:Name="ColorPopup" PlacementTarget="{Binding ElementName=ColorSwatch}"
+                       Placement="Bottom" StaysOpen="True" 
+                       PopupAnimation="Fade" AllowsTransparency="True">
+                    <Border Background="{DynamicResource ThemePanelBackground}"
+                            BorderBrush="{DynamicResource ThemeBorderColor}"
+                            BorderThickness="1" CornerRadius="4" Padding="8" Width="260">
+                        <StackPanel>
+                            <!-- 预设色板 5x6 -->
+                            <WrapPanel x:Name="ColorPalette" Margin="0,0,0,6"/>
+                            <!-- Hex 输入 -->
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Hex:" FontSize="12"
+                                           Foreground="{DynamicResource ThemeSecondaryText}"
+                                           VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox Grid.Column="1" x:Name="HexInput"
+                                         Style="{StaticResource PropertyEditorTextBox}"
+                                         FontSize="12" Padding="4,3"
+                                         KeyDown="OnHexInputKeyDown"/>
+                            </Grid>
+                            <Button Content="应用" HorizontalAlignment="Right"
+                                    Background="{DynamicResource ThemeAccentColor}"
+                                    Foreground="White" BorderThickness="0"
+                                    Padding="16,4" Cursor="Hand" FontSize="12"
+                                    Click="OnColorApplyClick"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+        </DataTemplate>
+
+        <!-- NullableEnumEditor: 带"未设置"选项的 ComboBox -->
+        <DataTemplate x:Key="NullableEnumEditor">
+            <ComboBox ItemsSource="{Binding EnumValues}"
+                      SelectedItem="{Binding Value, ValidatesOnExceptions=True}"
+                      Margin="4,3" VerticalAlignment="Stretch"
+                      ToolTip="{Binding Description}"/>
+        </DataTemplate>
+
+        <!-- DeviceSelectorEditor: 设备下拉列表（数据源来自 PropertyGrid.DeviceListSource，显示 Display、取值 Value） -->
+        <DataTemplate x:Key="DeviceSelectorEditor">
+            <ComboBox ItemsSource="{Binding Path=DeviceListSource, RelativeSource={RelativeSource AncestorType=ctrl:PropertyGrid}}"
+                      SelectedValue="{Binding Value, ValidatesOnExceptions=True}"
+                      SelectedValuePath="Value" DisplayMemberPath="Display"
+                      IsEditable="False" Margin="4,3" VerticalAlignment="Stretch"
+                      ToolTip="{Binding Description}"/>
+        </DataTemplate>
+
+        <!-- ScreenSelectorEditor: 目标画面下拉列表（数据源来自 PropertyGrid.ScreenListSource） -->
+        <DataTemplate x:Key="ScreenSelectorEditor">
+            <ComboBox ItemsSource="{Binding Path=ScreenListSource, RelativeSource={RelativeSource AncestorType=ctrl:PropertyGrid}}"
+                      SelectedValue="{Binding Value, ValidatesOnExceptions=True}"
+                      SelectedValuePath="Id" DisplayMemberPath="DisplayName"
+                      IsEditable="False" Margin="4,3" VerticalAlignment="Stretch"
+                      ToolTip="{Binding Description}"/>
+        </DataTemplate>
+
+        <!-- TagSelectorEditor: 绑定变量下拉（数据源来自 PropertyGrid.TagListSource，TagItem 列表）。
+             显示 FullName（分组.变量名），SelectedValue 绑定 FullName 实现显示/存储统一。
+             可输入文本实时过滤（仅下拉搜索），只能选择已有 Tag，不允许提交列表外新值。
+             过滤由代码自管理（PreviewKeyUp 赋过滤后的 ItemsSource），因此禁用 ComboBox 原生 TextSearch 以避免干扰 -->
+        <DataTemplate x:Key="TagSelectorEditor">
+            <ComboBox ItemsSource="{Binding Path=TagListSource, RelativeSource={RelativeSource AncestorType=ctrl:PropertyGrid}}"
+                      DisplayMemberPath="FullName"
+                      SelectedValuePath="FullName"
+                      SelectedValue="{Binding Value, Mode=TwoWay, ValidatesOnExceptions=True}"
+                      IsEditable="True" StaysOpenOnEdit="True"
+                      Margin="4,3" VerticalAlignment="Stretch"
+                      ToolTip="{Binding Description}"
+                      PreviewKeyUp="OnTagSelectorKeyUp"
+                      SelectionChanged="OnTagSelectorSelectionChanged"
+                      PreviewKeyDown="OnTagSelectorKeyDown"
+                      LostFocus="OnTagSelectorLostFocus"
+                      DropDownClosed="OnTagSelectorDropDownClosed"/>
+        </DataTemplate>
+
+        <!-- TagPickerEditor: 变量(Tag)选择——只读输入框 + 放大镜按钮，点击弹出搜索选择窗口（由宿主层处理） -->
+        <DataTemplate x:Key="TagPickerEditor">
+            <DockPanel Margin="4,3" VerticalAlignment="Stretch">
+                <Button DockPanel.Dock="Right" Width="26" Margin="3,0,0,0"
+                        Click="OnTagPickerButtonClick" Cursor="Hand"
+                        ToolTip="{Binding Description}"
+                        Style="{StaticResource BrowseButtonStyle}">
+                    <TextBlock Text="&#xf002;" FontFamily="{DynamicResource FASolid}" FontSize="12"
+                               VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                </Button>
+                <TextBox Text="{Binding Value, Mode=OneWay}"
+                         IsReadOnly="True" VerticalContentAlignment="Center"
+                         ToolTip="{Binding Description}"
+                         Style="{StaticResource PropertyEditorTextBox}"/>
+            </DockPanel>
+        </DataTemplate>
+
+        <!-- PropertyRow template -->
+        <DataTemplate x:Key="PropertyRowTemplate">
+            <Border x:Name="RowBorder"
+                    Background="{DynamicResource ThemePanelBackground}"
+                    BorderBrush="{DynamicResource ThemeBorderColor}"
+                    BorderThickness="0,0,0,1" Padding="0"
+                    Visibility="{Binding RowVisibility}"
+                    MouseLeftButtonDown="OnRowMouseDown">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="180"/>
+                        <ColumnDefinition Width="3"/>
+                        <ColumnDefinition Width="*" MinWidth="100"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Label -->
+                    <Border x:Name="LabelCell" Grid.Column="0"
+                            Padding="{Binding LabelPadding}" Background="Transparent"
+                            ToolTip="{Binding Description}" VerticalAlignment="Stretch">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   Foreground="{DynamicResource ThemeSecondaryText}"
+                                   FontSize="13" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </Border>
+
+                    <!-- Splitter -->
+                    <Border x:Name="SplitterCell" Grid.Column="1"
+                            Background="{DynamicResource ThemeBorderColor}"/>
+
+                    <!-- Editor -->
+                    <ContentControl Grid.Column="2" Content="{Binding}"
+                                    VerticalAlignment="Stretch" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                    ContentTemplateSelector="{StaticResource EditorSelector}"/>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsEvenRow}" Value="False">
+                    <Setter TargetName="RowBorder" Property="Background"
+                            Value="{DynamicResource ThemeControlBackground}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ShowLabels, RelativeSource={RelativeSource AncestorType=ctrl:PropertyGrid}}" Value="False">
+                    <Setter TargetName="LabelCell" Property="Visibility" Value="Collapsed"/>
+                    <Setter TargetName="SplitterCell" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- Category group header template -->
+        <DataTemplate x:Key="CategoryHeaderTemplate">
+            <Border Background="{DynamicResource ThemeControlBackground}"
+                    Padding="10,5" Margin="0,8,0,2" CornerRadius="2">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xf07b;" FontFamily="{DynamicResource FASolid}"
+                               FontSize="12" Foreground="{DynamicResource ThemeAccentColor}"
+                               VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold"
+                               Foreground="{DynamicResource ThemeAccentColor}" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid PreviewMouseLeftButtonDown="OnPropertyGridMouseDown"
+          PreviewLostKeyboardFocus="OnPropertyGridPreviewLostKeyboardFocus">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" x:Name="PropertyScrollViewer"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      PreviewMouseWheel="OnPropertyScrollViewerPreviewMouseWheel"
+                      Background="{DynamicResource ThemeSecondaryBackground}">
+            <ItemsControl x:Name="PropertyItemsControl"
+                          ItemTemplate="{StaticResource PropertyRowTemplate}"
+                          BorderThickness="1"
+                          BorderBrush="{DynamicResource ThemeBorderColor}"
+                          ButtonBase.Click="OnBrowseButtonClick"
+                          GotFocus="OnEditorGotFocus">
+                <ItemsControl.GroupStyle>
+                    <GroupStyle HeaderTemplate="{StaticResource CategoryHeaderTemplate}"/>
+                </ItemsControl.GroupStyle>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Description bar -->
+        <Border x:Name="DescriptionBar" Grid.Row="1"
+                Background="{DynamicResource ThemePanelBackground}"
+                BorderBrush="{DynamicResource ThemeBorderColor}" BorderThickness="0,2,0,0" Padding="0"
+                Visibility="{Binding ShowDescriptionBar, RelativeSource={RelativeSource AncestorType=ctrl:PropertyGrid}, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Visible}">
+            <Grid Margin="10,6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,3">
+                    <TextBlock Text="&#xf05a;" FontFamily="{DynamicResource FASolid}"
+                               FontSize="11" Foreground="{DynamicResource ThemeAccentColor}"
+                               VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBlock Text="说明" FontSize="11" FontWeight="SemiBold"
+                               Foreground="{DynamicResource ThemeDisabledText}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock Grid.Row="1" x:Name="DescriptionText"
+                           Foreground="{DynamicResource ThemeSecondaryText}" FontSize="12"
+                           TextWrapping="Wrap" VerticalAlignment="Top" Text=""/>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

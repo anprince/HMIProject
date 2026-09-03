@@ -1,0 +1,875 @@
+<Window x:Class="Hmi.Studio.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:ctrl="clr-namespace:Hmi.Controls;assembly=Hmi.Controls"
+        xmlns:vm="clr-namespace:Hmi.Studio.ViewModels"
+        xmlns:v="clr-namespace:Hmi.Studio.Views"
+        xmlns:avalonDock="clr-namespace:AvalonDock;assembly=AvalonDock"
+        xmlns:avalonDockControls="clr-namespace:AvalonDock.Controls;assembly=AvalonDock"
+        xmlns:avalonDockLayout="clr-namespace:AvalonDock.Layout;assembly=AvalonDock"
+        xmlns:avalonDockThemes="clr-namespace:AvalonDock.Themes;assembly=AvalonDock.Themes.VS2013"
+        Title="{Binding Title}" Height="720" Width="1280"
+        WindowStyle="None" AllowsTransparency="False"
+        Icon="pack://application:,,,/Assets/AppIcon.ico"
+        ResizeMode="CanResize" WindowState="Normal"
+        Background="{DynamicResource ThemeBackground}"
+        FontFamily="{DynamicResource ThemeFontFamily}"
+        WindowStartupLocation="CenterScreen"
+        StateChanged="Window_StateChanged"
+        Closing="Window_Closing">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome GlassFrameThickness="0" ResizeBorderThickness="5"
+                            CaptionHeight="0" CornerRadius="0"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <!-- ═══════ 标题栏按钮样式 ═══════ -->
+
+        <!-- 最小化按钮 -->
+        <Style x:Key="MinimizeButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeSecondaryText}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <TextBlock Text="&#xf2d1;" FontFamily="{DynamicResource FASolid}"
+                                       FontSize="12" Foreground="{TemplateBinding Foreground}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource ThemeHoverBackground}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 最大化/还原按钮 -->
+        <Style x:Key="MaximizeButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeSecondaryText}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock x:Name="iconMax" Text="&#xf2d0;" FontFamily="{DynamicResource FASolid}"
+                                           FontSize="12" Foreground="{TemplateBinding Foreground}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="iconRestore" Text="&#xf2d2;" FontFamily="{DynamicResource FASolid}"
+                                           FontSize="12" Foreground="{TemplateBinding Foreground}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource ThemeHoverBackground}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 关闭按钮 -->
+        <Style x:Key="CloseButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeSecondaryText}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <TextBlock Text="&#xf00d;" FontFamily="{DynamicResource FASolid}"
+                                       FontSize="14" Foreground="{TemplateBinding Foreground}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource ThemeDangerColor}"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 标题栏普通按钮样式 -->
+        <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeSecondaryText}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontFamily" Value="{DynamicResource FASolid}"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="34"/>
+            <RowDefinition Height="1"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="22"/>
+        </Grid.RowDefinitions>
+
+        <!-- ═══════ 标题栏 ═══════ -->
+        <Grid Grid.Row="0" Background="{DynamicResource ThemeBackground}"
+              MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 应用标题 -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,6,0">
+                <Image Source="pack://application:,,,/Assets/AppIcon.png" Width="16" Height="16"
+                       Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"
+                       IsHitTestVisible="False"/>
+                <TextBlock Text="{Binding Title}" FontSize="12" VerticalAlignment="Center"
+                           Foreground="{DynamicResource ThemeSecondaryText}"/>
+            </StackPanel>
+
+            <!-- 文件下拉 -->
+            <Grid Grid.Column="1">
+                <ToggleButton x:Name="btnFile" Content="文件" FontSize="12"
+                              Foreground="{DynamicResource ThemeSecondaryText}"
+                              Background="Transparent" BorderThickness="0" Padding="8,4"
+                              IsChecked="{Binding IsOpen, ElementName=popupFile, Mode=TwoWay}" Cursor="Hand">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton">
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+                <Popup x:Name="popupFile" PlacementTarget="{Binding ElementName=btnFile}"
+                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource ThemeDropdownBackground}"
+                            BorderBrush="{DynamicResource ThemeBorderColor}" BorderThickness="1" MinWidth="180">
+                        <StackPanel>
+                            <MenuItem Header="新建(_N)" Command="{Binding NewProjectCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="打开(_O)" Command="{Binding OpenProjectCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="保存(_S)" Command="{Binding SaveProjectCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="另存为(_A)" Command="{Binding SaveProjectAsCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="退出(_X)" Click="BtnClose_Click"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+
+            <!-- 编辑下拉 -->
+            <Grid Grid.Column="2">
+                <ToggleButton x:Name="btnEdit" Content="编辑" FontSize="12"
+                              Foreground="{DynamicResource ThemeSecondaryText}"
+                              Background="Transparent" BorderThickness="0" Padding="8,4"
+                              IsChecked="{Binding IsOpen, ElementName=popupEdit, Mode=TwoWay}" Cursor="Hand">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton">
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+                <Popup x:Name="popupEdit" PlacementTarget="{Binding ElementName=btnEdit}"
+                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource ThemeDropdownBackground}"
+                            BorderBrush="{DynamicResource ThemeBorderColor}" BorderThickness="1" MinWidth="200">
+                        <StackPanel>
+                            <MenuItem Header="撤销(_U)" Command="{Binding UndoCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="重做(_R)" Command="{Binding RedoCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="复制(_C)" Command="{Binding CopyWidgetsCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="粘贴(_P)" Command="{Binding PasteWidgetsCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="删除(_D)" Command="{Binding DeleteWidgetCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="全选(_A)" Command="{Binding SelectAllCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="对齐(_G)" Click="ClosePopup">
+                                <MenuItem Header="左对齐" Command="{Binding AlignLeftCommand}"/>
+                                <MenuItem Header="右对齐" Command="{Binding AlignRightCommand}"/>
+                                <MenuItem Header="上对齐" Command="{Binding AlignTopCommand}"/>
+                                <MenuItem Header="下对齐" Command="{Binding AlignBottomCommand}"/>
+                                <MenuItem Header="水平居中" Command="{Binding AlignCenterHCommand}"/>
+                                <MenuItem Header="垂直居中" Command="{Binding AlignCenterVCommand}"/>
+                                <Separator/>
+                                <MenuItem Header="水平分布" Command="{Binding DistributeHCommand}"/>
+                                <MenuItem Header="垂直分布" Command="{Binding DistributeVCommand}"/>
+                            </MenuItem>
+                            <MenuItem Header="层级(_L)" Click="ClosePopup">
+                                <MenuItem Header="置顶" Command="{Binding BringToFrontCommand}"/>
+                                <MenuItem Header="置底" Command="{Binding SendToBackCommand}"/>
+                                <MenuItem Header="上移一层" Command="{Binding BringForwardCommand}"/>
+                                <MenuItem Header="下移一层" Command="{Binding SendBackwardCommand}"/>
+                            </MenuItem>
+                            <Separator/>
+                            <MenuItem Header="锁定" Command="{Binding LockSelectedCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="解锁" Command="{Binding UnlockSelectedCommand}" Click="ClosePopup"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+
+            <!-- 工程下拉 -->
+            <Grid Grid.Column="3">
+                <ToggleButton x:Name="btnProject" Content="工程" FontSize="12"
+                              Foreground="{DynamicResource ThemeSecondaryText}"
+                              Background="Transparent" BorderThickness="0" Padding="8,4"
+                              IsChecked="{Binding IsOpen, ElementName=popupProject, Mode=TwoWay}" Cursor="Hand">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton">
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+                <Popup x:Name="popupProject" PlacementTarget="{Binding ElementName=btnProject}"
+                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource ThemeDropdownBackground}"
+                            BorderBrush="{DynamicResource ThemeBorderColor}" BorderThickness="1" MinWidth="200">
+                        <StackPanel>
+                            <MenuItem Header="变量表(_T)" Command="{Binding OpenTagTableCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="设备配置(_D)" Command="{Binding OpenDeviceConfigCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="画面管理(_S)" Command="{Binding OpenScreenManagerCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="方案列表(_P)" Command="{Binding OpenSolutionListCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="配方管理(_R)" Command="{Binding OpenRecipeManagerCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="报警定义(_A)" Command="{Binding OpenAlarmEditorCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="翻译管理(_L)" Command="{Binding OpenTranslationManagerCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="脚本编辑(_H)" Click="Menu_ScriptEditor_Click"/>
+                            <Separator/>
+                            <MenuItem Header="模拟场景(_M)" Command="{Binding OpenSimSceneCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="MODBUS Pro 设置(_P)" Command="{Binding OpenModbusProSettingsCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="系统设置(_S)" Command="{Binding OpenSystemSettingsCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="导入变量(_V)" Command="{Binding ImportTagsCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="导出变量(_X)" Command="{Binding ExportTagsCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="测试运行(_F5)" Command="{Binding TestRunCommand}" Click="ClosePopup"
+                                      InputGestureText="F5"/>
+                            <Separator/>
+                            <MenuItem Header="工程检查(_C)" Command="{Binding CheckProjectCommand}" Click="ClosePopup"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+
+            <!-- 帮助下拉 -->
+            <Grid Grid.Column="4">
+                <ToggleButton x:Name="btnHelp" Content="帮助" FontSize="12"
+                              Foreground="{DynamicResource ThemeSecondaryText}"
+                              Background="Transparent" BorderThickness="0" Padding="8,4"
+                              IsChecked="{Binding IsOpen, ElementName=popupHelp, Mode=TwoWay}" Cursor="Hand">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton">
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+                <Popup x:Name="popupHelp" PlacementTarget="{Binding ElementName=btnHelp}"
+                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource ThemeDropdownBackground}"
+                            BorderBrush="{DynamicResource ThemeBorderColor}" BorderThickness="1" MinWidth="160">
+                        <StackPanel>
+                            <MenuItem Header="帮助(_F1)" Command="{Binding OpenHelpCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="检查更新(_U)" Command="{Binding CheckUpdateCommand}" Click="ClosePopup"/>
+                            <Separator/>
+                            <MenuItem Header="关于(_A)" Command="{Binding OpenAboutCommand}" Click="ClosePopup"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+
+            <!-- 窗口下拉 -->
+            <Grid Grid.Column="5">
+                <ToggleButton x:Name="btnWindow" Content="窗口" FontSize="12"
+                              Foreground="{DynamicResource ThemeSecondaryText}"
+                              Background="Transparent" BorderThickness="0" Padding="8,4"
+                              IsChecked="{Binding IsOpen, ElementName=popupWindow, Mode=TwoWay}" Cursor="Hand">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton">
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+                <Popup x:Name="popupWindow" PlacementTarget="{Binding ElementName=btnWindow}"
+                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource ThemeDropdownBackground}"
+                            BorderBrush="{DynamicResource ThemeBorderColor}" BorderThickness="1" MinWidth="180">
+                        <StackPanel x:Name="WindowMenuPanel">
+                            <MenuItem Header="AI Agent 面板(_A)" Click="MenuShowAgent_Click"/>
+                            <!-- 插件面板菜单入口（由 MainWindow 构造时动态注入） -->
+                            <Separator x:Name="WindowMenuPluginSeparator" Visibility="Collapsed"/>
+                            <Separator/>
+                            <MenuItem Header="保存布局(_L)" Click="MenuSaveLayout_Click"/>
+                            <Separator/>
+                            <MenuItem Header="恢复默认布局(_D)" Click="MenuResetLayout_Click"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+
+            <!-- 弹性空白区（可拖拽） -->
+            <!-- Column 6: Width="*" -->
+
+            <!-- 主题切换 + 窗口控制按钮 -->
+            <StackPanel Grid.Column="7" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- 画板深浅开关：勾选=浅色画板，取消=深色画板（仅影响设计画布衬底，不改变画面纸 WYSIWYG） -->
+                <ToggleButton Width="36" Height="32" FontSize="14"
+                              ToolTip="画板深浅（勾选=浅色，取消=深色）"
+                              IsChecked="{Binding IsLightBoard}"
+                              Cursor="Hand">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton">
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ThemeSecondaryText}"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="{TemplateBinding Background}"
+                                                CornerRadius="4" Padding="6">
+                                            <TextBlock Text="&#xf042;" FontFamily="{DynamicResource FASolid}"
+                                                       FontSize="14" Foreground="{TemplateBinding Foreground}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource ThemeHoverBackground}"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource ThemeAccentColor}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+                <Button Style="{StaticResource TitleBarButtonStyle}"
+                        Width="36" Height="32" FontSize="14"
+                        ToolTip="测试运行 (F5)"
+                        Command="{Binding TestRunCommand}">
+                    <TextBlock Text="&#xf04b;" FontFamily="{DynamicResource FASolid}" FontSize="14"/>
+                </Button>
+                <Button x:Name="btnAgent" Style="{StaticResource TitleBarButtonStyle}"
+                        Width="36" Height="32" FontSize="14"
+                        ToolTip="打开 AI Agent 面板" Click="BtnAgent_Click">
+                    <TextBlock Text="&#xf544;" FontFamily="{DynamicResource FASolid}" FontSize="14"/>
+                </Button>
+                <Button x:Name="btnThemeToggle" Style="{StaticResource TitleBarButtonStyle}"
+                        Width="36" Height="32" FontSize="14"
+                        ToolTip="切换深色/浅色主题" Click="ThemeToggle_Click">
+                    <TextBlock x:Name="tbThemeIcon" Text="&#xf186;" FontFamily="{DynamicResource FASolid}" FontSize="14"/>
+                </Button>
+                <Button Style="{StaticResource MinimizeButtonStyle}" Click="BtnMinimize_Click"/>
+                <Button x:Name="btnMaximize" Style="{StaticResource MaximizeButtonStyle}" Click="BtnMaximize_Click"/>
+                <Button Style="{StaticResource CloseButtonStyle}" Click="BtnClose_Click"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- ═══════ 标题栏分隔线 ═══════ -->
+        <Border Grid.Row="1" Background="{DynamicResource ThemeAccentColor}"/>
+
+            <!-- ═══════ AvalonDock 停靠布局 ═══════ -->
+        <avalonDock:DockingManager x:Name="DockManager" Grid.Row="2"
+                                   Background="{DynamicResource ThemeBackground}">
+            <avalonDock:DockingManager.Resources>
+                <!-- 覆盖 VS2013 主题的锚定面板边框线，消除侧边栏外圈"框框" -->
+                <Style TargetType="{x:Type avalonDockControls:LayoutAnchorablePaneControl}">
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="BorderBrush" Value="Transparent"/>
+                </Style>
+            </avalonDock:DockingManager.Resources>
+            <avalonDockLayout:LayoutRoot>
+                <avalonDockLayout:LayoutPanel Orientation="Vertical">
+
+                    <!-- 上部分：左侧 + 中央 + 右侧 -->
+                    <avalonDockLayout:LayoutPanel Orientation="Horizontal">
+
+                        <!-- 左侧面板：工程树 + 工具箱 -->
+                        <avalonDockLayout:LayoutAnchorablePaneGroup DockWidth="200" Orientation="Vertical">
+                            <avalonDockLayout:LayoutAnchorablePane>
+                                <avalonDockLayout:LayoutAnchorable ContentId="ProjectTree" Title="工程树" CanHide="True">
+                                    <TreeView Background="{DynamicResource ThemePanelBackground}"
+                                              ItemsSource="{Binding ProjectTree.Nodes}"
+                                              ScrollViewer.CanContentScroll="False"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              SelectedItemChanged="ProjectTree_SelectedItemChanged"
+                                              MouseDoubleClick="ProjectTree_MouseDoubleClick"
+                                              ContextMenuOpening="TreeView_ContextMenuOpening">
+                                        <TreeView.ContextMenu>
+                                            <ContextMenu>
+                                                <!-- 画面节点 -->
+                                                <MenuItem Header="新建窗口" Click="Menu_NewScreen_Click"/>
+                                                <MenuItem Header="属性" Click="Menu_ScreenProperty_Click"/>
+                                                <Separator x:Name="ctxScreenSep1"/>
+                                                <MenuItem Header="设为起始" Click="Menu_SetStartScreen_Click"/>
+                                                <MenuItem Header="复制窗口" Click="Menu_DuplicateScreen_Click"/>
+                                                <MenuItem Header="删除窗口" Click="Menu_DeleteScreen_Click"/>
+                                                <Separator x:Name="ctxScreenSep2"/>
+                                                <MenuItem Header="上移" Click="Menu_MoveUp_Click"/>
+                                                <MenuItem Header="下移" Click="Menu_MoveDown_Click"/>
+                                                <Separator x:Name="ctxWidgetSep"/>
+                                                <MenuItem Header="复制控件" Click="Menu_CopyTreeWidget_Click"/>
+                                                <MenuItem Header="删除控件" Click="Menu_DeleteTreeWidget_Click"/>
+                                                <!-- 设备节点 -->
+                                                <Separator x:Name="ctxDeviceSep"/>
+                                                <MenuItem Header="新建设备" Click="Menu_AddDevice_Click"/>
+                                                <MenuItem Header="复制设备" Click="Menu_DuplicateDevice_Click"/>
+                                                <MenuItem Header="删除设备" Click="Menu_DeleteDevice_Click"/>
+                                                <!-- 变量节点 -->
+                                                <Separator x:Name="ctxTagGroupSep"/>
+                                                <MenuItem Header="新建变量分组" Click="Menu_AddTagGroup_Click"/>
+                                                <MenuItem Header="复制变量分组" Click="Menu_DuplicateTagGroup_Click"/>
+                                                <MenuItem Header="删除变量分组" Click="Menu_DeleteTagGroup_Click"/>
+                                                <Separator x:Name="ctxTagSep"/>
+                                                <MenuItem Header="新建变量" Click="Menu_AddTag_Click"/>
+                                                <MenuItem Header="复制变量" Click="Menu_DuplicateTag_Click"/>
+                                                <MenuItem Header="删除变量" Click="Menu_DeleteTag_Click"/>
+                                                <!-- 报警节点 -->
+                                                <Separator x:Name="ctxAlarmGroupSep"/>
+                                                <MenuItem Header="新建报警分组" Click="Menu_AddAlarmGroup_Click"/>
+                                                <MenuItem Header="复制报警分组" Click="Menu_DuplicateAlarmGroup_Click"/>
+                                                <MenuItem Header="删除报警分组" Click="Menu_DeleteAlarmGroup_Click"/>
+                                                <Separator x:Name="ctxAlarmSep"/>
+                                                <MenuItem Header="新建报警" Click="Menu_AddAlarm_Click"/>
+                                                <MenuItem Header="复制报警" Click="Menu_DuplicateAlarm_Click"/>
+                                                <MenuItem Header="删除报警" Click="Menu_DeleteAlarm_Click"/>
+                                            </ContextMenu>
+                                        </TreeView.ContextMenu>
+                                        <TreeView.ItemTemplate>
+                                            <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="&#xf071;" FontFamily="{DynamicResource FASolid}"
+                                                               FontSize="12" Margin="2,2,4,2"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="#FFC107"
+                                                               IsHitTestVisible="False"
+                                                               ToolTip="控件超出画面边界">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsOutOfBounds}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding Name}" FontSize="12" Margin="2"
+                                                               Foreground="{DynamicResource ThemePrimaryText}"/>
+                                                </StackPanel>
+                                            </HierarchicalDataTemplate>
+                                        </TreeView.ItemTemplate>
+                                    </TreeView>
+                                </avalonDockLayout:LayoutAnchorable>
+                                <avalonDockLayout:LayoutAnchorable ContentId="Toolbox" Title="工具箱" CanHide="True">
+                                    <Grid Background="{DynamicResource ThemePanelBackground}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+                                        <!-- 搜索过滤框 -->
+                                        <Grid Grid.Row="0" Margin="4,4,4,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0">
+                                                <TextBox x:Name="ToolboxFilterBox"
+                                                         Text="{Binding Toolbox.FilterText, UpdateSourceTrigger=PropertyChanged}"
+                                                         Background="{DynamicResource ThemeControlBackground}"
+                                                         Foreground="{DynamicResource ThemePrimaryText}"
+                                                         BorderBrush="{DynamicResource ThemeBorderColor}"
+                                                         BorderThickness="1"
+                                                         FontSize="12" Padding="6,3"
+                                                         VerticalContentAlignment="Center"
+                                                         CaretBrush="{DynamicResource ThemePrimaryText}"/>
+                                                <TextBlock Text="搜索控件..."
+                                                           FontSize="12" Margin="8,0"
+                                                           Foreground="{DynamicResource ThemeSecondaryText}"
+                                                           VerticalAlignment="Center"
+                                                           IsHitTestVisible="False">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Style.Triggers>
+                                                                <MultiDataTrigger>
+                                                                    <MultiDataTrigger.Conditions>
+                                                                        <Condition Binding="{Binding Text, ElementName=ToolboxFilterBox}" Value=""/>
+                                                                        <Condition Binding="{Binding IsKeyboardFocused, ElementName=ToolboxFilterBox}" Value="False"/>
+                                                                    </MultiDataTrigger.Conditions>
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                </MultiDataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Grid>
+                                            <TextBlock Grid.Column="1" Text="{Binding Toolbox.ResultCountText}"
+                                                       FontSize="10" Margin="6,0,0,0"
+                                                       Foreground="{DynamicResource ThemeSecondaryText}"
+                                                       VerticalAlignment="Center"/>
+                                        </Grid>
+                                        <TreeView Grid.Row="1"
+                                                  Background="{DynamicResource ThemePanelBackground}"
+                                                  ItemsSource="{Binding Toolbox.Categories}"
+                                                  ScrollViewer.CanContentScroll="False"
+                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                  PreviewMouseLeftButtonDown="Toolbox_MouseDown"
+                                                  MouseMove="Toolbox_MouseMove">
+                                            <TreeView.ItemContainerStyle>
+                                                <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                                                    <Setter Property="IsExpanded" Value="True"/>
+                                                    <Setter Property="BorderThickness" Value="0"/>
+                                                </Style>
+                                            </TreeView.ItemContainerStyle>
+                                            <TreeView.Resources>
+                                                <!-- 分类模板（父节点） -->
+                                                <HierarchicalDataTemplate DataType="{x:Type vm:ToolboxCategory}"
+                                                                          ItemsSource="{Binding Items}">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="12"
+                                                               Margin="2,6,0,2"
+                                                               Foreground="{DynamicResource ThemeSecondaryText}"/>
+                                                </HierarchicalDataTemplate>
+                                                <!-- 控件模板（叶子节点） -->
+                                                <DataTemplate DataType="{x:Type ctrl:WidgetSchema}">
+                                                    <StackPanel Orientation="Horizontal" Margin="4,3">
+                                                        <TextBlock Text="{Binding IconGlyphUnicode}"
+                                                                   FontFamily="{DynamicResource FASolid}"
+                                                                   FontSize="13" Width="20"
+                                                                   Foreground="{DynamicResource ThemeAccentColor}"
+                                                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                        <TextBlock Text="{Binding DisplayName}" FontSize="12"
+                                                                   Foreground="{DynamicResource ThemePrimaryText}"
+                                                                   VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </TreeView.Resources>
+                                        </TreeView>
+                                    </Grid>
+                                </avalonDockLayout:LayoutAnchorable>
+                            </avalonDockLayout:LayoutAnchorablePane>
+                        </avalonDockLayout:LayoutAnchorablePaneGroup>
+
+                        <!-- 中央：设计画布（作为文档） -->
+                        <avalonDockLayout:LayoutDocumentPaneGroup>
+                            <avalonDockLayout:LayoutDocumentPane>
+                                <avalonDockLayout:LayoutDocument ContentId="DesignCanvas" Title="设计画面">
+                                    <Grid>
+                                        <ScrollViewer x:Name="CanvasScroller"
+                                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                                      PreviewMouseWheel="CanvasScroller_PreviewMouseWheel"
+                                                      Padding="0">
+                                            <!-- 画板容器：深色画板衬底 + 细边框，四周留边距形成设计器画板效果 -->
+                                            <Border x:Name="BoardContainer"
+                                                    Margin="16" Padding="16"
+                                                    Background="{DynamicResource ThemePanelBackground}"
+                                                    BorderBrush="{DynamicResource ThemeBorderColor}"
+                                                    BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="{DynamicResource ThemePanelBackground}"/>
+                                                        <Style.Triggers>
+                                                            <!-- 画板深浅开关：IsChecked=false 时切为浅色画板 -->
+                                                            <DataTrigger Binding="{Binding IsLightBoard}" Value="True">
+                                                                <Setter Property="Background" Value="#FFE8EEF5"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Grid>
+                                                    <Grid.LayoutTransform>
+                                                        <ScaleTransform ScaleX="{Binding ZoomLevel}" ScaleY="{Binding ZoomLevel}"/>
+                                                    </Grid.LayoutTransform>
+                                                    <Canvas x:Name="DesignCanvas" Width="1024" Height="768"
+                                                            Background="{DynamicResource ThemeSecondaryBackground}"
+                                                            TextElement.FontFamily="{DynamicResource ThemeFontFamily}"
+                                                            MouseLeftButtonDown="Canvas_MouseDown"
+                                                            MouseMove="Canvas_MouseMove"
+                                                            MouseLeftButtonUp="Canvas_MouseUp"
+                                                            AllowDrop="True" Drop="Canvas_Drop"
+                                                            DragOver="Canvas_DragOver"
+                                                            PreviewMouseRightButtonDown="Canvas_PreviewMouseRightButtonDown">
+                                                        <Canvas.ContextMenu>
+                                                            <ContextMenu Name="CanvasEmptyContextMenu">
+                                                                <MenuItem Header="全选(_A)" Command="{Binding SelectAllCommand}" InputGestureText="Ctrl+A"/>
+                                                                <MenuItem Header="粘贴(_P)" Command="{Binding PasteWidgetsCommand}" InputGestureText="Ctrl+V"/>
+                                                                <Separator/>
+                                                                <MenuItem Header="放大" InputGestureText="Ctrl+滚轮"/>
+                                                                <MenuItem Header="缩小" InputGestureText="Ctrl+滚轮"/>
+                                                                <MenuItem Header="重置缩放(100%)" InputGestureText="Ctrl+0"/>
+                                                            </ContextMenu>
+                                                        </Canvas.ContextMenu>
+                                                    </Canvas>
+                                                    <Canvas x:Name="AdornerCanvas" Width="1024" Height="768"
+                                                            IsHitTestVisible="False" Background="Transparent"/>
+                                                </Grid>
+                                            </Border>
+                                        </ScrollViewer>
+                                        <!-- 无工程时的居中欢迎提示 -->
+                                        <TextBlock Text="请新建或打开工程" FontSize="28"
+                                                   Foreground="{DynamicResource ThemeDisabledText}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   IsHitTestVisible="False">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsProjectLoaded}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </avalonDockLayout:LayoutDocument>
+                            </avalonDockLayout:LayoutDocumentPane>
+                        </avalonDockLayout:LayoutDocumentPaneGroup>
+
+                        <!-- 右侧面板：属性 + 变量绑定 -->
+                        <avalonDockLayout:LayoutAnchorablePaneGroup DockWidth="260" Orientation="Vertical">
+                            <avalonDockLayout:LayoutAnchorablePane>
+                                <avalonDockLayout:LayoutAnchorable ContentId="PropertyPanel" Title="属性" CanHide="True">
+                                    <Grid Background="{DynamicResource ThemeSecondaryBackground}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="{Binding PropertyPanel.WidgetTypeName}" FontWeight="Bold"
+                                                   Margin="4" Foreground="{DynamicResource ThemePrimaryText}"/>
+                                        <TextBlock Grid.Row="1" Text="{Binding PropertyPanel.WidgetTitle}" Margin="4,0,4,4"
+                                                   Foreground="{DynamicResource ThemeSecondaryText}"/>
+                                        <!-- 属性搜索过滤框 -->
+                                        <Grid Grid.Row="2" Margin="4,0,4,4">
+                                            <TextBox x:Name="PropertyFilterBox"
+                                                     Text="{Binding PropertyPanel.FilterText, UpdateSourceTrigger=PropertyChanged}"
+                                                     Background="{DynamicResource ThemeControlBackground}"
+                                                     Foreground="{DynamicResource ThemePrimaryText}"
+                                                     BorderBrush="{DynamicResource ThemeBorderColor}"
+                                                     BorderThickness="1"
+                                                     FontSize="12" Padding="6,3"
+                                                     VerticalContentAlignment="Center"
+                                                     CaretBrush="{DynamicResource ThemePrimaryText}"/>
+                                            <TextBlock Text="搜索属性..."
+                                                       FontSize="12" Margin="8,0"
+                                                       Foreground="{DynamicResource ThemeSecondaryText}"
+                                                       VerticalAlignment="Center"
+                                                       IsHitTestVisible="False">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding Text, ElementName=PropertyFilterBox}" Value=""/>
+                                                                    <Condition Binding="{Binding IsKeyboardFocused, ElementName=PropertyFilterBox}" Value="False"/>
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <ctrl:PropertyGrid Grid.Row="3" x:Name="PropertyGridControl"
+                                                           TargetObject="{Binding PropertyPanel.CurrentWidget}"
+                                                           Schema="{Binding PropertyPanel.CurrentSchema}"
+                                                           RefreshTrigger="{Binding PropertyPanel.RefreshCounter}"
+                                                           FilterText="{Binding PropertyPanel.FilterText}"
+                                                           DeviceListSource="{Binding DeviceIds}"
+                                                           ScreenListSource="{Binding ScreenDisplayItems}"
+                                                           TagListSource="{Binding TagItems}"
+                                                           ShowDescriptionBar="True"
+                                                           ctrl:PropertyGrid.FileBrowseRequested="OnFileBrowseRequested"
+                                                           ctrl:PropertyGrid.TagPickerRequested="OnTagPickerRequested"/>
+                                    </Grid>
+                                </avalonDockLayout:LayoutAnchorable>
+                                <avalonDockLayout:LayoutAnchorable ContentId="BindingPanel" Title="变量绑定" CanHide="True">
+                                    <Grid Margin="4" Background="{DynamicResource ThemeSecondaryBackground}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="变量绑定" FontWeight="Bold" FontSize="12" Margin="0,2,0,4"
+                                                   Foreground="{DynamicResource ThemePrimaryText}"/>
+                                        <StackPanel Grid.Row="1" Margin="0,4,0,0">
+                                            <TextBlock Text="变量" Style="{DynamicResource FieldLabel}"/>
+                                            <ComboBox ItemsSource="{Binding BindingPanel.TagItems}"
+                                                      DisplayMemberPath="FullName"
+                                                      SelectedValuePath="FullName"
+                                                      SelectedValue="{Binding BindingPanel.SelectedTagName}"
+                                                      IsEditable="True" Height="24" FontSize="12"/>
+                                            <TextBlock Text="控件属性" Style="{DynamicResource FieldLabel}"/>
+                                            <ComboBox ItemsSource="{Binding BindingPanel.BindableProperties}"
+                                                      SelectedValue="{Binding BindingPanel.SelectedProperty}"
+                                                      DisplayMemberPath="DisplayName" SelectedValuePath="Name"
+                                                      Height="24" FontSize="12"/>
+                                            <TextBlock Text="模式" Style="{DynamicResource FieldLabel}"/>
+                                            <ComboBox ItemsSource="{Binding BindingPanel.BindingModes}"
+                                                      SelectedItem="{Binding BindingPanel.SelectedBindingMode}"
+                                                      Height="24" FontSize="12"/>
+                                            <Button Content="应用绑定" Command="{Binding BindingPanel.ApplyBindingCommand}"
+                                                    Margin="0,8,0,2" Height="28" FontSize="12"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="2" Text="{Binding BindingPanel.StatusText}" FontSize="10"
+                                                   Foreground="{DynamicResource ThemeSecondaryText}" Margin="0,2,0,4" TextWrapping="Wrap"/>
+                                        <ListBox Grid.Row="3" ItemsSource="{Binding BindingPanel.Bindings}"
+                                                 FontSize="10" Background="{DynamicResource ThemeInputBackground}">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding TagName}" Foreground="{DynamicResource ThemeAccentColor}" Width="80"/>
+                                                        <TextBlock Text="→" Width="20" Foreground="{DynamicResource ThemeDisabledText}"/>
+                                                        <TextBlock Text="{Binding Property}" Width="80" Foreground="#4CAF50"/>
+                                                        <TextBlock Text="{Binding Mode}" Foreground="{DynamicResource ThemeDisabledText}"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Grid>
+                                </avalonDockLayout:LayoutAnchorable>
+                            </avalonDockLayout:LayoutAnchorablePane>
+                        </avalonDockLayout:LayoutAnchorablePaneGroup>
+
+                    </avalonDockLayout:LayoutPanel>
+
+                    <!-- 底部面板：输出日志 + 脚本编辑器（始终可见的停靠面板） -->
+                    <avalonDockLayout:LayoutAnchorablePaneGroup DockHeight="200" Orientation="Horizontal">
+                        <avalonDockLayout:LayoutAnchorablePane>
+                            <avalonDockLayout:LayoutAnchorable ContentId="OutputLog" Title="输出" CanHide="True">
+                                <ListBox x:Name="OutputLog"
+                                         Background="{DynamicResource ThemeSecondaryBackground}"
+                                         Foreground="{DynamicResource ThemeSecondaryText}" FontFamily="Consolas"
+                                         FontSize="12" ItemsSource="{Binding OutputLines}"
+                                         SelectionMode="Extended">
+                                    <ListBox.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="清空" Command="{Binding DataContext.ClearOutputCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
+                                            <MenuItem Header="复制" Click="OutputLog_Copy_Click"/>
+                                            <Separator/>
+                                            <MenuItem Header="打开日志目录" Click="OutputLog_OpenLogDir_Click"/>
+                                        </ContextMenu>
+                                    </ListBox.ContextMenu>
+                                </ListBox>
+                            </avalonDockLayout:LayoutAnchorable>
+                            <avalonDockLayout:LayoutAnchorable ContentId="ScriptEditor" Title="脚本编辑器" CanHide="True">
+                                <v:ScriptEditorPanel DataContext="{Binding ScriptEditor}"/>
+                            </avalonDockLayout:LayoutAnchorable>
+                            <avalonDockLayout:LayoutAnchorable ContentId="AgentPanel" Title="AI Agent" CanHide="True">
+                                <v:AgentPanelView DataContext="{Binding AgentPanel}"/>
+                            </avalonDockLayout:LayoutAnchorable>
+                        </avalonDockLayout:LayoutAnchorablePane>
+                    </avalonDockLayout:LayoutAnchorablePaneGroup>
+
+                </avalonDockLayout:LayoutPanel>
+            </avalonDockLayout:LayoutRoot>
+        </avalonDock:DockingManager>
+
+        <!-- ═══════ 状态栏 ═══════ -->
+        <StatusBar Grid.Row="3" Background="{DynamicResource ThemePanelBackground}">
+            <StatusBarItem>
+                <TextBlock Text="{Binding StatusText}" FontSize="11" Margin="4,0"
+                           Foreground="{DynamicResource ThemePrimaryText}"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock FontSize="11" Margin="4,0" Foreground="{DynamicResource ThemePrimaryText}">
+                    <Run Text="缩放: "/><Run Text="{Binding ZoomLevel, StringFormat={}{0:P0}}"/>
+                </TextBlock>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock FontSize="11" Margin="4,0" Foreground="{DynamicResource ThemePrimaryText}">
+                    <Run Text="网格: "/><Run Text="{Binding GridSize, StringFormat={}{0:F0}px}"/>
+                </TextBlock>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock FontSize="11" Margin="4,0" Foreground="{DynamicResource ThemePrimaryText}">
+                    <Run Text="吸附: "/><Run Text="{Binding SnapToGrid}"/>
+                </TextBlock>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem HorizontalAlignment="Right">
+                <TextBlock FontSize="11" Margin="4,0"
+                           Foreground="{DynamicResource ThemeSecondaryText}"
+                           Text="{Binding CurrentProjectPath, TargetNullValue='未打开工程'}"/>
+            </StatusBarItem>
+        </StatusBar>
+    </Grid>
+</Window>

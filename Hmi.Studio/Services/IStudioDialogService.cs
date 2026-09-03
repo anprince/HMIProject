@@ -1,0 +1,90 @@
+using System.Collections.Generic;
+using Hmi.Core;
+using Hmi.Engine;
+using Hmi.Storage;
+
+namespace Hmi.Studio.Services;
+
+/// <summary>Studio 业务对话框服务抽象 —— 封装所有领域对话框的创建与调用，
+/// 使 ViewModel 不再直接 new Views.Dialogs.xxx</summary>
+public interface IStudioDialogService
+{
+    /// <summary>新建工程对话框</summary>
+    /// <returns>success=false 表示用户取消；success=true 时返回工程名和分辨率</returns>
+    (bool success, string projectName, int width, int height) ShowNewProjectDialog();
+
+    /// <summary>变量表编辑对话框（分组容器式）</summary>
+    /// <param name="currentGroups">当前变量分组列表（传入作为初始数据）</param>
+    /// <param name="devices">当前设备列表</param>
+    /// <returns>用户确认后返回的变量分组列表；null=取消</returns>
+    List<TagGroup>? ShowVariablesDialog(List<TagGroup> currentGroups, List<DeviceConfig> devices);
+
+    /// <summary>设备配置对话框</summary>
+    /// <returns>用户确认后返回的设备列表；null=取消</returns>
+    List<DeviceConfig>? ShowDeviceDialog(List<DeviceConfig> currentDevices);
+
+    /// <summary>画面管理对话框</summary>
+    /// <param name="currentScreens">当前画面列表</param>
+    /// <param name="startScreenId">当前起始画面 ID</param>
+    /// <param name="defaultResolution">工程默认分辨率</param>
+    /// <returns>(画面列表, 起始画面ID)；screens=null 表示取消</returns>
+    (List<Screen>? screens, string? startScreenId) ShowScreensDialog(
+        List<Screen> currentScreens, string? startScreenId, SizeD defaultResolution);
+
+    /// <summary>脚本编辑对话框</summary>
+    /// <param name="currentScripts">当前脚本列表</param>
+    /// <param name="tagNames">变量名称列表</param>
+    /// <param name="selectedScriptId">初始选中的脚本 ID</param>
+    /// <returns>用户确认后返回的脚本列表；null=取消</returns>
+    List<ScriptDef>? ShowScriptDialog(List<ScriptDef> currentScripts,
+        List<string> tagNames, string? selectedScriptId);
+
+    /// <summary>配方管理对话框</summary>
+    /// <param name="currentRecipes">当前配方列表</param>
+    /// <param name="tagNames">变量名称列表</param>
+    /// <returns>用户确认后返回的配方列表；null=取消</returns>
+    List<RecipeGroup>? ShowRecipeDialog(List<RecipeGroup> currentRecipes,
+        IEnumerable<string> tagNames);
+
+    /// <summary>系统设置对话框</summary>
+    /// <param name="currentRuntime">当前运行时设置</param>
+    /// <param name="projectName">当前工程名称</param>
+    /// <param name="agentSettings">AI Agent 设置</param>
+    /// <returns>(runtime, projectName)；runtime=null 表示取消</returns>
+    (RuntimeSettings? runtime, string? projectName) ShowSystemSettingsDialog(
+        RuntimeSettings? currentRuntime, string? projectName, AgentSettings? agentSettings);
+
+    /// <summary>SHModbusPro 设置对话框</summary>
+    /// <param name="current">当前 SHModbusPro 设置</param>
+    /// <returns>用户确认后返回的设置；null=取消</returns>
+    ModbusProSettings? ShowModbusProSettingsDialog(ModbusProSettings? current);
+
+    /// <summary>方案列表窗口（最近工程选择）</summary>
+    void ShowSolutionList(IRecentProjectRepository repo, ViewModels.MainWindowViewModel vm);
+
+    /// <summary>模拟场景编辑对话框</summary>
+    /// <param name="tagNames">变量名称列表</param>
+    /// <returns>用户确认后返回的场景数据；null=取消</returns>
+    SimSceneData? ShowSimSceneDialog(IEnumerable<string> tagNames);
+
+    /// <summary>翻译管理对话框</summary>
+    /// <param name="currentLanguages">当前语言数据</param>
+    /// <returns>用户确认后返回的语言字典；null=取消</returns>
+    Dictionary<string, string>? ShowTranslationDialog(Dictionary<string, string> currentLanguages);
+
+    /// <summary>工程检查报告对话框</summary>
+    void ShowCheckReportDialog(CheckReport report);
+
+    /// <summary>帮助窗口</summary>
+    void ShowHelpWindow();
+
+    /// <summary>画面属性对话框（直接修改传入的 screen）</summary>
+    /// <returns>true=用户确认，false=取消</returns>
+    bool ShowScreenPropertyDialog(Screen screen, List<Screen> allScreens);
+
+    /// <summary>报警定义编辑对话框（分组容器式）</summary>
+    /// <param name="currentGroups">当前报警分组列表</param>
+    /// <param name="devices">当前设备列表</param>
+    /// <returns>用户确认后返回的报警分组列表；null=取消</returns>
+    List<AlarmGroup>? ShowAlarmDialog(List<AlarmGroup> currentGroups, List<DeviceConfig> devices);
+}

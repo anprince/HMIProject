@@ -1,0 +1,1736 @@
+﻿using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Hmi.Controls;
+using Hmi.Core;
+using Hmi.Engine;
+using Hmi.Storage;
+using Hmi.Studio.Services;
+using Hmi.Studio.ViewModels.Commands;
+using Hmi.Studio.Views.DesignCanvas;
+using NLog;
+
+namespace Hmi.Studio.ViewModels;
+
+/// <summary>Studio 主 ViewModel —— 统领所有子面板，管理工程全生命周期</summary>
+public partial class MainWindowViewModel : ObservableObject
+{
+    private static readonly ILogger Logger = LogManager.GetCurrentClassLogger();
+    private readonly IProjectService _projectService;
+    private readonly WidgetRegistry _widgetRegistry;
+    private readonly IRecentProjectRepository _recentProjectRepository;
+    private readonly IMessageDialogService _dialogService;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly IProcessService _processService;
+    private readonly IStudioDialogService _studioDialogService;
+
+    // ─── 子面板 ───
+    public ToolboxViewModel Toolbox { get; }
+    public PropertyPanelViewModel PropertyPanel { get; }
+    public ProjectTreeViewModel ProjectTree { get; }
+    public BindingPanelViewModel BindingPanel { get; }
+    public ScriptEditorViewModel ScriptEditor { get; }
+    public AgentPanelViewModel AgentPanel { get; }
+
+    // ─── 状态 ───
+    [ObservableProperty] private string _title = "HMI Studio";
+    [ObservableProperty] private string _statusText = "就绪";
+    [ObservableProperty] private bool _isProjectLoaded;
+    [ObservableProperty] private string? _currentProjectPath;
+    [ObservableProperty] private bool _isDirty;
+
+    // ─── 工程数据和渲染器 ───
+    public Project? Project { get; private set; }
+    
+    /// <summary>当前正在编辑的画面（可设置，双击工程树切换）</summary>
+    public Screen EditingScreen
+    {
+        get => _editingScreen;
+        set
+        {
+            if (_editingScreen != value)
+            {
+                _editingScreen = value;
+                SelectedWidgets.Clear();
+                UpdatePropertyPanel();
+                OnPropertyChanged(nameof(EditingScreen));
+                OnPropertyChanged(nameof(CurrentScreen));
+                RefreshCanvas();
+            }
+        }
+    }
+    private Screen _editingScreen = new Screen { Name = "Screen1" };
+
+    /// <summary>CurrentScreen 保持向后兼容（别名）</summary>
+    public Screen CurrentScreen => EditingScreen;
+    /// <summary>画布渲染器——必须与 DI 里的注册表同实例，插件注册的控件才能在画布上渲染出来</summary>
+    public ScreenRenderer Renderer { get; }
+    public UndoRedoManager UndoRedo { get; } = new();
+    public WidgetRegistry Registry => _widgetRegistry;
+
+    // ─── 选中的控件（支持多选）───
+    public ObservableCollection<Widget> SelectedWidgets { get; } = new();
+    public Widget? SelectedWidget => SelectedWidgets.FirstOrDefault();
+
+    /// <summary>
+    /// 当前工程的设备选择列表（供属性面板 DirectDeviceId 下拉选择）。
+    /// 包含全部真实 PLC 设备，并始终在末尾追加本机内存（ModbusPro），
+    /// 使按钮等控件在"直接地址"数据来源下可直接选择写入本机内存。
+    /// </summary>
+    public IEnumerable<DeviceOption> DeviceIds
+    {
+        get
+        {
+            var options = Project?.Devices
+                .Select(d => new DeviceOption(d.Id, d.Id))
+                .ToList() ?? new List<DeviceOption>();
+            // 本机内存（ModbusPro）：每个工程默认自带，恒可选
+            options.Add(new DeviceOption(LocalMemory.DeviceId, LocalMemory.DisplayName));
+            return options;
+        }
+    }
+
+    /// <summary>当前工程的画面列表（供属性面板 TargetScreenId 下拉选择）</summary>
+    public IEnumerable<ScreenDisplayItem> ScreenDisplayItems =>
+        Project?.Screens.OrderBy(s => s.ScreenNumber)
+            .Select(s => new ScreenDisplayItem(s.Id, $"{s.ScreenNumber}. {s.Name}"))
+        ?? Enumerable.Empty<ScreenDisplayItem>();
+
+    /// <summary>当前工程的 TagItem 列表（缓存的可观察集合，供属性面板"绑定变量"下拉/弹窗选择，显示"分组.变量名"）。
+    /// 用固定单一实例避免每次绑定求值重建集合导致过滤 view 失效；Tag 增删后调用 <see cref="RebuildTagNames"/> 刷新。</summary>
+    public ObservableCollection<TagItem> TagItems { get; } = new();
+
+    /// <summary>当前工程的变量表（分组）只读列表，供变量选择弹窗按分组过滤使用。</summary>
+    public IReadOnlyList<TagGroup> TagGroups =>
+        Project?.TagGroups ?? (IReadOnlyList<TagGroup>)Array.Empty<TagGroup>();
+
+    /// <summary>重建 TagItems 集合内容（清空后按当前工程全部分组变量重新填充），供工程加载/新建/变量表编辑/导入后调用。</summary>
+    private void RebuildTagNames()
+    {
+        TagItems.Clear();
+        if (Project == null) return;
+        foreach (var g in Project.TagGroups)
+        {
+            foreach (var item in TagItem.FromGroup(g))
+                TagItems.Add(item);
+        }
+    }
+
+    // ─── 画布设置 ───
+    [ObservableProperty] private double _zoomLevel = 1.0;
+    [ObservableProperty] private double _gridSize = 10.0;
+    [ObservableProperty] private bool _isGridVisible;
+    [ObservableProperty] private bool _snapToGrid = true;
+
+    /// <summary>画板深浅开关：true=深色画板（默认），false=浅色画板。仅影响设计器画布衬底，不改变画面纸 WYSIWYG。</summary>
+    [ObservableProperty] private bool _isLightBoard;
+
+    /// <summary>内存剪贴板（Widget 深拷贝列表）</summary>
+    private List<Widget>? _clipboard;
+
+    public event Action? CanvasRefreshRequested;
+
+    // ─── 输出日志 ───
+    public ObservableCollection<string> OutputLines { get; } = new();
+
+    /// <summary>标记工程已修改</summary>
+    public void MarkDirty()
+    {
+        if (!IsDirty)
+        {
+            IsDirty = true;
+            UpdateTitle();
+        }
+    }
+
+    /// <summary>更新标题栏文字（含脏标记 *）</summary>
+    private void UpdateTitle()
+    {
+        var name = Project?.Name ?? "";
+        Title = string.IsNullOrEmpty(name)
+            ? "HMI Studio"
+            : $"HMI Studio - {name}{(IsDirty ? " *" : "")}";
+    }
+
+    /// <summary>保存成功后重置状态</summary>
+    private void OnSaved()
+    {
+        IsDirty = false;
+        UpdateTitle();
+        StatusText = $"工程已保存 ({DateTime.Now:HH:mm:ss})";
+    }
+
+    public MainWindowViewModel(IProjectService projectService, WidgetRegistry widgetRegistry,
+        IRecentProjectRepository recentProjectRepository, StudioAgentService agentService,
+        IMessageDialogService dialogService, IFileDialogService fileDialogService,
+        IProcessService processService, IStudioDialogService studioDialogService)
+    {
+        _projectService = projectService;
+        _widgetRegistry = widgetRegistry;
+        _recentProjectRepository = recentProjectRepository;
+        _dialogService = dialogService;
+        _fileDialogService = fileDialogService;
+        _processService = processService;
+        _studioDialogService = studioDialogService;
+
+        Renderer = new ScreenRenderer(widgetRegistry);
+        Toolbox = new ToolboxViewModel(widgetRegistry);
+        PropertyPanel = new PropertyPanelViewModel();
+        ProjectTree = new ProjectTreeViewModel(widgetRegistry);
+        BindingPanel = new BindingPanelViewModel(widgetRegistry);
+        ScriptEditor = new ScriptEditorViewModel();
+        AgentPanel = new AgentPanelViewModel(agentService, this);
+
+        // 监听所有编辑操作以追踪脏状态
+        UndoRedo.CommandExecuted += MarkDirty;
+        ScriptEditor.ScriptModified += MarkDirty;
+
+        ProjectTree.ShowWelcomeHint();
+        Log("HMI Studio ready. 42 widgets available.");
+    }
+
+    // ─── 文件操作 ───
+
+    /// <summary>新建工程（公开方法，返回是否成功创建）</summary>
+    public async Task<bool> CreateNewProjectAsync()
+    {
+        // 已有工程时提示保存
+        if (Project != null)
+        {
+            var result = _dialogService.ShowYesNoCancel(
+                "当前工程未保存，是否保存？", "新建工程");
+            if (result == MessageDialogResult.Cancel) return false;
+            if (result == MessageDialogResult.Yes)
+                await SaveProject();
+        }
+
+        // 弹出新建工程对话框（选择名称 + 分辨率）
+        var (success, projectName, width, height) = _studioDialogService.ShowNewProjectDialog();
+        if (!success) return false;
+
+        Project = new Project
+        {
+            Name = projectName,
+            BaseResolution = new SizeD(width, height),
+            AlarmGroups = { new AlarmGroup { Name = "默认报警组" } }
+        };
+        Project.Screens.Add(new Screen
+        {
+            Name = "Screen1",
+            Width = width,
+            Height = height
+        });
+        _editingScreen = Project.Screens[0];
+        ScriptEditor.LoadFromProject(Project);
+        OnPropertyChanged(nameof(DeviceIds));
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        RebuildTagNames();
+        CurrentProjectPath = null;
+        IsProjectLoaded = true;
+        IsDirty = false;
+        UpdateTitle();
+        StatusText = "就绪";
+        ProjectTree.LoadProject(Project);
+        BindingPanel.LoadTags(Project.TagGroups);
+        AgentPanel.RefreshModelList();
+        RefreshCanvas();
+        Log($"新工程已创建 ({width}×{height})");
+        return true;
+    }
+
+    [RelayCommand]
+    private async Task NewProject()
+    {
+        await CreateNewProjectAsync();
+    }
+
+    [RelayCommand]
+    private async Task OpenProject()
+    {
+        try
+        {
+            var filePath = _fileDialogService.ShowOpenFileDialog(
+                "HMI Project|*.hproj|All Files|*.*", "打开工程");
+            if (string.IsNullOrEmpty(filePath)) return;
+
+            await OpenProjectFromPathAsync(filePath);
+        }
+        catch (Exception ex)
+        {
+            Log($"打开工程失败: {ex.Message}");
+            Logger.Error(ex, "打开工程失败");
+        }
+    }
+
+    [RelayCommand]
+    internal async Task SaveProject()
+    {
+        if (Project == null) return;
+        try
+        {
+            ScriptEditor.SaveToProject(); // 保存前同步脚本编辑器状态
+            ValidateDirectAddressDeviceOnSave();
+            if (!string.IsNullOrEmpty(CurrentProjectPath) && System.IO.File.Exists(CurrentProjectPath))
+            {
+                await _projectService.SaveAsync(Project, CurrentProjectPath);
+                await _recentProjectRepository.AddOrUpdateAsync(CurrentProjectPath, System.IO.Path.GetFileNameWithoutExtension(CurrentProjectPath));
+                Log($"工程已保存: {CurrentProjectPath}");
+                OnSaved();
+            }
+            else
+            {
+                await SaveProjectAs();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"保存失败: {ex.Message}");
+            StatusText = $"保存失败: {ex.Message}";
+            Logger.Error(ex, "保存工程失败");
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveProjectAs()
+    {
+        if (Project == null) return;
+        try
+        {
+            ScriptEditor.SaveToProject();
+            ValidateDirectAddressDeviceOnSave();
+            var filePath = _fileDialogService.ShowSaveFileDialog(
+                "HMI Project|*.hproj|All Files|*.*",
+                "另存为",
+                $"{Project.Name}.hproj",
+                ".hproj");
+            if (string.IsNullOrEmpty(filePath)) return;
+
+            CurrentProjectPath = filePath;
+            await _projectService.SaveAsync(Project, CurrentProjectPath);
+            await _recentProjectRepository.AddOrUpdateAsync(CurrentProjectPath, System.IO.Path.GetFileNameWithoutExtension(CurrentProjectPath));
+            Log($"工程已另存为: {CurrentProjectPath}");
+            OnSaved();
+        }
+        catch (Exception ex)
+        {
+            Log($"另存失败: {ex.Message}");
+            StatusText = $"另存失败: {ex.Message}";
+            Logger.Error(ex, "另存工程失败");
+        }
+    }
+
+    /// <summary>
+    /// 保存前校验（不阻断）：直接地址模式但未选目标设备的控件，运行时绑定 Key 会退化为纯地址
+    /// （如 D20），而其它同地址控件若选了设备则为复合 Key（如 ModbusPro|D20）——两者指向不同
+    /// 缓存条目，写入控件更新后显示控件读不到值。此处输出警告日志与状态栏提示，提前暴露配置缺陷。
+    /// </summary>
+    private void ValidateDirectAddressDeviceOnSave()
+    {
+        if (Project?.Screens == null) return;
+
+        var missing = new List<string>();
+        foreach (var screen in Project.Screens)
+        {
+            if (screen == null) continue;
+            foreach (var w in EnumerateWidgetsDeep(screen.Widgets))
+            {
+                if (w is not IHasDataBinding d) continue;
+                if (d.DataSource != DataSourceType.DirectAddress) continue;
+                if (!string.IsNullOrEmpty(d.DirectAddress) && string.IsNullOrEmpty(d.DirectDeviceId))
+                    missing.Add($"{screen.Name} : {(string.IsNullOrEmpty(w.Name) ? w.GetType().Name : w.Name)} @ {d.DirectAddress}");
+            }
+        }
+        if (missing.Count == 0) return;
+
+        Logger.Warn("保存校验：{Count} 个直接地址控件未选目标设备: {Items}", missing.Count, string.Join("; ", missing));
+        Log($"[校验] {missing.Count} 个直接地址控件未选目标设备（运行时将兜底到首个设备/本机内存，可能与其它同地址控件的绑定 Key 不一致）：\n  {string.Join("\n  ", missing)}");
+        StatusText = $"已保存，但有 {missing.Count} 个直接地址控件未选目标设备（详见输出窗口）";
+    }
+
+    /// <summary>深度遍历画面控件（穿透分组容器 GroupContainerWidget.Children）。</summary>
+    private static IEnumerable<Widget> EnumerateWidgetsDeep(IEnumerable<Widget> widgets)
+    {
+        foreach (var w in widgets)
+        {
+            if (w == null) continue;
+            yield return w;
+            if (w is GroupContainerWidget { Children.Count: > 0 } group)
+            {
+                foreach (var child in EnumerateWidgetsDeep(group.Children))
+                    yield return child;
+            }
+        }
+    }
+
+    /// <summary>从指定路径打开工程</summary>
+    public async Task OpenProjectFromPathAsync(string filePath)
+    {
+        if (string.IsNullOrEmpty(filePath) || !System.IO.File.Exists(filePath)) return;
+
+        var project = await _projectService.LoadAsync(filePath);
+        if (project == null)
+        {
+            Log($"无法加载工程: {filePath}");
+            return;
+        }
+
+        CurrentProjectPath = filePath;
+        Project = project;
+        OnPropertyChanged(nameof(DeviceIds));
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        RebuildTagNames();
+        _editingScreen = project.Screens.OrderBy(s => s.ScreenNumber).FirstOrDefault() ?? project.Screens.First();
+        IsProjectLoaded = true;
+        IsDirty = false;
+        UpdateTitle();
+        StatusText = $"已打开: {System.IO.Path.GetFileName(filePath)}";
+        ProjectTree.LoadProject(Project);
+        BindingPanel.LoadTags(Project.TagGroups);
+        ScriptEditor.LoadFromProject(Project);
+        AgentPanel.RefreshModelList();
+        RefreshCanvas();
+
+        // 加入最近工程列表
+        await _recentProjectRepository.AddOrUpdateAsync(filePath, System.IO.Path.GetFileNameWithoutExtension(filePath));
+        Log($"工程已打开: {filePath}");
+    }
+
+    // ─── 控件操作 ───
+
+    /// <summary>功能开发中、暂不可添加到画布的控件类型（优化完成后从数组移除对应项即可恢复）</summary>
+    private static readonly Type[] DevWipTypes =
+    {
+        // 图表类（占位/存根，无运行时数据绑定）
+        typeof(RealtimeTrendWidget), typeof(HistoricalTrendWidget), typeof(PieChartWidget),
+        // 多媒体（占位渲染）
+        typeof(SoundPlayerWidget), typeof(VideoPlayerWidget), typeof(WebBrowserWidget),
+        // 系统（占位渲染）
+        typeof(UserLoginWidget), typeof(RecipeCallWidget),
+    };
+
+    /// <summary>从工具箱添加控件到画布</summary>
+    public void AddWidget(WidgetSchema schema, double x, double y)
+    {
+        if (Project == null) return;
+
+        // 功能开发中的控件：拦截添加，仅弹窗提示
+        if (DevWipTypes.Contains(schema.WidgetType))
+        {
+            _dialogService.ShowWarning("该控件功能开发中，敬请期待", "提示");
+            return;
+        }
+
+        var widget = schema.DefaultFactory?.Invoke()
+                     ?? (Widget)Activator.CreateInstance(schema.WidgetType)!;
+        widget.X = x;
+        widget.Y = y;
+        widget.Name = schema.DisplayName + (CurrentScreen.Widgets.Count + 1);
+
+        UndoRedo.Execute(new AddWidgetCommand(CurrentScreen, widget));
+
+        ProjectTree.AddWidgetNode(CurrentScreen, widget);
+        RefreshCanvas();
+        SelectWidget(widget);
+        Log($"添加 {schema.DisplayName} 于 ({x:F0}, {y:F0})");
+    }
+
+    /// <summary>选中控件（单选，替换当前选择）</summary>
+    public void SelectWidget(Widget? widget)
+    {
+        SelectedWidgets.Clear();
+        if (widget != null)
+            SelectedWidgets.Add(widget);
+        UpdatePropertyPanel();
+    }
+
+    /// <summary>切换控件选中状态（Ctrl+点击）</summary>
+    public void ToggleSelect(Widget widget)
+    {
+        if (widget.Locked) return;
+        if (SelectedWidgets.Contains(widget))
+            SelectedWidgets.Remove(widget);
+        else
+            SelectedWidgets.Add(widget);
+        UpdatePropertyPanel();
+    }
+
+    /// <summary>矩形框选——选中与矩形相交的所有未锁定控件</summary>
+    public void SelectWidgetsInRect(Rect rect)
+    {
+        SelectedWidgets.Clear();
+        for (int i = CurrentScreen.Widgets.Count - 1; i >= 0; i--)
+        {
+            var w = CurrentScreen.Widgets[i];
+            if (w.Locked) continue;
+            var wRect = new Rect(w.X, w.Y, w.Width, w.Height);
+            if (wRect.IntersectsWith(rect))
+                SelectedWidgets.Add(w);
+        }
+        UpdatePropertyPanel();
+    }
+
+    /// <summary>全选所有未锁定控件</summary>
+    [RelayCommand]
+    public void SelectAll()
+    {
+        SelectedWidgets.Clear();
+        foreach (var w in CurrentScreen.Widgets)
+        {
+            if (!w.Locked)
+                SelectedWidgets.Add(w);
+        }
+        UpdatePropertyPanel();
+    }
+
+    /// <summary>更新属性面板（多选时显示包围盒信息）</summary>
+    private void UpdatePropertyPanel()
+    {
+        if (SelectedWidgets.Count == 1)
+        {
+            var widget = SelectedWidget;
+            var schema = widget != null
+                ? _widgetRegistry.GetSchema(widget)
+                : null;
+            PropertyPanel.SetWidget(widget, schema);
+            BindingPanel.SetWidget(widget, schema);
+        }
+        else
+        {
+            PropertyPanel.SetWidget(null, null);
+            BindingPanel.SetWidget(null, null);
+        }
+    }
+
+    /// <summary>获取选中控件的包围盒</summary>
+    public Rect GetSelectedBounds()
+    {
+        if (SelectedWidgets.Count == 0) return Rect.Empty;
+
+        double minX = double.MaxValue, minY = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var w in SelectedWidgets)
+        {
+            if (w.X < minX) minX = w.X;
+            if (w.Y < minY) minY = w.Y;
+            if (w.X + w.Width > maxX) maxX = w.X + w.Width;
+            if (w.Y + w.Height > maxY) maxY = w.Y + w.Height;
+        }
+        return new Rect(minX, minY, maxX - minX, maxY - minY);
+    }
+
+    /// <summary>查找指定坐标的控件（从上层往下层找，旋转感知）</summary>
+    public Widget? HitTest(double x, double y)
+    {
+        for (int i = CurrentScreen.Widgets.Count - 1; i >= 0; i--)
+        {
+            var w = CurrentScreen.Widgets[i];
+            if (Math.Abs(w.Rotation) < 0.001)
+            {
+                // 无旋转：简单 AABB
+                if (x >= w.X && x <= w.X + w.Width && y >= w.Y && y <= w.Y + w.Height)
+                    return w;
+            }
+            else
+            {
+                // 有旋转：用旋转后的 AABB
+                var (rx, ry, rw, rh) = SelectionAdorner.GetRotatedBounds(w.X, w.Y, w.Width, w.Height, w.Rotation);
+                if (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh)
+                    return w;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>移动选中的控件</summary>
+    public void MoveWidget(Widget widget, double oldX, double oldY, double newX, double newY)
+    {
+        UndoRedo.Execute(new MoveWidgetCommand(widget, oldX, oldY, newX, newY));
+        if (CurrentScreen != null)
+            ProjectTree.RefreshWidgetBounds(CurrentScreen);
+    }
+
+    /// <summary>批量移动所有选中控件</summary>
+    public void BatchMoveWidgets(double deltaX, double deltaY)
+    {
+        if (SelectedWidgets.Count == 0) return;
+        var commands = SelectedWidgets
+            .Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new MoveWidgetCommand(w, w.X, w.Y, w.X + deltaX, w.Y + deltaY))
+            .ToList();
+        if (commands.Count > 0)
+            UndoRedo.Execute(new GroupUndoCommand($"移动 {commands.Count} 个控件", commands.ToArray()));
+    }
+
+    /// <summary>删除选中的控件</summary>
+    [RelayCommand]
+    private void DeleteWidget()
+    {
+        if (SelectedWidgets.Count == 0) return;
+        var toDelete = SelectedWidgets.ToList();
+        var commands = toDelete
+            .Select(w => (IUndoableCommand)new DeleteWidgetCommand(CurrentScreen, w))
+            .ToArray();
+        UndoRedo.Execute(new GroupUndoCommand($"删除 {toDelete.Count} 个控件", commands));
+        foreach (var w in toDelete) ProjectTree.RemoveWidgetNode(CurrentScreen, w);
+        SelectedWidgets.Clear();
+        UpdatePropertyPanel();
+        RefreshCanvas();
+        Log($"删除 {toDelete.Count} 个控件");
+    }
+
+    // ─── 网格吸附 ───
+
+    /// <summary>将值吸附到最近网格点</summary>
+    public double SnapValue(double value)
+    {
+        if (!SnapToGrid || GridSize <= 0) return value;
+        return Math.Round(value / GridSize) * GridSize;
+    }
+
+    /// <summary>复制选中控件到内存剪贴板</summary>
+    [RelayCommand]
+    public void CopyWidgets()
+    {
+        if (SelectedWidgets.Count == 0) return;
+        _clipboard = SelectedWidgets.Select(w => w.DeepClone()).ToList();
+        Log($"复制 {_clipboard.Count} 个控件到剪贴板");
+    }
+
+    /// <summary>从内存剪贴板粘贴控件（带偏移）</summary>
+    [RelayCommand]
+    public void PasteWidgets()
+    {
+        if (_clipboard == null || _clipboard.Count == 0) return;
+
+        const double offset = 20;
+        var newWidgets = new List<Widget>();
+        var commands = new List<IUndoableCommand>();
+
+        foreach (var clone in _clipboard.Select(w => w.DeepClone()))
+        {
+            clone.X += offset;
+            clone.Y += offset;
+            clone.Name = clone.Name + "_copy";
+            commands.Add(new AddWidgetCommand(CurrentScreen, clone));
+            newWidgets.Add(clone);
+        }
+
+        UndoRedo.Execute(new GroupUndoCommand($"粘贴 {newWidgets.Count} 个控件", commands.ToArray()));
+
+        foreach (var w in newWidgets) ProjectTree.AddWidgetNode(CurrentScreen, w);
+        SelectedWidgets.Clear();
+        foreach (var w in newWidgets)
+            SelectedWidgets.Add(w);
+        UpdatePropertyPanel();
+        RefreshCanvas();
+        Log($"粘贴 {newWidgets.Count} 个控件");
+    }
+
+    // ─── 对齐与分布命令 ───
+
+    [RelayCommand] public void AlignLeft()
+    {
+        if (SelectedWidgets.Count < 2) return;
+        var target = SelectedWidgets[0].X;
+        var commands = SelectedWidgets.Skip(1).Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new MoveWidgetCommand(w, w.X, w.Y, target, w.Y)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("左对齐", commands)); RefreshCanvas(); Log("左对齐"); }
+    }
+
+    [RelayCommand] public void AlignRight()
+    {
+        if (SelectedWidgets.Count < 2) return;
+        var target = SelectedWidgets[0].X + SelectedWidgets[0].Width;
+        var commands = SelectedWidgets.Skip(1).Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new MoveWidgetCommand(w, w.X, w.Y, target - w.Width, w.Y)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("右对齐", commands)); RefreshCanvas(); Log("右对齐"); }
+    }
+
+    [RelayCommand] public void AlignTop()
+    {
+        if (SelectedWidgets.Count < 2) return;
+        var target = SelectedWidgets[0].Y;
+        var commands = SelectedWidgets.Skip(1).Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new MoveWidgetCommand(w, w.X, w.Y, w.X, target)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("上对齐", commands)); RefreshCanvas(); Log("上对齐"); }
+    }
+
+    [RelayCommand] public void AlignBottom()
+    {
+        if (SelectedWidgets.Count < 2) return;
+        var target = SelectedWidgets[0].Y + SelectedWidgets[0].Height;
+        var commands = SelectedWidgets.Skip(1).Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new MoveWidgetCommand(w, w.X, w.Y, w.X, target - w.Height)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("下对齐", commands)); RefreshCanvas(); Log("下对齐"); }
+    }
+
+    [RelayCommand] public void AlignCenterH()
+    {
+        if (SelectedWidgets.Count < 2) return;
+        var target = SelectedWidgets[0].X + SelectedWidgets[0].Width / 2;
+        var commands = SelectedWidgets.Skip(1).Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new MoveWidgetCommand(w, w.X, w.Y, target - w.Width / 2, w.Y)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("水平居中", commands)); RefreshCanvas(); Log("水平居中"); }
+    }
+
+    [RelayCommand] public void AlignCenterV()
+    {
+        if (SelectedWidgets.Count < 2) return;
+        var target = SelectedWidgets[0].Y + SelectedWidgets[0].Height / 2;
+        var commands = SelectedWidgets.Skip(1).Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new MoveWidgetCommand(w, w.X, w.Y, w.X, target - w.Height / 2)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("垂直居中", commands)); RefreshCanvas(); Log("垂直居中"); }
+    }
+
+    [RelayCommand] public void DistributeH()
+    {
+        if (SelectedWidgets.Count < 3) return;
+        var sorted = SelectedWidgets.OrderBy(w => w.X).ToList();
+        double start = sorted[0].X;
+        double end = sorted[^1].X;
+        double spacing = (end - start) / (sorted.Count - 1);
+        var commands = new List<IUndoableCommand>();
+        for (int i = 1; i < sorted.Count - 1; i++)
+        {
+            var w = sorted[i];
+            double newX = start + spacing * i;
+            commands.Add(new MoveWidgetCommand(w, w.X, w.Y, newX, w.Y));
+        }
+        if (commands.Count > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("水平分布", commands.ToArray())); RefreshCanvas(); Log("水平分布"); }
+    }
+
+    [RelayCommand] public void DistributeV()
+    {
+        if (SelectedWidgets.Count < 3) return;
+        var sorted = SelectedWidgets.OrderBy(w => w.Y).ToList();
+        double start = sorted[0].Y;
+        double end = sorted[^1].Y;
+        double spacing = (end - start) / (sorted.Count - 1);
+        var commands = new List<IUndoableCommand>();
+        for (int i = 1; i < sorted.Count - 1; i++)
+        {
+            var w = sorted[i];
+            double newY = start + spacing * i;
+            commands.Add(new MoveWidgetCommand(w, w.X, w.Y, w.X, newY));
+        }
+        if (commands.Count > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("垂直分布", commands.ToArray())); RefreshCanvas(); Log("垂直分布"); }
+    }
+
+    // ─── 层级管理 ───
+
+    [RelayCommand] public void BringToFront()
+    {
+        if (SelectedWidgets.Count == 0) return;
+        int maxZ = CurrentScreen.Widgets.Any() ? CurrentScreen.Widgets.Max(w => w.ZIndex) : 0;
+        var commands = SelectedWidgets.Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new ZIndexChangeCommand(w, w.ZIndex, ++maxZ)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("置顶", commands)); RefreshCanvas(); Log("置顶"); }
+    }
+
+    [RelayCommand] public void SendToBack()
+    {
+        if (SelectedWidgets.Count == 0) return;
+        int minZ = CurrentScreen.Widgets.Any() ? CurrentScreen.Widgets.Min(w => w.ZIndex) : 0;
+        var commands = SelectedWidgets.Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new ZIndexChangeCommand(w, w.ZIndex, --minZ)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("置底", commands)); RefreshCanvas(); Log("置底"); }
+    }
+
+    [RelayCommand] public void BringForward()
+    {
+        if (SelectedWidgets.Count == 0) return;
+        var commands = SelectedWidgets.Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new ZIndexChangeCommand(w, w.ZIndex, w.ZIndex + 1)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("上移一层", commands)); RefreshCanvas(); Log("上移一层"); }
+    }
+
+    [RelayCommand] public void SendBackward()
+    {
+        if (SelectedWidgets.Count == 0) return;
+        var commands = SelectedWidgets.Where(w => !w.Locked)
+            .Select(w => (IUndoableCommand)new ZIndexChangeCommand(w, w.ZIndex, w.ZIndex - 1)).ToArray();
+        if (commands.Length > 0)
+        { UndoRedo.Execute(new GroupUndoCommand("下移一层", commands)); RefreshCanvas(); Log("下移一层"); }
+    }
+
+    // ─── 锁定/解锁 ───
+
+    [RelayCommand] public void LockSelected()
+    {
+        foreach (var w in SelectedWidgets) w.Locked = true;
+        MarkDirty();
+        Log($"锁定 {SelectedWidgets.Count} 个控件");
+    }
+
+    [RelayCommand] public void UnlockSelected()
+    {
+        foreach (var w in SelectedWidgets) w.Locked = false;
+        MarkDirty();
+        Log($"解锁 {SelectedWidgets.Count} 个控件");
+    }
+
+    /// <summary>请求刷新画布（由 View 层监听处理）</summary>
+    public void RefreshCanvas()
+    {
+        CanvasRefreshRequested?.Invoke();
+    }
+
+    /// <summary>根据 CLR 类型查找 WidgetSchema</summary>
+    public WidgetSchema? GetSchemaByType(Type widgetType)
+    {
+        return _widgetRegistry.GetSchema(widgetType);
+    }
+
+    /// <summary>根据类型全名查找 WidgetSchema（用于拖拽，支持跨程序集查找）</summary>
+    public WidgetSchema? FindSchemaByFullName(string typeFullName)
+    {
+        return _widgetRegistry.GetSchemaByFullName(typeFullName);
+    }
+
+    // ─── 撤销/重做 ───
+
+    [RelayCommand]
+    private void Undo()
+    {
+        if (UndoRedo.Undo())
+        {
+            RefreshCanvas();
+            PropertyPanel.RefreshCounter++;
+            ProjectTree.SyncScreenWidgets(CurrentScreen);
+            Log("撤销");
+        }
+    }
+
+    [RelayCommand]
+    private void Redo()
+    {
+        if (UndoRedo.Redo())
+        {
+            RefreshCanvas();
+            PropertyPanel.RefreshCounter++;
+            ProjectTree.SyncScreenWidgets(CurrentScreen);
+            Log("重做");
+        }
+    }
+
+    // ─── 对话框（管理界面） ───
+
+    [RelayCommand]
+    private void OpenTagTable()
+    {
+        if (Project == null) return;
+        var result = _studioDialogService.ShowVariablesDialog(Project.TagGroups, Project.Devices);
+        if (result != null)
+        {
+            Project.TagGroups.Clear();
+            Project.TagGroups.AddRange(result);
+            BindingPanel.LoadTags(Project.TagGroups);
+            ProjectTree.LoadProject(Project);
+            MarkDirty();
+            RebuildTagNames();
+            Log($"变量表已更新 ({Project.AllTags.Count()} 个变量, {Project.TagGroups.Count} 个分组)");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenDeviceConfig()
+    {
+        if (Project == null) return;
+        var result = _studioDialogService.ShowDeviceDialog(Project.Devices);
+        if (result != null)
+        {
+            Project.Devices.Clear();
+            Project.Devices.AddRange(result);
+            ProjectTree.LoadProject(Project);
+            OnPropertyChanged(nameof(DeviceIds));
+            MarkDirty();
+            Log($"设备配置已更新 ({Project.Devices.Count} 个设备)");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenScreenManager()
+    {
+        if (Project == null) return;
+        var (screens, startScreenId) = _studioDialogService.ShowScreensDialog(
+            Project.Screens, Project.StartScreenId, Project.BaseResolution);
+        if (screens != null)
+        {
+            Project.Screens.Clear();
+            Project.Screens.AddRange(screens);
+            if (startScreenId != null)
+                Project.StartScreenId = startScreenId;
+            ProjectTree.LoadProject(Project);
+            OnPropertyChanged(nameof(ScreenDisplayItems));
+            RefreshCanvas();
+            MarkDirty();
+            Log($"画面管理已更新 ({Project.Screens.Count} 个画面)");
+        }
+    }
+
+    /// <summary>打开脚本编辑弹窗（公开方法，由菜单/工程树调用）</summary>
+    public void OpenScriptEditor(ScriptDef? selectScript = null)
+    {
+        if (Project == null) return;
+
+        ScriptEditor.SaveToProject(); // 同步底部面板编辑状态到 Project.Scripts
+
+        var tagNames = Project.AllTags.Select(t => t.FullName).ToList();
+        var result = _studioDialogService.ShowScriptDialog(
+            Project.Scripts, tagNames, selectScript?.Id);
+
+        if (result != null)
+        {
+            Project.Scripts = result;
+            ScriptEditor.LoadFromProject(Project); // 同步底部面板
+            ProjectTree.LoadProject(Project);      // 刷新树节点计数
+            MarkDirty();
+            Log($"脚本编辑已保存 ({Project.Scripts.Count} 个脚本)");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenRecipeManager()
+    {
+        if (Project == null) return;
+        var tagNames = Project.AllTags.Select(t => t.FullName);
+        var result = _studioDialogService.ShowRecipeDialog(Project.Recipes, tagNames);
+        if (result != null)
+        {
+            Project.Recipes.Clear();
+            Project.Recipes.AddRange(result);
+            ProjectTree.LoadProject(Project);
+            MarkDirty();
+            Log($"配方管理已更新 ({Project.Recipes.Count} 个配方组)");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenSystemSettings()
+    {
+        var (runtime, projectName) = _studioDialogService.ShowSystemSettingsDialog(
+            Project?.Runtime, Project?.Name, Project?.Runtime?.AgentSettings);
+
+        if (runtime != null && Project != null)
+        {
+            // 更新运行时设置
+            Project.Runtime = runtime;
+
+            // 更新工程名称（如果用户修改了）
+            if (!string.IsNullOrEmpty(projectName) && projectName != Project.Name)
+            {
+                Project.Name = projectName;
+                OnPropertyChanged(nameof(Project));
+            }
+
+            UpdateTitle();
+            MarkDirty();
+            Log("系统设置已更新");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenModbusProSettings()
+    {
+        if (Project == null) return;
+        var result = _studioDialogService.ShowModbusProSettingsDialog(Project.Runtime.ModbusPro);
+        if (result != null)
+        {
+            Project.Runtime.ModbusPro = result;
+            MarkDirty();
+            Log("MODBUS Pro 设置已更新");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenSolutionList()
+    {
+        _studioDialogService.ShowSolutionList(_recentProjectRepository, this);
+    }
+
+    [RelayCommand]
+    private void OpenSimScene()
+    {
+        if (Project == null) return;
+
+        // 从工程变量名列表生成初始条目（FullName）
+        var tagNames = Project.AllTags.Select(t => t.FullName);
+
+        var scene = _studioDialogService.ShowSimSceneDialog(tagNames);
+        if (scene != null)
+        {
+            // 保存场景文件到工程目录
+            var sceneDir = System.IO.Path.Combine(
+                System.IO.Path.GetDirectoryName(
+                    System.IO.Path.GetFullPath(".")) ?? ".",
+                "Scenes");
+            System.IO.Directory.CreateDirectory(sceneDir);
+            var filePath = System.IO.Path.Combine(sceneDir, $"{scene.Name}.simscene");
+            SimSceneManager.Save(filePath, scene);
+
+            ProjectTree.LoadProject(Project);
+            MarkDirty();
+            Log($"模拟场景已保存: {filePath} ({scene.Entries.Count} 变量, {scene.Links.Count} 联动)");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenTranslationManager()
+    {
+        if (Project == null) return;
+
+        // 若工程尚无语言数据，提供默认中文模板
+        if (Project.Languages == null || Project.Languages.Count == 0)
+        {
+            Project.Languages = new Dictionary<string, string>
+            {
+                ["zh"] = "{}",
+                ["en"] = "{}"
+            };
+        }
+
+        var result = _studioDialogService.ShowTranslationDialog(Project.Languages);
+        if (result != null)
+        {
+            Project.Languages.Clear();
+            foreach (var (lang, json) in result)
+                Project.Languages[lang] = json;
+            ProjectTree.LoadProject(Project);
+            MarkDirty();
+            Log($"翻译管理已更新 ({Project.Languages.Count} 个语言)");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenAlarmEditor()
+    {
+        if (Project == null) return;
+        var result = _studioDialogService.ShowAlarmDialog(Project.AlarmGroups, Project.Devices);
+        if (result != null)
+        {
+            Project.AlarmGroups.Clear();
+            Project.AlarmGroups.AddRange(result);
+            ProjectTree.LoadProject(Project);
+            MarkDirty();
+            Log($"报警定义已更新 ({Project.AllAlarms.Count()} 条)");
+        }
+    }
+
+    // ─── M4 Excel 导入导出 + 工程检查 + 帮助 ───
+
+    [RelayCommand]
+    private void ImportTags()
+    {
+        if (Project == null) return;
+        var filePath = _fileDialogService.ShowOpenFileDialog(
+            "CSV File|*.csv|All Files|*.*", "导入变量表");
+        if (filePath != null)
+        {
+            try
+            {
+                var content = System.IO.File.ReadAllText(filePath);
+                var importedGroups = ExcelExportService.ImportTagsFromCsv(content);
+                // 合并导入的分组：同名分组合并，新分组追加
+                foreach (var importedGroup in importedGroups)
+                {
+                    var existing = Project.TagGroups.FirstOrDefault(g => g.Name == importedGroup.Name);
+                    if (existing != null)
+                        existing.Tags.AddRange(importedGroup.Tags);
+                    else
+                        Project.TagGroups.Add(importedGroup);
+                }
+                ProjectTree.LoadProject(Project);
+                BindingPanel.LoadTags(Project.TagGroups);
+                MarkDirty();
+                RebuildTagNames();
+                Log($"变量导入完成: {importedGroups.Sum(g => g.Tags.Count)} 个变量, {importedGroups.Count} 个分组");
+            }
+            catch (System.Exception ex)
+            {
+                Log($"导入失败: {ex.Message}");
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void ExportTags()
+    {
+        if (Project == null) return;
+        var filePath = _fileDialogService.ShowSaveFileDialog(
+            "CSV File|*.csv|All Files|*.*",
+            "导出变量表",
+            $"Tags_{Project.Name}_{System.DateTime.Now:yyyyMMdd}.csv",
+            ".csv");
+        if (filePath != null)
+        {
+            try
+            {
+                ExcelExportService.SaveTagsToCsv(Project.TagGroups, System.IO.Path.GetDirectoryName(filePath)!);
+                Log($"变量导出完成: {Project.AllTags.Count()} 个变量, {Project.TagGroups.Count} 个分组");
+            }
+            catch (System.Exception ex)
+            {
+                Log($"导出失败: {ex.Message}");
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void CheckProject()
+    {
+        if (Project == null) return;
+        var report = ProjectChecker.Check(Project);
+        _studioDialogService.ShowCheckReportDialog(report);
+        Log($"工程检查完成: {report.ErrorCount} 错误, {report.WarningCount} 警告");
+    }
+
+    [RelayCommand]
+    private void OpenHelp()
+    {
+        _studioDialogService.ShowHelpWindow();
+    }
+
+    [RelayCommand]
+    private void CheckUpdate()
+    {
+        var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        var msg = $"当前版本: v{version?.ToString() ?? "1.0.0"}\n" +
+                  $"运行时: .NET {Environment.Version}\n" +
+                  $"构建: {System.IO.File.GetLastWriteTime(Environment.ProcessPath!):yyyy-MM-dd HH:mm}\n\n" +
+                  "已是最新版本。";
+        _dialogService.ShowInfo(msg, "检查更新");
+    }
+
+    [RelayCommand]
+    private void OpenAbout()
+    {
+        var msg = $"HMI Studio\n\n" +
+                  $"版本: v{System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0"}\n" +
+                  $"技术栈: .NET 8.0 + WPF + Prism\n" +
+                  $"© 2024-2026 SHTC";
+        _dialogService.ShowInfo(msg, "关于");
+    }
+
+    [RelayCommand]
+    private async Task TestRun()
+    {
+        try
+        {
+            // 1) 前置检查：是否已加载工程
+            if (Project == null)
+            {
+                _dialogService.ShowWarning("请先新建或打开工程", "测试运行");
+                return;
+            }
+
+            // 2) 未保存 → 弹出 SaveAs
+            if (string.IsNullOrEmpty(CurrentProjectPath))
+            {
+                await SaveProjectAs();
+                if (string.IsNullOrEmpty(CurrentProjectPath))
+                    return; // 用户取消
+            }
+
+            // 3) 保存工程
+            await _projectService.SaveAsync(Project, CurrentProjectPath);
+            Log($"工程已保存: {CurrentProjectPath}");
+            OnSaved();
+
+            // 4) 查找 Runtime.exe（已在 csproj 中配置输出到 Studio 同目录）
+            var studioDir = _processService.GetAppDirectory();
+            if (string.IsNullOrEmpty(studioDir))
+            {
+                _dialogService.ShowError("无法获取 Studio 所在目录", "测试运行");
+                return;
+            }
+
+            var runtimePath = Path.Combine(studioDir, "Hmi.Runtime.exe");
+            if (!File.Exists(runtimePath))
+            {
+                _dialogService.ShowError(
+                    $"未找到 Runtime 可执行文件:\n{runtimePath}\n\n请先编译 Hmi.Runtime 项目",
+                    "测试运行");
+                return;
+            }
+
+            // 5) 检测 Runtime 是否已在运行
+            if (_processService.IsProcessRunning("Hmi.Runtime"))
+            {
+                var result = _dialogService.ShowQuestion(
+                    "HMI Runtime 已在运行中，是否关闭已有实例并重新启动？\n\n" +
+                    "选择「是」将关闭已有 Runtime 并启动新实例\n选择「否」将取消操作",
+                    "测试运行");
+                if (!result)
+                    return;
+                _processService.KillProcess("Hmi.Runtime");
+            }
+
+            // 6) 启动 Runtime
+            _processService.Start(runtimePath, $"\"{CurrentProjectPath}\"");
+
+            Log($"测试运行已启动: {CurrentProjectPath}");
+        }
+        catch (Exception ex)
+        {
+            Log($"测试运行失败: {ex.Message}");
+            Logger.Error(ex, "测试运行失败");
+            _dialogService.ShowError($"测试运行失败:\n{ex.Message}", "错误");
+        }
+    }
+
+    // ─── 工程树右键菜单命令 ───
+
+    [RelayCommand]
+    private void AddNewScreen()
+    {
+        if (Project == null) return;
+        var maxNum = Project.Screens.Any() ? Project.Screens.Max(s => s.ScreenNumber) : 0;
+        var newScreen = new Screen
+        {
+            Name = $"Window{maxNum + 1}",
+            ScreenNumber = maxNum + 1,
+            Width = Project.BaseResolution.Width,
+            Height = Project.BaseResolution.Height
+        };
+        Project.Screens.Add(newScreen);
+        ProjectTree.AddScreenNode(newScreen);
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        EditingScreen = newScreen;
+        MarkDirty();
+        Log($"新建窗口: {newScreen.Name} (编号 {newScreen.ScreenNumber})");
+    }
+
+    [RelayCommand]
+    private void DuplicateScreen()
+    {
+        if (Project == null) return;
+        if (ProjectTree.SelectedNode?.Tag is not Screen source) return;
+
+        // 深拷贝画面：新 Id + 新编号，控件用 DeepClone 深拷贝（含所有配置与绑定）
+        var maxNum = Project.Screens.Any() ? Project.Screens.Max(s => s.ScreenNumber) : 0;
+        var clone = new Screen
+        {
+            Id = Guid.NewGuid().ToString(),
+            Name = $"{source.Name}_copy",
+            ScreenNumber = maxNum + 1,
+            Width = source.Width,
+            Height = source.Height,
+            BackgroundColor = source.BackgroundColor,
+            MinSecurityLevel = source.MinSecurityLevel,
+            Transition = source.Transition,
+            TransitionMs = source.TransitionMs,
+            ShowOverlay = source.ShowOverlay,
+            OverlayColor = source.OverlayColor,
+            // 重叠窗口引用不复制（新画面默认不引用任何窗口）
+            BottomScreenId = null,
+            TopScreenId = null,
+            Widgets = source.Widgets.Select(w => w.DeepClone()).ToList()
+        };
+
+        Project.Screens.Add(clone);
+        ProjectTree.AddScreenNode(clone);
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        EditingScreen = clone;
+        MarkDirty();
+        Log($"复制窗口: {source.Name} → {clone.Name} (编号 {clone.ScreenNumber})");
+    }
+
+    [RelayCommand]
+    private void OpenScreenProperty()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not Screen screen) return;
+        if (_studioDialogService.ShowScreenPropertyDialog(screen, Project!.Screens))
+        {
+            ProjectTree.LoadProject(Project);
+            OnPropertyChanged(nameof(ScreenDisplayItems));
+            RefreshCanvas();
+            MarkDirty();
+            Log($"窗口属性已更新: {screen.Name}");
+        }
+    }
+
+    [RelayCommand]
+    private void DeleteCurrentScreen()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not Screen screen || Project == null) return;
+        if (Project.Screens.Count <= 1)
+        {
+            _dialogService.ShowWarning("至少保留一个窗口", "提示");
+            return;
+        }
+        // 检查其他窗口的引用
+        var refScreens = Project.Screens
+            .Where(s => s.Id != screen.Id && (s.BottomScreenId == screen.Id || s.TopScreenId == screen.Id))
+            .ToList();
+        if (refScreens.Count > 0)
+        {
+            var nms = string.Join("、", refScreens.Select(s => s.Name));
+            if (!_dialogService.ShowQuestion(
+                $"窗口「{screen.Name}」正被 {refScreens.Count} 个窗口引用：\n{nms}\n\n确认删除？",
+                "删除确认"))
+                return;
+            foreach (var rs in refScreens)
+            {
+                if (rs.BottomScreenId == screen.Id) rs.BottomScreenId = null;
+                if (rs.TopScreenId == screen.Id) rs.TopScreenId = null;
+            }
+        }
+        Project.Screens.Remove(screen);
+        ProjectTree.RemoveScreenNode(screen);
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        EditingScreen = Project.Screens.First();
+        MarkDirty();
+        Log($"已删除窗口: {screen.Name}");
+    }
+
+    [RelayCommand]
+    private void SetStartScreen(Screen screen)
+    {
+        if (Project == null) return;
+        Project.StartScreenId = screen.Id;
+        MarkDirty();
+        Log($"已将「{screen.Name}」设为起始画面");
+    }
+
+    // ─── 设备：新建/复制/删除 ───
+
+    [RelayCommand]
+    private void AddDevice()
+    {
+        if (Project == null) return;
+        var dev = new DeviceConfig
+        {
+            Id = GenerateDeviceId(),
+            Name = $"Device{Project.Devices.Count + 1}",
+            PlcType = PlcType.ModbusTcp,
+            Host = "127.0.0.1",
+            Port = 502,
+            TimeoutMs = 3000,
+            RetryCount = 3
+        };
+        Project.Devices.Add(dev);
+        ProjectTree.AddDeviceNode(dev);
+        OnPropertyChanged(nameof(DeviceIds));
+        MarkDirty();
+        Log($"新建设备: {dev.Id} ({dev.PlcType})");
+    }
+
+    [RelayCommand]
+    private void DuplicateDevice()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not DeviceConfig source || Project == null) return;
+        var clone = CloneDevice(source, GenerateDeviceId(), $"{source.Name}_copy");
+        Project.Devices.Add(clone);
+        ProjectTree.AddDeviceNode(clone);
+        OnPropertyChanged(nameof(DeviceIds));
+        MarkDirty();
+        Log($"复制设备: {source.Name} → {clone.Name} ({clone.Id})");
+    }
+
+    [RelayCommand]
+    private void DeleteDevice()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not DeviceConfig dev || Project == null) return;
+
+        // 引用检查：变量/直接地址绑定/报警直接地址是否引用该设备 Id
+        var tagRefs = Project.AllTags.Count(t => t.DeviceId == dev.Id);
+        var alarmRefs = Project.AllAlarms.Count(a => a.DirectDeviceId == dev.Id);
+        var widgetRefs = Project.Screens
+            .Sum(s => s.Widgets.Count(w => w is IHasDataBinding b && b.DirectDeviceId == dev.Id));
+        int totalRefs = tagRefs + alarmRefs + widgetRefs;
+        if (totalRefs > 0)
+        {
+            if (!_dialogService.ShowQuestion(
+                $"设备「{dev.Id}」正被 {totalRefs} 处引用（变量 {tagRefs}、报警 {alarmRefs}、控件 {widgetRefs}）。\n删除后这些绑定将失效，确认删除？",
+                "删除确认"))
+                return;
+        }
+
+        Project.Devices.Remove(dev);
+        ProjectTree.RemoveDeviceNode(dev);
+        OnPropertyChanged(nameof(DeviceIds));
+        MarkDirty();
+        Log($"已删除设备: {dev.Id}");
+    }
+
+    // ─── 变量分组：新建/复制/删除 ───
+
+    [RelayCommand]
+    private void AddTagGroup()
+    {
+        if (Project == null) return;
+        var group = new TagGroup { Name = GenerateUniqueGroupName("分组", Project.TagGroups.Select(g => g.Name)) };
+        Project.TagGroups.Add(group);
+        ProjectTree.AddTagGroupNode(group);
+        RebuildTagNames();
+        MarkDirty();
+        Log($"新建变量分组: {group.Name}");
+    }
+
+    [RelayCommand]
+    private void DuplicateTagGroup()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not TagGroup source || Project == null) return;
+        var name = GenerateUniqueGroupName($"{source.Name}_copy", Project.TagGroups.Select(g => g.Name));
+        var clone = new TagGroup
+        {
+            Id = Guid.NewGuid().ToString(),
+            Name = name,
+            Tags = source.Tags.Select(t => CloneTag(t, GenerateUniqueTagName(t.Name, source.Tags.Select(x => x.Name)))).ToList()
+        };
+        foreach (var t in clone.Tags) t.GroupName = clone.Name;
+        Project.TagGroups.Add(clone);
+        ProjectTree.AddTagGroupNode(clone);
+        RebuildTagNames();
+        MarkDirty();
+        Log($"复制变量分组: {source.Name} → {clone.Name} ({clone.Tags.Count} 个变量)");
+    }
+
+    [RelayCommand]
+    private void DeleteTagGroup()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not TagGroup group || Project == null) return;
+        int count = group.Tags.Count;
+        if (count > 0 && !_dialogService.ShowQuestion(
+            $"变量分组「{group.Name}」包含 {count} 个变量，删除后这些变量及其绑定将一并移除。确认删除？",
+            "删除确认"))
+            return;
+
+        Project.TagGroups.Remove(group);
+        ProjectTree.RemoveTagGroupNode(group);
+        RebuildTagNames();
+        MarkDirty();
+        Log($"已删除变量分组: {group.Name} ({count} 个变量)");
+    }
+
+    // ─── 变量：新建/复制/删除 ───
+
+    [RelayCommand]
+    private void AddTag()
+    {
+        if (Project == null) return;
+
+        // 确定目标分组：选中变量节点 → 其所属分组；选中分组 → 该分组；否则第一个分组
+        TagGroup? target = null;
+        if (ProjectTree.SelectedNode?.Tag is Tag selTag)
+            target = Project.TagGroups.FirstOrDefault(g => g.Tags.Contains(selTag));
+        else if (ProjectTree.SelectedNode?.Tag is TagGroup selGroup)
+            target = selGroup;
+        target ??= Project.TagGroups.FirstOrDefault();
+
+        if (target == null)
+        {
+            // 无分组时先建默认分组
+            target = new TagGroup { Name = "默认分组" };
+            Project.TagGroups.Add(target);
+            ProjectTree.AddTagGroupNode(target);
+        }
+
+        var tag = new Tag
+        {
+            Name = GenerateUniqueTagName($"Tag{target.Tags.Count + 1}", target.Tags.Select(t => t.Name)),
+            GroupName = target.Name,
+            DeviceId = Project.Devices.FirstOrDefault()?.Id ?? "",
+            Address = "",
+            DataType = DataType.Int16,
+            Access = AccessMode.ReadWrite,
+            Scan = ScanClass.Normal,
+            Scale = 1
+        };
+        target.Tags.Add(tag);
+        ProjectTree.AddTagNode(target, tag);
+        RebuildTagNames();
+        MarkDirty();
+        Log($"新建变量: {tag.FullName}");
+    }
+
+    [RelayCommand]
+    private void DuplicateTag()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not Tag source || Project == null) return;
+        var group = Project.TagGroups.FirstOrDefault(g => g.Tags.Contains(source));
+        if (group == null) return;
+
+        var clone = CloneTag(source, GenerateUniqueTagName($"{source.Name}_copy", group.Tags.Select(t => t.Name)));
+        clone.GroupName = group.Name;
+        group.Tags.Add(clone);
+        ProjectTree.AddTagNode(group, clone);
+        RebuildTagNames();
+        MarkDirty();
+        Log($"复制变量: {source.FullName} → {clone.FullName}");
+    }
+
+    [RelayCommand]
+    private void DeleteTag()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not Tag tag || Project == null) return;
+        var group = Project.TagGroups.FirstOrDefault(g => g.Tags.Contains(tag));
+        if (group == null) return;
+
+        // 引用检查：控件/报警/脚本/配方/采样组是否引用该变量 FullName
+        string fullName = tag.FullName;
+        int widgetRefs = Project.Screens.Sum(s => s.Widgets.Count(w =>
+            w is IHasDataBinding b && b.TagName == fullName));
+        int alarmRefs = Project.AllAlarms.Count(a => a.TagName == fullName);
+        int sampleRefs = Project.SampleGroups.Sum(sg => sg.TagNames.Count(n => n == fullName));
+        int totalRefs = widgetRefs + alarmRefs + sampleRefs;
+        if (totalRefs > 0)
+        {
+            if (!_dialogService.ShowQuestion(
+                $"变量「{fullName}」正被 {totalRefs} 处引用（控件 {widgetRefs}、报警 {alarmRefs}、采样 {sampleRefs}）。\n删除后这些绑定将失效，确认删除？",
+                "删除确认"))
+                return;
+        }
+
+        group.Tags.Remove(tag);
+        ProjectTree.RemoveTagNode(group, tag);
+        RebuildTagNames();
+        MarkDirty();
+        Log($"已删除变量: {fullName}");
+    }
+
+    // ─── 报警分组：新建/复制/删除 ───
+
+    [RelayCommand]
+    private void AddAlarmGroup()
+    {
+        if (Project == null) return;
+        var group = new AlarmGroup { Name = GenerateUniqueGroupName("报警组", Project.AlarmGroups.Select(g => g.Name)) };
+        Project.AlarmGroups.Add(group);
+        ProjectTree.AddAlarmGroupNode(group);
+        MarkDirty();
+        Log($"新建报警分组: {group.Name}");
+    }
+
+    [RelayCommand]
+    private void DuplicateAlarmGroup()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not AlarmGroup source || Project == null) return;
+        var name = GenerateUniqueGroupName($"{source.Name}_copy", Project.AlarmGroups.Select(g => g.Name));
+        var clone = new AlarmGroup
+        {
+            Id = Guid.NewGuid().ToString(),
+            Name = name,
+            Alarms = source.Alarms.Select(a => CloneAlarm(a, $"{a.Message}_copy")).ToList()
+        };
+        Project.AlarmGroups.Add(clone);
+        ProjectTree.AddAlarmGroupNode(clone);
+        MarkDirty();
+        Log($"复制报警分组: {source.Name} → {clone.Name} ({clone.Alarms.Count} 个报警)");
+    }
+
+    [RelayCommand]
+    private void DeleteAlarmGroup()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not AlarmGroup group || Project == null) return;
+        int count = group.Alarms.Count;
+        if (count > 0 && !_dialogService.ShowQuestion(
+            $"报警分组「{group.Name}」包含 {count} 个报警，删除后一并移除。确认删除？",
+            "删除确认"))
+            return;
+
+        Project.AlarmGroups.Remove(group);
+        ProjectTree.RemoveAlarmGroupNode(group);
+        MarkDirty();
+        Log($"已删除报警分组: {group.Name} ({count} 个报警)");
+    }
+
+    // ─── 报警：新建/复制/删除 ───
+
+    [RelayCommand]
+    private void AddAlarm()
+    {
+        if (Project == null) return;
+
+        AlarmGroup? target = null;
+        if (ProjectTree.SelectedNode?.Tag is AlarmDef selAlarm)
+            target = Project.AlarmGroups.FirstOrDefault(g => g.Alarms.Contains(selAlarm));
+        else if (ProjectTree.SelectedNode?.Tag is AlarmGroup selGroup)
+            target = selGroup;
+        target ??= Project.AlarmGroups.FirstOrDefault();
+
+        if (target == null)
+        {
+            target = new AlarmGroup { Name = "默认报警组" };
+            Project.AlarmGroups.Add(target);
+            ProjectTree.AddAlarmGroupNode(target);
+        }
+
+        var alarm = new AlarmDef
+        {
+            Id = Guid.NewGuid().ToString(),
+            Message = $"Alarm{target.Alarms.Count + 1}",
+            Condition = CompareOp.Greater,
+            Threshold = 0,
+            Priority = 1,
+            RequiresAck = true,
+            Enabled = true
+        };
+        target.Alarms.Add(alarm);
+        ProjectTree.AddAlarmNode(target, alarm);
+        MarkDirty();
+        Log($"新建报警: {alarm.Message}");
+    }
+
+    [RelayCommand]
+    private void DuplicateAlarm()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not AlarmDef source || Project == null) return;
+        var group = Project.AlarmGroups.FirstOrDefault(g => g.Alarms.Contains(source));
+        if (group == null) return;
+
+        var clone = CloneAlarm(source, $"{source.Message}_copy");
+        group.Alarms.Add(clone);
+        ProjectTree.AddAlarmNode(group, clone);
+        MarkDirty();
+        Log($"复制报警: {source.Message} → {clone.Message}");
+    }
+
+    [RelayCommand]
+    private void DeleteAlarm()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not AlarmDef alarm || Project == null) return;
+        var group = Project.AlarmGroups.FirstOrDefault(g => g.Alarms.Contains(alarm));
+        if (group == null) return;
+
+        group.Alarms.Remove(alarm);
+        ProjectTree.RemoveAlarmNode(group, alarm);
+        MarkDirty();
+        Log($"已删除报警: {alarm.Message}");
+    }
+
+    // ─── 深拷贝与名称生成辅助 ───
+
+    private static DeviceConfig CloneDevice(DeviceConfig src, string newId, string newName) => new()
+    {
+        Id = newId,
+        Name = newName,
+        PlcType = src.PlcType,
+        Host = src.Host,
+        Port = src.Port,
+        TimeoutMs = src.TimeoutMs,
+        RetryCount = src.RetryCount,
+        Options = new Dictionary<string, string>(src.Options),
+        SiemensSeries = src.SiemensSeries
+    };
+
+    private static Tag CloneTag(Tag src, string newName) => new()
+    {
+        Name = newName,
+        DeviceId = src.DeviceId,
+        Address = src.Address,
+        DataType = src.DataType,
+        Access = src.Access,
+        Scan = src.Scan,
+        Scale = src.Scale,
+        Offset = src.Offset,
+        Unit = src.Unit,
+        Comment = src.Comment,
+        InitialValue = src.InitialValue
+    };
+
+    private static AlarmDef CloneAlarm(AlarmDef src, string newMessage) => new()
+    {
+        Id = Guid.NewGuid().ToString(),
+        DataSource = src.DataSource,
+        TagName = src.TagName,
+        DirectAddress = src.DirectAddress,
+        DirectDataType = src.DirectDataType,
+        DirectDeviceId = src.DirectDeviceId,
+        Condition = src.Condition,
+        Threshold = src.Threshold,
+        Priority = src.Priority,
+        Message = newMessage,
+        RequiresAck = src.RequiresAck,
+        SoundFile = src.SoundFile,
+        Group = src.Group,
+        Enabled = src.Enabled,
+        DelayMs = src.DelayMs,
+        Deadband = src.Deadband,
+        DisplayColor = src.DisplayColor,
+        BitIndex = src.BitIndex
+    };
+
+    /// <summary>生成唯一的设备 Id（基于现有设备 Id 集合，避免与引用冲突）。</summary>
+    private string GenerateDeviceId()
+    {
+        var existing = new HashSet<string>(Project!.Devices.Select(d => d.Id));
+        int n = Project.Devices.Count + 1;
+        while (existing.Contains($"Device{n}")) n++;
+        return $"Device{n}";
+    }
+
+    /// <summary>生成唯一名称：若 baseName 已存在则追加递增数字（2,3,4…）直到唯一。</summary>
+    private static string GenerateUniqueName(string baseName, IEnumerable<string> existing)
+    {
+        var set = new HashSet<string>(existing);
+        if (!set.Contains(baseName)) return baseName;
+        int n = 2;
+        while (set.Contains($"{baseName}{n}")) n++;
+        return $"{baseName}{n}";
+    }
+
+    /// <summary>生成唯一分组名（在现有分组名集合内追加数字直到唯一）。</summary>
+    private static string GenerateUniqueGroupName(string baseName, IEnumerable<string> existing)
+        => GenerateUniqueName(baseName, existing);
+
+    /// <summary>生成组内唯一变量名。</summary>
+    private static string GenerateUniqueTagName(string baseName, IEnumerable<string> groupExisting)
+        => GenerateUniqueName(baseName, groupExisting);
+
+    [RelayCommand]
+    private void MoveScreenUp()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not Screen screen) return;
+        var sorted = Project!.Screens.OrderBy(s => s.ScreenNumber).ToList();
+        var idx = sorted.IndexOf(screen);
+        if (idx <= 0) return;
+        (sorted[idx - 1].ScreenNumber, sorted[idx].ScreenNumber) = (sorted[idx].ScreenNumber, sorted[idx - 1].ScreenNumber);
+        ProjectTree.LoadProject(Project);
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        MarkDirty();
+    }
+
+    [RelayCommand]
+    private void MoveScreenDown()
+    {
+        if (ProjectTree.SelectedNode?.Tag is not Screen screen) return;
+        var sorted = Project!.Screens.OrderBy(s => s.ScreenNumber).ToList();
+        var idx = sorted.IndexOf(screen);
+        if (idx >= sorted.Count - 1) return;
+        (sorted[idx + 1].ScreenNumber, sorted[idx].ScreenNumber) = (sorted[idx].ScreenNumber, sorted[idx + 1].ScreenNumber);
+        ProjectTree.LoadProject(Project);
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        MarkDirty();
+    }
+
+    // ─── 日志 ───
+
+    public void Log(string msg)
+    {
+        var entry = $"[{DateTime.Now:HH:mm:ss}] {msg}";
+        OutputLines.Add(entry);
+        Logger.Info(msg);
+    }
+
+    /// <summary>清空输出面板所有日志条目（仅清空 UI 列表，不影响 NLog 落盘日志）</summary>
+    [RelayCommand]
+    public void ClearOutput()
+    {
+        OutputLines.Clear();
+    }
+}

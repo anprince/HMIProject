@@ -1,0 +1,53 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041</TargetFramework>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <!-- 只需英文，减少 NuGet 依赖自动复制的多语言 satellite 资源文件夹 -->
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AvalonEdit" Version="6.3.0.90" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Dirkster.AvalonDock" Version="4.72.1" />
+    <PackageReference Include="Dirkster.AvalonDock.Themes.VS2013" Version="4.72.1" />
+    <PackageReference Include="LiveChartsCore.SkiaSharpView.WPF" Version="2.0.5" />
+    <PackageReference Include="NLog" Version="6.1.3" />
+    <PackageReference Include="Prism.DryIoc" Version="9.0.537" />
+    <PackageReference Include="Prism.Wpf" Version="9.0.537" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\AppIcon.png" />
+    <Resource Include="Assets\AppIcon.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hmi.Agent\Hmi.Agent.csproj" />
+    <ProjectReference Include="..\Hmi.Core\Hmi.Core.csproj" />
+    <ProjectReference Include="..\Hmi.Controls\Hmi.Controls.csproj" />
+    <ProjectReference Include="..\Hmi.Engine\Hmi.Engine.csproj" />
+    <ProjectReference Include="..\Hmi.Plugins.Sample\Hmi.Plugins.Sample.csproj" />
+    <ProjectReference Include="..\Hmi.Scripting\Hmi.Scripting.csproj" />
+    <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
+  </ItemGroup>
+
+  <!-- 构建后清除 NuGet 依赖自动生成的多语言 satellite 资源文件夹（de/、zh-Hans/、pt-BR/ 等），保留 runtimes/Data -->
+  <Target Name="RemoveSatelliteFolders" AfterTargets="Build">
+    <ItemGroup>
+      <_SatOutDir Include="$([System.IO.Directory]::GetDirectories('$(OutDir)'))" />
+    </ItemGroup>
+    <ItemGroup>
+      <_SatCulture Include="@(_SatOutDir)"
+                   Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\\[a-z]{2}(-[a-zA-Z]{2,4})?$'))" />
+    </ItemGroup>
+    <RemoveDir Directories="@(_SatCulture)" ContinueOnError="true" />
+    <Message Text="RemoveSatelliteFolders: removed @(_SatCulture->Count()) satellite language folder(s)" Importance="low" />
+  </Target>
+
+</Project>

@@ -1,0 +1,100 @@
+<UserControl x:Class="Hmi.Studio.Views.AgentPanelView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Hmi.Studio.Views"
+             xmlns:vm="clr-namespace:Hmi.Studio.ViewModels"
+             xmlns:conv="clr-namespace:Hmi.Controls.Converters;assembly=Hmi.Controls">
+    <Grid Background="{DynamicResource ThemeSecondaryBackground}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 模型选择 Header -->
+        <Border Grid.Row="0" Padding="4,3" BorderBrush="{DynamicResource ThemeBorderColor}"
+                BorderThickness="0,0,0,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="模型:" VerticalAlignment="Center" FontSize="11"
+                           Foreground="{DynamicResource ThemeSecondaryText}" Margin="0,0,6,0"/>
+                <ComboBox Grid.Column="1" Height="22" FontSize="11"
+                          ItemsSource="{Binding AvailableModels}"
+                          SelectedItem="{Binding SelectedModel}"
+                          IsEnabled="{Binding IsBusy, Converter={x:Static conv:InverseBoolConverter.Instance}}"
+                          VerticalContentAlignment="Center"/>
+            </Grid>
+        </Border>
+
+        <!-- 消息历史 -->
+        <ListBox Grid.Row="1" ItemsSource="{Binding Messages}"
+                 Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:ChatMessage}">
+                    <Border Margin="4,2" Padding="8,4" CornerRadius="6"
+                            MaxWidth="500">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Role}" Value="user">
+                                        <Setter Property="Background" Value="#2196F3"/>
+                                        <Setter Property="HorizontalAlignment" Value="Right"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Role}" Value="assistant">
+                                        <Setter Property="Background" Value="#4CAF50"/>
+                                        <Setter Property="HorizontalAlignment" Value="Left"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Role}" Value="system">
+                                        <Setter Property="Background" Value="#FF9800"/>
+                                        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Content}" Foreground="White"
+                                       FontSize="12" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Timestamp}" Foreground="#B3FFFFFF"
+                                       FontSize="9" Margin="0,2,0,0"
+                                       HorizontalAlignment="Right"/>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+
+        <!-- 输入区域 -->
+        <Border Grid.Row="2" BorderBrush="{DynamicResource ThemeBorderColor}"
+                BorderThickness="0,1,0,0">
+            <Grid Margin="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0" Text="{Binding UserInput, UpdateSourceTrigger=PropertyChanged}"
+                         FontSize="12" AcceptsReturn="False"
+                         VerticalContentAlignment="Center"
+                         IsEnabled="{Binding IsBusy, Converter={x:Static conv:InverseBoolConverter.Instance}}">
+                    <TextBox.InputBindings>
+                        <KeyBinding Key="Enter" Command="{Binding SendMessageCommand}"/>
+                    </TextBox.InputBindings>
+                </TextBox>
+                <Button Grid.Column="1" Content="发送" Width="50" Height="28"
+                        Command="{Binding SendMessageCommand}" Margin="4,0"
+                        IsEnabled="{Binding IsBusy, Converter={x:Static conv:InverseBoolConverter.Instance}}"/>
+                <Button Grid.Column="2" Content="清除" Width="50" Height="28"
+                        Command="{Binding ClearChatCommand}"/>
+            </Grid>
+        </Border>
+
+        <!-- 底部状态 -->
+        <TextBlock Grid.Row="2" Text="{Binding StatusText}"
+                   FontSize="10" Foreground="{DynamicResource ThemeSecondaryText}"
+                   Margin="4,0,4,34"/>
+    </Grid>
+</UserControl>

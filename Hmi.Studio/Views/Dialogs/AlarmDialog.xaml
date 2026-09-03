@@ -1,0 +1,322 @@
+<Window x:Class="Hmi.Studio.Views.Dialogs.AlarmDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="clr-namespace:Hmi.Studio.Converters"
+        Title="报警定义管理" Height="580" Width="1050"
+        WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip">
+    <Window.Resources>
+        <converters:NullableColorArgbToBrushConverter x:Key="ColorArgbToBrush"/>
+        <converters:ColorArgbToStringConverter x:Key="ColorArgbToHex"/>
+    </Window.Resources>
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 工具栏 -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button Content="新建分组" Width="70" Click="AddGroup_Click" Margin="0,0,4,0" ToolTip="新建一个报警分组（独立报警表）"/>
+            <Button Content="删除分组" Width="70" Click="DeleteGroup_Click" Margin="0,0,12,0" ToolTip="删除当前选中分组及其所有报警"/>
+            <Button Content="+ 添加" Width="60" Click="Add_Click" Margin="0,0,4,0"/>
+            <Button Content="- 删除" Width="60" Click="Delete_Click"/>
+        </StackPanel>
+
+        <!-- 主体：左侧分组列表 + 右侧报警表 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="200"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左：报警分组列表 -->
+            <DockPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock DockPanel.Dock="Top" Text="报警分组" FontWeight="Bold" Margin="2,0,0,4"/>
+                <ListBox x:Name="GroupList"
+                         ItemsSource="{Binding Groups}"
+                         SelectedItem="{Binding SelectedGroup, UpdateSourceTrigger=PropertyChanged}"
+                         DisplayMemberPath="Name"
+                         SelectionChanged="GroupList_SelectionChanged">
+                    <ListBox.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="重命名" Click="RenameGroup_Click"/>
+                            <Separator/>
+                            <MenuItem Header="删除分组" Click="DeleteGroup_Click"/>
+                        </ContextMenu>
+                    </ListBox.ContextMenu>
+                </ListBox>
+            </DockPanel>
+
+            <!-- 右：当前分组报警表 -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="2,0,0,4">
+                    <TextBlock Text="分组：" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBox x:Name="GroupNameBox" Width="180" VerticalAlignment="Center"
+                             LostFocus="GroupNameBox_LostFocus"
+                             PreviewKeyDown="GroupNameBox_PreviewKeyDown"
+                             Margin="0,0,8,0"
+                             ToolTip="分组名须符合 C# 变量命名规则（字母/下划线开头，可含数字与下划线，非 C# 关键字），且不能与其他分组重名"/>
+                    <TextBlock Text="{Binding GroupAlarmCount}" VerticalAlignment="Center" Foreground="Gray"/>
+                </StackPanel>
+                <DataGrid Grid.Row="1" x:Name="AlarmGrid" AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="True"
+                          ItemsSource="{Binding Items}" SelectionMode="Extended"
+                          RowHeight="28" AlternatingRowBackground="#F5F7FA"
+                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E5E9F0" VerticalGridLinesBrush="#D0D7DE">
+                    <!-- 统一样式：单元格/表头垂直居中 -->
+                    <DataGrid.Resources>
+                        <Style x:Key="AlarmCellStyle" TargetType="DataGridCell">
+                            <Setter Property="VerticalAlignment" Value="Center"/>
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="Padding" Value="6,0"/>
+                            <Setter Property="BorderThickness" Value="0"/>
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                        </Style>
+                        <Style x:Key="AlarmColumnHeaderStyle" TargetType="DataGridColumnHeader">
+                            <Setter Property="VerticalAlignment" Value="Center"/>
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                            <Setter Property="Padding" Value="6,0"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Style>
+                        <Style TargetType="DataGridCell" BasedOn="{StaticResource AlarmCellStyle}"/>
+                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AlarmColumnHeaderStyle}"/>
+                        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="MinHeight" Value="24"/>
+                        </Style>
+                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                        </Style>
+                    </DataGrid.Resources>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="消息" Binding="{Binding Message, UpdateSourceTrigger=LostFocus}" Width="140">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTemplateColumn Header="数据来源" Width="80">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DataSource}" VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <ComboBox ItemsSource="{Binding DataContext.DataSourceTypes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              SelectedValue="{Binding DataSource, UpdateSourceTrigger=PropertyChanged}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Display"
+                                              HorizontalAlignment="Stretch"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="变量名" Width="110">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding TagName}" VerticalAlignment="Center"
+                                               Visibility="{Binding IsVariableSource, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding TagName, UpdateSourceTrigger=LostFocus}"
+                                             VerticalAlignment="Center"
+                                             Visibility="{Binding IsVariableSource, Converter={StaticResource BoolToVisibilityConverter}}"
+                                             ToolTip="变量模式：从工程变量表选择绑定的变量"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <!-- 设备列始终显示下拉框：单击即可弹出选择（无需双击进入编辑），IsEditable=False 保证选中立即写回 DirectDeviceId -->
+                        <DataGridTemplateColumn Header="设备" Width="100">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <ComboBox ItemsSource="{Binding DataContext.DeviceIds, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              SelectedValue="{Binding DirectDeviceId, UpdateSourceTrigger=PropertyChanged}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Display"
+                                              IsEditable="False"
+                                              HorizontalAlignment="Stretch"
+                                              IsEnabled="{Binding IsDirectSource}"
+                                              Visibility="{Binding IsDirectSource, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="直接地址" Width="100">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DirectAddress}" VerticalAlignment="Center"
+                                               Visibility="{Binding IsDirectSource, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding DirectAddress, UpdateSourceTrigger=LostFocus}"
+                                             VerticalAlignment="Center"
+                                             Visibility="{Binding IsDirectSource, Converter={StaticResource BoolToVisibilityConverter}}"
+                                             ToolTip="直接地址模式：直连 PLC 地址，如 D100 / M0 / DB1.DBW0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="数据类型" Width="90" x:Name="TypeCol">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DirectDataType}" VerticalAlignment="Center"
+                                               Visibility="{Binding IsDirectSource, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <ComboBox ItemsSource="{Binding DataContext.DataTypes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              SelectedItem="{Binding DirectDataType, UpdateSourceTrigger=PropertyChanged}"
+                                              HorizontalAlignment="Stretch"
+                                              IsEnabled="{Binding IsDirectSource}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="条件" Width="80" x:Name="ConditionCol">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Condition}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <ComboBox ItemsSource="{Binding DataContext.Conditions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              SelectedItem="{Binding Condition, UpdateSourceTrigger=PropertyChanged}"
+                                              HorizontalAlignment="Stretch"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="阈值" Width="60">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Threshold}" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                               Visibility="{Binding IsNumericType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding Threshold, UpdateSourceTrigger=LostFocus}"
+                                             HorizontalContentAlignment="Center" VerticalAlignment="Center"
+                                             Visibility="{Binding IsNumericType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="优先级" Binding="{Binding Priority, UpdateSourceTrigger=LostFocus}" Width="55">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridCheckBoxColumn Header="需确认" Binding="{Binding RequiresAck, UpdateSourceTrigger=PropertyChanged}" Width="55">
+                            <DataGridCheckBoxColumn.ElementStyle>
+                                <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                </Style>
+                            </DataGridCheckBoxColumn.ElementStyle>
+                        </DataGridCheckBoxColumn>
+                        <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50">
+                            <DataGridCheckBoxColumn.ElementStyle>
+                                <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                </Style>
+                            </DataGridCheckBoxColumn.ElementStyle>
+                        </DataGridCheckBoxColumn>
+                        <DataGridTemplateColumn Header="延迟(ms)" Width="60">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DelayMs}" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                               Visibility="{Binding IsNumericType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding DelayMs, UpdateSourceTrigger=LostFocus}"
+                                             HorizontalContentAlignment="Center" VerticalAlignment="Center"
+                                             Visibility="{Binding IsNumericType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="死区" Width="55">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Deadband}" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                               Visibility="{Binding IsNumericType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding Deadband, UpdateSourceTrigger=LostFocus}"
+                                             HorizontalContentAlignment="Center" VerticalAlignment="Center"
+                                             Visibility="{Binding IsNumericType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="位偏移" Width="55">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding BitIndex}" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                               Visibility="{Binding IsBoolType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding BitIndex, UpdateSourceTrigger=LostFocus}"
+                                             HorizontalContentAlignment="Center" VerticalAlignment="Center"
+                                             Visibility="{Binding IsBoolType, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="显示颜色" Width="90">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Rectangle x:Name="AlarmColorSwatch" Width="16" Height="16" RadiusX="3" RadiusY="3"
+                                                   Margin="2,0,6,0" VerticalAlignment="Center"
+                                                   Stroke="{DynamicResource ThemeBorderColor}" StrokeThickness="1"
+                                                   Fill="{Binding DisplayColor, Converter={StaticResource ColorArgbToBrush}}"/>
+                                        <TextBlock Text="{Binding DisplayColor, TargetNullValue=自动}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBox Text="{Binding DisplayColor, Converter={StaticResource ColorArgbToHex}, UpdateSourceTrigger=LostFocus}"
+                                                 Width="70" VerticalAlignment="Center" ToolTip="输入 hex 颜色，如 #FF0000（留空=按优先级自动着色）"/>
+                                        <Button Content="自动" Margin="4,0,0,0" Padding="4,1"
+                                                ToolTip="清除自定义颜色，恢复按优先级着色"
+                                                Click="AlarmColorAuto_Click"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="声音文件" Binding="{Binding SoundFile, UpdateSourceTrigger=LostFocus}" Width="*">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Grid>
+        </Grid>
+
+        <!-- 底栏 -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="确定" Width="70" Click="Ok_Click" Margin="0,0,8,0" IsDefault="True"/>
+            <Button Content="取消" Width="70" Click="Cancel_Click" IsCancel="True"/>
+        </StackPanel>
+    </Grid>
+</Window>

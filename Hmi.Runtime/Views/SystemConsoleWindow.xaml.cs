@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Hmi.Core;
-using Hmi.Drivers;
 using Hmi.Engine;
 using Hmi.Storage;
 
@@ -38,6 +37,7 @@ public partial class SystemConsoleWindow : Window
 
     private readonly Project _project;
     private readonly DeviceManager _dm;
+    private readonly Hmi.Core.IDeviceDriverFactory _driverFactory;
     private readonly IProjectService _projectService;
     private readonly string? _projectSourcePath;
 
@@ -58,6 +58,7 @@ public partial class SystemConsoleWindow : Window
     public SystemConsoleWindow(
         Project project,
         DeviceManager deviceManager,
+        Hmi.Core.IDeviceDriverFactory driverFactory,
         IProjectService projectService,
         string? projectSourcePath)
     {
@@ -65,6 +66,7 @@ public partial class SystemConsoleWindow : Window
 
         _project = project;
         _dm = deviceManager;
+        _driverFactory = driverFactory;
         _projectService = projectService;
         _projectSourcePath = projectSourcePath;
 
@@ -192,7 +194,7 @@ public partial class SystemConsoleWindow : Window
     {
         try
         {
-            var ok = await _dm.ReconfigureDeviceAsync(config, cfg => new HslDeviceDriver(cfg));
+            var ok = await _dm.ReconfigureDeviceAsync(config, _driverFactory.Create);
             RefreshDeviceList();
             if (ok)
                 MessageBox.Show("设备连接参数已生效，连接成功，无需重启。", "系统控制台",

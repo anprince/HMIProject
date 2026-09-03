@@ -275,4 +275,67 @@ public class EngineTests
         Assert.Contains(updates, u => u.TagId == "Tag1");
         Assert.Contains(updates, u => u.TagId == "Tag2");
     }
+
+    /// <summary>
+    /// 回归（2026-09-03）：运行中反复 RebuildScanGroups（模拟画面导航）+ 收尾 Stop。
+    /// 旧实现在 Stop/Rebuild 中先 Dispose timer/cts，正在 await WaitForNextTickAsync
+    /// 或使用 ct 读 PLC 的循环会抛 ObjectDisposedException 逃逸成未观察异常，扫描组静默死亡；
+    /// 且新旧扫描组并存导致 BatchUpdate 双发。修复后：循环自行释放资源、安静退出、重建后仍正常轮询。
+    /// 存活判据：排空 Subscribe 通道积压后，重建完成必须能在超时内收到新的 BatchUpdate。
+    /// </summary>
+    [Fact]
+    public async Task PollEngine_RebuildDuringRun_KeepsPolling()
+    {
+        var sim = new SimDriver("Sim1");
+        await sim.ConnectAsync();
+        sim.Register("T1", 42.0);
+
+        var dm = new DeviceManager();
+        dm.Register(sim);
+        var cache = new TagCache();
+        var engine = new PollEngine(dm, cache);
+        engine.MergeGap = 0;
+        var reader = engine.Subscribe(); // 观察 BatchUpdate 流：证明扫描组存活
+        engine.Configure(new[]
+        {
+            new ScanGroup
+            {
+                DeviceId = "Sim1", PeriodMs = 20,
+                RefList = { new TagRef("T1", "T1", DataType.Double) }
+            }
+        });
+        engine.Start();
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (cache.Get("T1").Quality != Quality.Good && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+        Assert.Equal(Quality.Good, cache.Get("T1").Quality);
+
+        // Fast(有循环) ↔ Event(无循环) 交替重建，最后回到 Fast
+        var eventTags = new List<Tag> { new Tag { Name = "T1", DeviceId = "Sim1", Address = "T1", Scan = ScanClass.Event } };
+        var fastTags = new List<Tag> { new Tag { Name = "T1", DeviceId = "Sim1", Address = "T1", Scan = ScanClass.Fast } };
+        for (int i = 0; i < 6; i++)
+        {
+            engine.RebuildScanGroups(i % 2 == 0 ? eventTags : fastTags);
+            await Task.Delay(30);
+        }
+        engine.RebuildScanGroups(fastTags);
+
+        // 重建后轮询组必须仍存活：排空积压后，5s 内必须再收到新的 BatchUpdate
+        while (reader.TryRead(out _)) { }
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var gotNewUpdate = false;
+        try
+        {
+            await foreach (var _ in reader.ReadAllAsync(cts.Token))
+            {
+                gotNewUpdate = true;
+                break;
+            }
+        }
+        catch (OperationCanceledException) { }
+        Assert.True(gotNewUpdate, "Rebuild 后扫描组静默死亡：5s 内未收到任何新 BatchUpdate");
+
+        // Stop 必须干净返回（内部限时等待循环退出，不再有 ODE 逃逸）
+        engine.Stop();
+    }
 }

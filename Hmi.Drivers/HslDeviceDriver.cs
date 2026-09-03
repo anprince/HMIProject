@@ -174,29 +174,38 @@ public sealed class HslDeviceDriver : IDeviceDriver
         return results;
     }
 
-    public Task<bool> WriteAsync(string address, object value, DataType type, CancellationToken ct = default)
+    /// <summary>
+    /// 异步写入 PLC（真异步：await 期间不阻塞调用线程）。失败返回 false（不抛异常，保持"失败隔离"契约）；
+    /// ct 取消同样返回 false。
+    /// </summary>
+    public async Task<bool> WriteAsync(string address, object value, DataType type, CancellationToken ct = default)
     {
+        if (ct.IsCancellationRequested) return false;
         try
         {
-            var ok = type switch
+            OperateResult op = type switch
             {
-                DataType.Bool   => _plc.Write(address, Convert.ToBoolean(value)).IsSuccess,
-                DataType.Int16  => _plc.Write(address, Convert.ToInt16(value)).IsSuccess,
-                DataType.UInt16 => _plc.Write(address, Convert.ToUInt16(value)).IsSuccess,
-                DataType.Int32  => _plc.Write(address, Convert.ToInt32(value)).IsSuccess,
-                DataType.UInt32 => _plc.Write(address, Convert.ToUInt32(value)).IsSuccess,
-                DataType.Int64  => _plc.Write(address, Convert.ToInt64(value)).IsSuccess,
-                DataType.Float  => _plc.Write(address, Convert.ToSingle(value)).IsSuccess,
-                DataType.Double => _plc.Write(address, Convert.ToDouble(value)).IsSuccess,
-                DataType.String => _plc.Write(address, value.ToString() ?? "").IsSuccess,
-                _ => _plc.Write(address, Convert.ToInt16(value)).IsSuccess
+                DataType.Bool   => await _plc.WriteAsync(address, Convert.ToBoolean(value)).ConfigureAwait(false),
+                DataType.Int16  => await _plc.WriteAsync(address, Convert.ToInt16(value)).ConfigureAwait(false),
+                DataType.UInt16 => await _plc.WriteAsync(address, Convert.ToUInt16(value)).ConfigureAwait(false),
+                DataType.Int32  => await _plc.WriteAsync(address, Convert.ToInt32(value)).ConfigureAwait(false),
+                DataType.UInt32 => await _plc.WriteAsync(address, Convert.ToUInt32(value)).ConfigureAwait(false),
+                DataType.Int64  => await _plc.WriteAsync(address, Convert.ToInt64(value)).ConfigureAwait(false),
+                DataType.Float  => await _plc.WriteAsync(address, Convert.ToSingle(value)).ConfigureAwait(false),
+                DataType.Double => await _plc.WriteAsync(address, Convert.ToDouble(value)).ConfigureAwait(false),
+                DataType.String => await _plc.WriteAsync(address, value.ToString() ?? "").ConfigureAwait(false),
+                _ => await _plc.WriteAsync(address, Convert.ToInt16(value)).ConfigureAwait(false)
             };
-            return Task.FromResult(ok);
+            return op.IsSuccess;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (Exception ex)
         {
             Logger.Debug(ex, "[{DriverId}] WriteAsync failed for {Address} ({Type})", _config.Id, address, type);
-            return Task.FromResult(false);
+            return false;
         }
     }
 
@@ -205,7 +214,8 @@ public sealed class HslDeviceDriver : IDeviceDriver
         int count = 0;
         for (int i = 0; i < refs.Length; i++)
         {
-            if (await WriteAsync(refs[i].Address, values[i], refs[i].DataType, ct))
+            if (ct.IsCancellationRequested) break; // 取消时立即停止剩余写入
+            if (await WriteAsync(refs[i].Address, values[i], refs[i].DataType, ct).ConfigureAwait(false))
                 count++;
         }
         return count;

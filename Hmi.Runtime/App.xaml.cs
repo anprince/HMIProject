@@ -107,11 +107,11 @@ public partial class App : PrismApplication
 
         try
         {
-            // ⚡ 先加载主题资源，确保 MainWindow 创建时 DynamicResource 可用
-            ThemeManager.ApplySavedTheme();
-            WidgetTypeRegistration.EnsureRegistered();
-
-            base.OnStartup(e);  // Prism 初始化 → 创建 MainWindow
+            // ⚡ 确定工程后立即显示启动窗口，替代主窗口加载期间的空白期；
+            // 主窗口在工程加载完成、首帧就绪后才显示（见 RunStartupSequenceAsync）
+            var splash = new Views.SplashWindow();
+            splash.Show();
+            _ = RunStartupSequenceAsync(splash, e);
         }
         catch (Exception ex)
         {
@@ -121,6 +121,76 @@ public partial class App : PrismApplication
                 MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    /// <summary>
+    /// 启动序列：等启动窗口首帧上屏 → Prism 初始化（主窗口保持隐藏）→ 加载工程 →
+    /// 显示主窗口，等其首帧渲染完成后关闭启动窗口（Splash → 主界面无缝切换）。
+    /// </summary>
+    private async Task RunStartupSequenceAsync(Views.SplashWindow splash, StartupEventArgs e)
+    {
+        try
+        {
+            splash.Report("正在初始化…");
+            // 先让启动窗口完整上屏，之后 UI 线程的同步阻塞（SQLite 初始化、ZIP 解压等）
+            // 期间用户看到的都是启动画面而非空白
+            await splash.WaitForFirstRenderAsync();
+
+            // ⚡ 先加载主题资源，确保 MainWindow 创建时 DynamicResource 可用
+            ThemeManager.ApplySavedTheme();
+            WidgetTypeRegistration.EnsureRegistered();
+
+            base.OnStartup(e);  // Prism 初始化 → 创建 MainWindow（OnInitialized 已重写为不立即显示）
+
+            var shell = (Views.MainWindow)MainWindow;  // InitializeShell 已设置 Application.MainWindow
+
+            await shell.RunStartupAsync(new Progress<string>(splash.Report));
+
+            // 主窗口在启动窗口之下渲染首帧，渲染完成后再撤掉启动窗口，避免任何空白闪烁
+            shell.Show();
+            await WaitForFirstRenderAsync(shell, TimeSpan.FromSeconds(3));
+            splash.Close();
+        }
+        catch (Exception ex)
+        {
+            Logger.Fatal(ex, "[Startup] App startup failed");
+            System.Diagnostics.Debug.WriteLine($"App startup failed: {ex}");
+            splash.Close();
+            MessageBox.Show($"启动失败: {ex.Message}", "HMI Runtime",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+        }
+    }
+
+    /// <summary>等待窗口首帧渲染完成（ContentRendered）；超时兜底防止极少数情况事件不触发。</summary>
+    private static async Task WaitForFirstRenderAsync(Window window, TimeSpan timeout)
+    {
+        var rendered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Handler(object? s, EventArgs args) => rendered.TrySetResult(true);
+        window.ContentRendered += Handler;
+        try
+        {
+            await Task.WhenAny(rendered.Task, Task.Delay(timeout));
+        }
+        finally
+        {
+            window.ContentRendered -= Handler;
+        }
+    }
+
+    /// <summary>base 实现仅设置 Application.MainWindow = shell，不显示窗口，照常调用。</summary>
+    protected override void InitializeShell(Window shell)
+    {
+        base.InitializeShell(shell);
+    }
+
+    /// <summary>
+    /// 不调用 base（base 会立即 MainWindow.Show()，导致加载期间主窗口带空白画面出现）。
+    /// 主窗口由 RunStartupSequenceAsync 在工程加载完成、首帧就绪后显式 Show，
+    /// 加载期间的视觉空白由 SplashWindow 覆盖。
+    /// </summary>
+    protected override void OnInitialized()
+    {
     }
 
     protected override Window CreateShell() => Container.Resolve<Views.MainWindow>();
@@ -154,6 +224,12 @@ public partial class App : PrismApplication
         // 引擎核心服务（单例，全局共享）
         containerRegistry.RegisterSingleton<DeviceManager>();
         containerRegistry.RegisterSingleton<TagCache>();
+
+        // 驱动工厂：Runtime 只依赖接口，具体驱动类型（HslDeviceDriver/SimDriver）由 Hmi.Drivers 提供
+        containerRegistry.RegisterSingleton<Hmi.Core.IDeviceDriverFactory, Hmi.Drivers.DefaultDriverFactory>();
+
+        // SHModbusPro 生命周期（数据池 + 本地驱动 + 外部 Server）也收口到 Hmi.Drivers
+        containerRegistry.RegisterSingleton<Hmi.Core.IShModbusProService, Hmi.Drivers.ShModbusProService>();
 
         // 本地化服务（包裹 IResourceManager）
         containerRegistry.RegisterSingleton<ILocalizationService>(sp =>

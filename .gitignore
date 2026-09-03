@@ -361,14 +361,19 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
-# AI 工具目录（CodeBuddy / 旧 WorkBuddy）与生成的说明文件，不入库
-/.codebuddy/
-/.workbuddy/
-/CODEBUDDY.md
+# CodeBuddy project config
+/.codebuddy/rules
+/.codebuddy/skills
+/.codebuddy/superpowers-codebuddy
+/.workbuddy/memory
+/.codebuddy/plans
 
 # 图标生成辅助脚本
 /_check_icon.ps1
 /Hmi.Studio/Assets/_check_icon.ps1
+
+# AI 工具生成的计划/会话目录（非项目源码）
+/.zcode/
 
 # Build & test artifacts
 /build_output.txt
@@ -396,3 +401,6 @@ FodyWeavers.xsd
 appsettings.*.json
 secrets.json
 *.local.json
+
+# AI 开发笔记（含本机绝对路径，不随仓库分发）
+/.codebuddy/memory/

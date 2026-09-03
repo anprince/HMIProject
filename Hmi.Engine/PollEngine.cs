@@ -15,6 +15,8 @@ public sealed class PollEngine
     private readonly TagCache _tagCache;
     private readonly List<ScanGroup> _scanGroups = new();
     private readonly ConcurrentDictionary<string, (PeriodicTimer Timer, CancellationTokenSource Cts)> _timers = new();
+    /// <summary>每个扫描组的轮询循环任务（Stop/Rebuild 限时等待旧循环退出用，防新旧组并存双发 BatchUpdate）</summary>
+    private readonly ConcurrentDictionary<string, Task> _loopTasks = new();
     private volatile bool _running;
 
     /// <summary>BatchUpdate 主管道 —— 轮询结果发布到此 Channel</summary>
@@ -61,15 +63,21 @@ public sealed class PollEngine
     /// </summary>
     public void RebuildScanGroups(IReadOnlyList<Tag> filteredTags)
     {
-        // 1. 取消所有旧定时器并 Dispose
-        foreach (var (groupId, (timer, cts)) in _timers)
+        // 1. 取消所有旧轮询循环。timer/cts 由各循环任务自己在 finally 中释放——
+        //    旧实现在这里提前 Dispose，正在 await WaitForNextTickAsync / 使用 ct 读 PLC 的循环
+        //    会抛 ObjectDisposedException 逃逸成未观察异常，扫描组静默死亡且无任何告警。
+        foreach (var (_, (_, cts)) in _timers)
         {
             try { cts.Cancel(); }
-            catch (ObjectDisposedException) { /* 已被取消，忽略 */ }
-            timer.Dispose();
-            cts.Dispose();
+            catch (ObjectDisposedException) { /* 已释放，忽略 */ }
         }
+
+        // 限时等待旧循环退出，避免新旧扫描组并存导致 BatchUpdate 双发（报警重复触发/趋势重复采样）。
+        // 个别卡在慢速 PLC 读上的旧循环超时后自然退出并自行释放资源。
+        try { Task.WhenAll(_loopTasks.Values.ToArray()).Wait(TimeSpan.FromMilliseconds(250)); }
+        catch { /* 收尾期的聚合异常不影响重建 */ }
         _timers.Clear();
+        _loopTasks.Clear();
 
         // 2. 重建 ScanGroup 列表
         var newGroups = BuildScanGroups(filteredTags);
@@ -80,13 +88,7 @@ public sealed class PollEngine
         if (_running)
         {
             foreach (var group in _scanGroups)
-            {
-                if (group.PeriodMs <= 0) continue;
-                var cts = new CancellationTokenSource();
-                var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(group.PeriodMs));
-                _timers[group.Id] = (timer, cts);
-                _ = PollLoopAsync(group, timer, cts.Token);
-            }
+                StartLoop(group);
         }
 
         Logger.Info("PollEngine rebuilt with {TagCount} tags in {GroupCount} groups",
@@ -371,27 +373,50 @@ public sealed class PollEngine
     {
         _running = true;
         foreach (var group in _scanGroups)
-        {
-            if (group.PeriodMs <= 0) continue; // 跳过 Event 类扫描组
-            var cts = new CancellationTokenSource();
-            var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(group.PeriodMs));
-            _timers[group.Id] = (timer, cts);
-            _ = PollLoopAsync(group, timer, cts.Token);
-        }
+            StartLoop(group);
         Logger.Info("PollEngine started with {Count} scan groups", _timers.Count);
+    }
+
+    /// <summary>
+    /// 为单个扫描组启动轮询循环并登记任务。
+    /// 循环结束后（含取消/异常路径）由任务自己在 finally 中释放 timer 与 cts；
+    /// 调用方（Start/RebuildScanGroups/Stop）只负责 Cancel，绝不提前 Dispose —— 防 ODE 释放竞态。
+    /// </summary>
+    private void StartLoop(ScanGroup group)
+    {
+        if (group.PeriodMs <= 0) return; // 跳过 Event 类扫描组
+        var cts = new CancellationTokenSource();
+        var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(group.PeriodMs));
+        _timers[group.Id] = (timer, cts);
+        var task = PollLoopAsync(group, timer, cts);
+        _loopTasks[group.Id] = task;
+        // 收尾：移除登记（仅当登记的仍是本任务，防 Rebuild 后同 Id 新任务被误删）；
+        // 循环若意外崩溃记 Error 日志而非静默——这是"扫描组静默死亡"的最后防线。
+        _ = task.ContinueWith(
+            t =>
+            {
+                _loopTasks.TryRemove(new KeyValuePair<string, Task>(group.Id, task));
+                if (t.IsFaulted)
+                    Logger.Error(t.Exception, "Poll loop crashed: Device={DeviceId}, Group={GroupId}",
+                        group.DeviceId, group.Id);
+            },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     /// <summary>停止所有扫描并关闭所有 Channel</summary>
     public void Stop()
     {
         _running = false;
-        foreach (var (_, (timer, cts)) in _timers)
-        {
+        foreach (var (_, (_, cts)) in _timers)
             cts.Cancel();
-            timer.Dispose();
-            cts.Dispose();
-        }
+
+        // 限时等待所有轮询循环退出（timer/cts 由循环自身在 finally 中释放，不再提前 Dispose）。
+        // 扫描周期最长 Slow=500ms，1s 足够；超时则剩余循环自然收尾，不阻塞调用线程。
+        try { Task.WhenAll(_loopTasks.Values.ToArray()).Wait(TimeSpan.FromSeconds(1)); }
+        catch { /* 循环内的取消异常已就地处理，此处兜底 */ }
+
         _timers.Clear();
+        _loopTasks.Clear();
         _channel.Writer.TryComplete();
         foreach (var consumer in _consumerChannels)
             consumer.Writer.TryComplete();
@@ -399,16 +424,33 @@ public sealed class PollEngine
         Logger.Info("PollEngine stopped");
     }
 
-    private async Task PollLoopAsync(ScanGroup group, PeriodicTimer timer, CancellationToken ct)
+    /// <summary>轮询循环外壳：保证无论以何种方式退出（正常/取消/异常），timer 与 cts 都在 finally 中释放。</summary>
+    private async Task PollLoopAsync(ScanGroup group, PeriodicTimer timer, CancellationTokenSource cts)
+    {
+        try
+        {
+            await RunPollLoopAsync(group, timer, cts.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            timer.Dispose();
+            cts.Dispose();
+        }
+    }
+
+    private async Task RunPollLoopAsync(ScanGroup group, PeriodicTimer timer, CancellationToken ct)
     {
         while (_running)
         {
             try
             {
-                if (!await timer.WaitForNextTickAsync(ct))
+                if (!await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
                     break;
             }
-            catch (OperationCanceledException) { break; }
+            // Stop/Rebuild 的 Cancel 与定时器释放都会到这里；必须安静退出——
+            // 否则异常逃逸 fire-and-forget 任务成为未观察异常，扫描组静默死亡。
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            { break; }
             var driver = _deviceManager.Get(group.DeviceId);
             if (driver == null)
             {
@@ -465,7 +507,8 @@ public sealed class PollEngine
                 // 检测断线并触发重连
                 _deviceManager.CheckAndReconnect(group.DeviceId, driver);
             }
-            catch (Exception ex)
+            // 轮询主体内的取消/释放异常交给外壳安静收尾（finally 释放资源），不标 CommError 制造噪音
+            catch (Exception ex) when (ex is not (OperationCanceledException or ObjectDisposedException))
             {
                 Logger.Error(ex, "Poll error: Device={DeviceId}, Group={GroupId}", group.DeviceId, group.Id);
                 // Mark all tags in this group as CommError（按原始 TagRef 粒度标记）

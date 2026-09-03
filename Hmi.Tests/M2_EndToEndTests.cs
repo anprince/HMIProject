@@ -89,9 +89,15 @@ public class M2_EndToEndTests
         trendBuffer.Configure(new[] { "Temp", "Speed" });
         trendBuffer.Start();
 
-        // ─── 6. 启动引擎并等待数据采集 ───
+        // ─── 6. 启动引擎并等待全链路贯通（轮询→缓存→报警→趋势），
+        //        轮询等待取代固定延时，消除高负载下的偶发失败 ───
         engine.Start();
-        await Task.Delay(300);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline &&
+               (cache.Get("Temp").Quality != Quality.Good ||
+                !alarmEval.GetActiveAlarms().Any() ||
+                trendBuffer.Get("Temp").Length == 0))
+            await Task.Delay(20);
         engine.Stop();
 
         // ─── 7. 验证 TagCache 数据 ───
@@ -158,7 +164,7 @@ public class M2_EndToEndTests
     }
 
     [Fact]
-    public void E2E_AlarmService_PipelineIntegration()
+    public async Task E2E_AlarmService_PipelineIntegration()
     {
         // 验证 AlarmService 包装器正确集成 AlarmEvaluator + IDataRecordRepository
         var channel = System.Threading.Channels.Channel.CreateUnbounded<BatchUpdate>();
@@ -171,12 +177,16 @@ public class M2_EndToEndTests
         var alarmService = new AlarmService(channel.Reader, defs, repository: null);
         alarmService.Start();
 
-        // 触发报警
+        // 触发报警（轮询等待消费端处理完成，取代固定 Sleep）
         channel.Writer.TryWrite(new BatchUpdate("X", DataType.Double, 15.0, 15.0,
             Quality.Good, DateTime.UtcNow));
-        System.Threading.Thread.Sleep(50);
-
+        var deadline = DateTime.UtcNow.AddSeconds(5);
         var stats = alarmService.GetStats();
+        while (stats.UnackedCount != 1 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+            stats = alarmService.GetStats();
+        }
         Assert.Equal(1, stats.UnackedCount);
 
         // 确认

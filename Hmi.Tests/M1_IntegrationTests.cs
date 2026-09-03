@@ -174,8 +174,10 @@ public class M1_IntegrationTests
         cache.SetWithSuppress("Motor_Run", 1, TimeSpan.FromMilliseconds(50));
         Assert.Equal(1, Convert.ToInt32(cache.Get("Motor_Run").Raw));
 
-        // 等待抑制过期 + 至少两轮轮询
-        await Task.Delay(200);
+        // 等待抑制过期 + 引擎恢复轮询覆盖（轮询等待取代固定延时，消除高负载下的偶发失败）
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (Convert.ToInt32(cache.Get("Motor_Run").Raw) != 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
         // 过期后恢复正常轮询，SimDriver 的 FixedBehavior(0) 会读回 0
         var cached = cache.Get("Motor_Run");
         Assert.Equal(0, Convert.ToInt32(cached.Raw));

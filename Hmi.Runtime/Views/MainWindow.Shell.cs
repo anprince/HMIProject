@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Hmi.Controls;
+using Hmi.Core;
+using Hmi.Drivers;
+using Hmi.Engine;
+using Hmi.Scripting;
+using Hmi.Storage;
+
+namespace Hmi.Runtime.Views;
+
+public partial class MainWindow
+{
+
+    private void Window_TouchDown(object? sender, TouchEventArgs e)
+    {
+        _auth.Touch(); // 重置会话超时
+        _kiosk?.Touch(); // 重置屏保计时
+        var pt = e.GetTouchPoint(this).Position;
+
+        // 浮动小键盘/就地编辑区域内的触摸必须原样放行：在此设 Handled=true 会取消 WPF 的
+        // touch→mouse 提升，导致键盘按钮的 Click 永远不触发（键盘改成浮动后会盖在画面上，
+        // 触点落在画面控件矩形内，HitTestWidget 会误命中并吞掉事件）。
+        if (IsPointOverKeypad(pt) || _editingWidget != null) return;
+
+        var hit = HitTestWidget(pt);
+        if (hit != null)
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void Window_TouchMove(object? sender, TouchEventArgs e)
+    {
+        _auth.Touch();
+        _kiosk?.Touch();
+        // Touch drag for sliders, etc.
+        e.Handled = true;
+    }
+
+    private void Window_ManipulationStarting(object? sender, ManipulationStartingEventArgs e)
+    {
+        _auth.Touch();
+        _kiosk?.Touch();
+        e.ManipulationContainer = this;
+        e.Mode = ManipulationModes.All;
+        e.Handled = true;
+    }
+
+    /// <summary>触摸命中检测：先上层 → 中层 → 底层（三层均可交互）</summary>
+    private Widget? HitTestWidget(Point pt)
+    {
+        // 上层优先
+        if (_currentTopScreen != null)
+        {
+            for (int i = _currentTopScreen.Widgets.Count - 1; i >= 0; i--)
+            {
+                var w = _currentTopScreen.Widgets[i];
+                if (pt.X >= w.X && pt.X <= w.X + w.Width &&
+                    pt.Y >= w.Y && pt.Y <= w.Y + w.Height)
+                    return w;
+            }
+        }
+
+        // 中层次之
+        for (int i = _currentMainScreen.Widgets.Count - 1; i >= 0; i--)
+        {
+            var w = _currentMainScreen.Widgets[i];
+            if (pt.X >= w.X && pt.X <= w.X + w.Width &&
+                pt.Y >= w.Y && pt.Y <= w.Y + w.Height)
+                return w;
+        }
+
+        // 底层最后
+        if (_currentBottomScreen != null)
+        {
+            for (int i = _currentBottomScreen.Widgets.Count - 1; i >= 0; i--)
+            {
+                var w = _currentBottomScreen.Widgets[i];
+                if (pt.X >= w.X && pt.X <= w.X + w.Width &&
+                    pt.Y >= w.Y && pt.Y <= w.Y + w.Height)
+                    return w;
+            }
+        }
+
+        return null;
+    }
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_servicesStopped)
+        {
+            e.Cancel = false; // 退出流程已确认且服务已清理，允许窗口关闭（兜底 Dispose 在 Closed 后执行）
+            return;
+        }
+        e.Cancel = true; // Kiosk mode: prevent Alt+F4
+    }
+
+    private void ThemeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        ThemeManager.SwitchTheme();
+    }
+
+    private void Exit_Click(object sender, RoutedEventArgs e)
+    {
+        // TODO: 正式发布时恢复权限检查
+        var result = MessageBox.Show("确认退出运行系统?", "HMI Runtime",
+            MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (result == MessageBoxResult.Yes)
+        {
+            Audit("Exit", "Runtime shutdown");
+
+            // 触发 OnProjectUnload 全局脚本
+            _ = _scriptExecutor.ExecuteGlobalTriggerAsync(ScriptTriggerType.OnProjectUnload);
+
+            ShutdownServices();
+            // 退出时只保存方案文件（.hproj），不再把运行时数据（modbuspro.dat/delta / runtime.db）
+            // 回写打包进 .hproj 单文件。数据按方案隔离存放在 Data\RuntimeData\<方案名>\，
+            // 替换方案文件不丢数据；迁移整目录即迁移全部。
+            // 保存方案走 SaveAsync（内部临时文件 + 原子替换，不会出现"界面卡死"假象）。
+            KickOffRepackageAndShutdown();
+        }
+    }
+
+    /// <summary>
+    /// 退出最后一步：后台保存方案文件（仅写 .hproj，不含运行时数据），然后立即关闭窗口。
+    /// 保存经 SaveAsync 在独立线程执行，不阻塞 UI；极端情况（关机/杀进程）会留下 .tmp，下次启动可识别提示。
+    /// </summary>
+    private void KickOffRepackageAndShutdown()
+    {
+        if (_project == null || string.IsNullOrEmpty(_projectSourcePath))
+        {
+            Application.Current.Shutdown();
+            return;
+        }
+        if (!_projectSourcePath.EndsWith(".hproj", StringComparison.OrdinalIgnoreCase))
+        {
+            Application.Current.Shutdown();
+            return;
+        }
+
+        // 捕获快照，避免后台任务持有 UI 引用
+        var project = _project;
+        var targetPath = _projectSourcePath;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _projectService.SaveAsync(project, targetPath)
+                    .ConfigureAwait(false);
+                System.Diagnostics.Debug.WriteLine($"[ProjectSave] 方案已保存: {targetPath}");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[ProjectSave] 方案保存失败: {ex.Message}");
+                System.IO.File.WriteAllText(
+                    targetPath + ".writefail.log",
+                    $"[{DateTime.Now}] SaveAsync 失败: {ex.Message}\n{ex.StackTrace}");
+            }
+        });
+
+        // 立即退出，不等保存
+        Application.Current.Shutdown();
+    }
+
+    /// <summary>
+    /// 集中停止所有由本窗口管理的服务与定时器（幂等，可安全重复调用）。
+    /// 主路径：Exit_Click；兜底：OnClosed 后的 IDisposable.Dispose()。
+    /// </summary>
+    private void ShutdownServices()
+    {
+        if (_servicesStopped) return;
+        _servicesStopped = true;
+
+        try { _auth.Logout(); } catch { /* 未登录等场景忽略 */ }
+        try { _scriptScheduler.StopAll(); } catch { }
+        try { _scriptExecutor.Stop(); } catch { }
+        try { _uiTimer.Stop(); } catch { }
+        try { _idleTimer.Stop(); } catch { }          // 旧退出流程遗漏
+        try { _animTimer.Stop(); } catch { }
+        try { _sliderDebounceTimer?.Stop(); } catch { }
+        try { _engine.Stop(); } catch { }
+        try { _alarmService.Stop(); } catch { }       // 旧退出流程遗漏
+        try { _trendBuffer.Stop(); } catch { }        // 旧退出流程遗漏
+        try { _perf.Stop(); } catch { }               // 旧退出流程遗漏
+        _modbus.Stop(); // 自身幂等：停 Server → 全量落盘 → 释放池
+
+        try { _kiosk?.Dispose(); } catch { }          // 旧退出流程遗漏
+        _kiosk = null;
+
+        // 优雅断开全部 PLC 连接并停止重连循环（限时等待，不卡退出流程）。
+        // 工业设备连接数有限，非优雅断开（TCP RST）会占用对端连接资源直到对端超时。
+        try { _dm.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); }
+        catch (Exception ex) { Logger.Warn(ex, "[Exit] DeviceManager dispose failed or timed out"); }
+    }
+
+    /// <summary>窗口关闭兜底清理：无论从哪条路径关闭，都保证服务被停止。</summary>
+    public void Dispose() => ShutdownServices();
+
+    /// <summary>安装 Kiosk 锁定（如果工程设置启用）</summary>
+    private void InstallKioskIfNeeded()
+    {
+        if (_project?.Runtime.KioskMode == true)
+        {
+            _kiosk = new KioskLockService(_auth, _project.Runtime);
+            _kiosk.InstallHook();
+        }
+    }
+
+    private void Login_Click(object sender, RoutedEventArgs e)
+    {
+        if (_auth.IsLoggedIn)
+        {
+            // 已登录 → 登出
+            _auth.Logout();
+            return;
+        }
+
+        var loginDlg = new Dialogs.LoginDialog(_auth) { Owner = this };
+        loginDlg.ShowDialog();
+    }
+
+    private void SimBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_simPanel == null || !_simPanel.IsVisible)
+        {
+            _simPanel = new SimValuePanel { Owner = this, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            _simPanel.Closed += (_, _) => _simPanel = null;
+            _simPanel.Show();
+        }
+        else
+        {
+            _simPanel.Close();
+        }
+    }
+
+    private void LogBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var logViewer = new LogViewer { Owner = this, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        logViewer.ShowDialog();
+    }
+
+    private void SystemConsole_Click(object sender, RoutedEventArgs e)
+    {
+        // 权限校验：需登录且具备 SystemConfig 权限
+        if (!_auth.HasPermission(Permission.SystemConfig))
+        {
+            MessageBox.Show("无系统配置权限，请使用管理员账号登录后重试。", "系统控制台",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (_project == null)
+        {
+            MessageBox.Show("当前未加载工程。", "系统控制台", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var console = new SystemConsoleWindow(_project, _dm, _driverFactory, _projectService, _projectSourcePath)
+        {
+            Owner = this,
+            Topmost = true,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        console.ShowDialog();
+    }
+
+    private void PerfBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new PerfPanel(_perf) { Owner = this, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        panel.ShowDialog();
+    }
+
+    private void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        _kiosk?.Touch();
+        if (e.Key == Key.Escape)
+            Exit_Click(sender, e);
+    }
+
+    private bool _servicesStopped;
+
+    private KioskLockService? _kiosk;
+
+    private SimValuePanel? _simPanel;
+}

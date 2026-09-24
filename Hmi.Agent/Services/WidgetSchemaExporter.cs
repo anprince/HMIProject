@@ -33,10 +33,11 @@ public sealed class WidgetSchemaExporter
         "LiquidLevel",
         // ── 系统 (1) ──
         "ScreenJump",
-        
+        // ── 图表 (3) ──（实时趋势 / 历史趋势 / 饼图均已落地）
+        "RealtimeTrend", "HistoricalTrend", "PieChart",
+
         // TODO: 后续修好后逐步解锁：
-        // "ScreenKeyboard", "PieChart",
-        // "RealtimeTrend", "HistoricalTrend",
+        // "ScreenKeyboard",
         // "AlarmDisplay", "AlarmBar", "EventDisplay",
         // "SoundPlayer", "VideoPlayer", "WebBrowser", "UserLogin", "RecipeCall"
     };
@@ -54,7 +55,7 @@ public sealed class WidgetSchemaExporter
     /// <summary>检查控件类型是否在白名单中</summary>
     public bool IsStableType(string widgetType) => StableWidgetTypes.Contains(widgetType);
 
-    /// <summary>静态回退：28 种稳定控件的完整属性描述</summary>
+    /// <summary>静态回退：白名单内稳定控件的完整属性描述</summary>
     private static string BuildStaticFallback()
     {
         return @"
@@ -484,6 +485,36 @@ PLC 变量值的条形图可视化，支持水平/垂直方向，实现 IHasBord
 | BorderBrush | 边框颜色 | 颜色(#RRGGBB) | #C8C8C8 |
 | BorderThickness | 边框宽度（像素） | double | 1 |
 | BorderRadius | 圆角半径（像素） | double | 0 |
+
+### 实时趋势 (type=""RealtimeTrend"")
+实时曲线图：绑定一个或多个变量，运行时按时间窗口滚动显示（数据来自运行端趋势缓冲，每个变量最多 3600 点）。
+| 属性名 | 说明 | 类型 | 默认值 |
+|--------|------|------|--------|
+| TagNames | 绑定的变量名列表（可多个，同屏多曲线）。写法必须与其它控件一致，通常是「分组.变量名」，如 数值.Speed | string[] | [] |
+| TimeWindowSec | 时间窗口（秒，5-3600） | int | 60 |
+| AutoScroll | 是否自动滚动（关闭后时间轴冻结，便于读数） | bool | true |
+| YMin | Y轴最小值（不填=自动适应） | double | NaN |
+| YMax | Y轴最大值（不填=自动适应） | double | NaN |
+
+### 历史趋势 (type=""HistoricalTrend"")
+按**固定起止时间**回看落盘的历史采样（运行端每 5 秒落一批），适合班次回看与事件回放；只读展示，不支持缩放/游标。
+| 属性名 | 说明 | 类型 | 默认值 |
+|--------|------|------|--------|
+| TagNames | 绑定的变量名列表（可多个，同屏多曲线）。写法通常是「分组.变量名」 | string[] | [] |
+| From | 起始时间（本地时间，格式 yyyy-MM-dd HH:mm:ss） | 时间 | 今天 00:00:00 |
+| To | 结束时间（本地时间，必须晚于 From） | 时间 | 明天 00:00:00 |
+| AutoScale | Y轴按数据自动适应；关闭时固定到 YMin/YMax（未填则 0~100） | bool | true |
+| YMin | Y轴最小值（不填=自适应） | double | NaN |
+| YMax | Y轴最大值（不填=自适应） | double | NaN |
+
+### 饼图 (type=""PieChart"")
+每个扇区可绑一个变量取当前值显示占比；不绑变量的扇区用静态值。可在属性面板编辑扇区列表（标签/变量/静态值/颜色）。
+| 属性名 | 说明 | 类型 | 默认值 |
+|--------|------|------|--------|
+| Slices | 扇区列表，每项含 Label(标签) / TagName(变量，留空用静态值) / Value(静态值) / Color(颜色，留空用调色板) | 对象数组 | [] |
+| ShowPercent | 扇区上标注占比与数值（图例同时显示数值） | bool | true |
+| ShowLegend | 右侧显示「颜色 + 标签 + 数值」图例 | bool | true |
+| SortByValue | 按数值从大到小排序扇区 | bool | true |
 ";
     }
 }

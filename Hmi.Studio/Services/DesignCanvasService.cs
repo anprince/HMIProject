@@ -157,13 +157,13 @@ public class DesignCanvasService : IDesignCanvasService
         var ctrl = (modifiers & ModifierKeys.Control) != 0;
 
         // 1) 检查顶点手柄（优先级最高）
-        if (_vertexAdorner != null)
+        if (_vertexAdorner is { } vertexAdorner)
         {
-            var vi = _vertexAdorner.HitTestVertex(pt);
-            if (vi >= 0 && !_vertexAdorner.CurrentWidget.Locked)
+            var vi = vertexAdorner.HitTestVertex(pt);
+            if (vi >= 0 && vertexAdorner.CurrentWidget is { Locked: false } vertexWidget)
             {
                 _isVertexDragging = true;
-                _vertexDragWidget = _vertexAdorner.CurrentWidget;
+                _vertexDragWidget = vertexWidget;
                 _vertexDragIndex = vi;
                 // 保存当前顶点位置以便 Undo
                 _vertexDragStartPt = GetVertexPoint(_vertexDragWidget, vi);
@@ -512,7 +512,7 @@ public class DesignCanvasService : IDesignCanvasService
             _handleDragType = null;
             _handleDragStartWidgets = null;
             _handleDragStartRotations = null;
-            _adorner.HideAngleLabel();
+            _adorner?.HideAngleLabel();
             _designCanvas?.ReleaseMouseCapture();
             return;
         }
@@ -627,6 +627,9 @@ public class DesignCanvasService : IDesignCanvasService
                 _designCanvas.Children.Add(child);
         }
 
+        // 导航条"当前页高亮"：设计器里按正在编辑的画面标注（与运行端 / 离线出图同语义）
+        ScreenRenderer.RefreshJumpHighlights(_designCanvas, screen.Id);
+
         var list = _vm.SelectedWidgets.ToList();
         if (list.Count > 0)
         {
@@ -656,10 +659,8 @@ public class DesignCanvasService : IDesignCanvasService
     {
         if (_vm == null || _designCanvas == null) return;
 
-        var bottomScreenId = _vm.CurrentScreen.BottomScreenId;
-        if (string.IsNullOrEmpty(bottomScreenId)) return;
-
-        var bottomScreen = _vm.Project?.FindScreen(bottomScreenId);
+        var bottomScreen = ScreenLayerResolver.Resolve(_vm.Project, _vm.CurrentScreen, ScreenLayerKind.Bottom, out var issue);
+        if (issue != null) _vm.Log($"分层画面：{issue.Message}");
         if (bottomScreen == null) return;
 
         // 1) 如果底层画面有背景色，先渲染背景（半透明）
@@ -671,7 +672,7 @@ public class DesignCanvasService : IDesignCanvasService
                 Height = bottomScreen.Height,
                 Fill = new SolidColorBrush(new Color
                 {
-                    A = (byte)(bottomScreen.BackgroundColor.Value.A * 0.4),
+                    A = (byte)(bottomScreen.BackgroundColor.Value.A * ScreenRenderer.DesignDimmedOpacity),
                     R = bottomScreen.BackgroundColor.Value.R,
                     G = bottomScreen.BackgroundColor.Value.G,
                     B = bottomScreen.BackgroundColor.Value.B
@@ -692,9 +693,9 @@ public class DesignCanvasService : IDesignCanvasService
             {
                 if (child is FrameworkElement childFe)
                 {
-                    childFe.Opacity *= 0.4;                 // 半透明锁样式
-                    childFe.IsHitTestVisible = false;        // 穿透鼠标事件（SafeDesign 已设置，此处保险）
-                    Panel.SetZIndex(childFe, -1);            // 确保在当前画面控件下方
+                    childFe.Opacity *= ScreenRenderer.DesignDimmedOpacity;   // 半透明锁样式（与离线出图同一数值）
+                    childFe.IsHitTestVisible = false;                        // 穿透鼠标事件（SafeDesign 已设置，此处保险）
+                    Panel.SetZIndex(childFe, -1);                            // 确保在当前画面控件下方
                 }
                 _designCanvas.Children.Add(child);
             }
@@ -792,7 +793,7 @@ public class DesignCanvasService : IDesignCanvasService
         if (_handleDragStartRotations.Count > 0)
         {
             double centerAngle = ((_handleDragStartRotations.Values.First() + deltaAngle) % 360 + 360) % 360;
-            _adorner.UpdateAngleLabel(centerAngle, _handleDragStartAngle, new Point(cx, cy));
+            _adorner?.UpdateAngleLabel(centerAngle, _handleDragStartAngle, new Point(cx, cy));
         }
     }
 

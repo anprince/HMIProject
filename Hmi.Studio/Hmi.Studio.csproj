@@ -16,7 +16,6 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="Dirkster.AvalonDock" Version="4.72.1" />
     <PackageReference Include="Dirkster.AvalonDock.Themes.VS2013" Version="4.72.1" />
-    <PackageReference Include="LiveChartsCore.SkiaSharpView.WPF" Version="2.0.5" />
     <PackageReference Include="NLog" Version="6.1.3" />
     <PackageReference Include="Prism.DryIoc" Version="9.0.537" />
     <PackageReference Include="Prism.Wpf" Version="9.0.537" />
@@ -25,6 +24,9 @@
   <ItemGroup>
     <Resource Include="Assets\AppIcon.png" />
     <Resource Include="Assets\AppIcon.ico" />
+    <!-- NLog 配置必须随构建输出到 exe 同目录：否则 LogManager 无配置，所有 Logger 调用静默丢弃
+         （现场表现为「明明装了日志却一个字都没有」，自动化审计日志也会一起消失） -->
+    <None Update="nlog.config" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -35,6 +37,7 @@
     <ProjectReference Include="..\Hmi.Plugins.Sample\Hmi.Plugins.Sample.csproj" />
     <ProjectReference Include="..\Hmi.Scripting\Hmi.Scripting.csproj" />
     <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
+    <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />
   </ItemGroup>
 
   <!-- 构建后清除 NuGet 依赖自动生成的多语言 satellite 资源文件夹（de/、zh-Hans/、pt-BR/ 等），保留 runtimes/Data -->
@@ -43,11 +46,10 @@
       <_SatOutDir Include="$([System.IO.Directory]::GetDirectories('$(OutDir)'))" />
     </ItemGroup>
     <ItemGroup>
-      <_SatCulture Include="@(_SatOutDir)"
-                   Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\\[a-z]{2}(-[a-zA-Z]{2,4})?$'))" />
+      <_SatCulture Include="@(_SatOutDir)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\\[a-z]{2}(-[a-zA-Z]{2,4})?$'))" />
     </ItemGroup>
     <RemoveDir Directories="@(_SatCulture)" ContinueOnError="true" />
-    <Message Text="RemoveSatelliteFolders: removed @(_SatCulture->Count()) satellite language folder(s)" Importance="low" />
+    <Message Text="RemoveSatelliteFolders: removed @(_SatCulture-&gt;Count()) satellite language folder(s)" Importance="low" />
   </Target>
 
 </Project>

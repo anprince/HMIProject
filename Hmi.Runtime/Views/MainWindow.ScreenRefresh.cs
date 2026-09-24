@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -22,6 +23,22 @@ namespace Hmi.Runtime.Views;
 
 public partial class MainWindow
 {
+    // ─── 图表类控件的运行期状态（历史趋势 / 饼图） ───
+
+    /// <summary>历史趋势控件 → 查询节流与样本缓存（按控件实例挂在弱表上，控件移除即回收）。</summary>
+    private readonly ConditionalWeakTable<HistoricalTrendWidget, HistoryChartState> _historyStates = new();
+
+    /// <summary>
+    /// 饼图控件 → 上次套用的扇区数值。
+    /// 值没变就不重绘：图例与占比文字要走 <c>FormattedText</c> 排版，5Hz 无脑重排是无谓开销。
+    /// </summary>
+    private readonly ConditionalWeakTable<PieChartWidget, double?[]> _pieAppliedValues = new();
+
+    /// <summary>
+    /// 用户填写的变量名 → 缓存键（引擎推送的 TagId，即变量全名）解析缓存。
+    /// 工程加载时清空（见 <c>LoadProjectAsync</c> 里的 <c>_cacheKeyByTypedName.Clear()</c>），因为变量表换了。
+    /// </summary>
+    private readonly Dictionary<string, string?> _cacheKeyByTypedName = new(StringComparer.Ordinal);
 
     private void RefreshScreen()
     {
@@ -41,11 +58,15 @@ public partial class MainWindow
             // 注册控件的交互事件（仅重建时执行一次，避免重复注册）
             RegisterWidgetEvents(ScreenHost);
 
+            // 底部导航条等"画面跳转"控件按当前画面刷新高亮（标出"你在这里"）
+            RefreshScreenJumpHighlights();
+
             _needsFullRender = false;
         }
 
-        // 每周期更新数据绑定
-        UpdateDisplayValues(ScreenHost, _cache.Snapshot());
+        // 每周期更新数据绑定：直接传缓存（只读字典视图）按需查值。
+        // 此前每帧 _cache.Snapshot() 会整表拷贝一次（5000 变量 × 5 次/秒），纯 GC 开销。
+        UpdateDisplayValues(ScreenHost, _cache);
     }
 
     /// <summary>
@@ -68,6 +89,16 @@ public partial class MainWindow
     /// Runtime 用 RenderLayered 把多层画面塞进单个 rootGrid，直接遍历 ScreenHost.Children
     /// 只会命中根节点而漏掉内部控件，因此必须递归到每一层。
     /// </summary>
+    /// <summary>
+    /// 刷新画面跳转按钮的当前页高亮（底部导航条标出"你在这里"）。
+    /// </summary>
+    /// <remarks>
+    /// 在视觉树重建后调用一次，不做定时轮询：层里按钮数量有限，遍历成本可忽略；
+    /// 高亮只在切画面时变化，放进 200ms tick 是纯浪费。
+    /// </remarks>
+    private void RefreshScreenJumpHighlights()
+        => ScreenRenderer.RefreshJumpHighlights(ScreenHost, _currentMainScreen?.Id);
+
     private static IEnumerable<(FrameworkElement actual, Widget w)> EnumerateWidgets(FrameworkElement root)
     {
         if (root is not Panel panel) yield break;
@@ -101,7 +132,10 @@ public partial class MainWindow
                     var actual = UnwrapBorderRadius(fe);
                     // 权限灰显：用户安全级别低于控件要求时禁用
                     ApplySecurityLevel(actual, w);
-                    UpdateWidgetValue(actual, w, values);
+                    // 回填期间抑制控件事件：Slider/ComboBox 的变更事件是"用户操作 → 写 PLC"的入口，
+                    // 不抑制就会把刚轮询读到的值当成用户操作再写回 PLC（自激写 + 抑制窗口被反复重置 → 数值冻结）
+                    using (_updateGuard.BeginScope())
+                        UpdateWidgetValue(actual, w, values);
                 }
             }
             if (child is Panel panel)
@@ -150,11 +184,55 @@ public partial class MainWindow
             w.GetType().Name, bindingKey, d.DataSource, d.DirectAddress, d.DirectDeviceId);
     }
 
+    /// <summary>
+    /// 把 <see cref="Widget.Bindings"/> 声明的变量写回控件属性（Read/ReadWrite；Write 模式尚未实现）。
+    /// </summary>
+    /// <remarks>
+    /// 用途：让"速度/方向"这类由 PLC 数值直接驱动的动画参数可以绑变量，而不必给每种控件发明专用绑定字段
+    /// （如把 数值.Speed 绑到传送带/鼓风机的 Speed：正=正向、负=反向、0=停）。
+    /// 取值口径与控件主绑定一致（当前画面的扫描快照），无值/坏值/类型不符时跳过——保持上一次有效值，
+    /// 避免通信抖动把动画参数打回默认。
+    /// </remarks>
+    private void ApplyPropertyBindings(Widget w, IReadOnlyDictionary<string, TagValue> values)
+    {
+        if (w.Bindings.Count == 0) return;
+
+        foreach (var b in w.Bindings)
+        {
+            if (b.Mode == BindingMode.Write || string.IsNullOrEmpty(b.Property) || string.IsNullOrEmpty(b.TagName))
+                continue;
+            if (!values.TryGetValue(b.TagName, out var tv) || tv.Raw is null || tv.Quality != Quality.Good)
+                continue;
+
+            var prop = w.GetType().GetProperty(b.Property, BindingFlags.Public | BindingFlags.Instance);
+            if (prop is null || !prop.CanWrite) continue;
+
+            try
+            {
+                var target = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+                object value = target == typeof(double) ? RawValue.ToDouble(tv.Raw)
+                    : target == typeof(int) ? RawValue.ToInt(tv.Raw)
+                    : target == typeof(bool) ? RawValue.ToBool(tv.Raw)
+                    : target == typeof(string) ? tv.Raw.ToString() ?? ""
+                    : Convert.ChangeType(tv.Raw, target, CultureInfo.InvariantCulture);
+                prop.SetValue(w, value);
+            }
+            catch (Exception ex)
+            {
+                if (_bindingApplyWarned.Add((w.GetType(), b.Property)))
+                    Logger.Warn(ex, "[Bind] 属性绑定失败（已跳过）: widget={Widget}, property={Prop}, tag={Tag}",
+                        w.GetType().Name, b.Property, b.TagName);
+            }
+        }
+    }
+
     private void UpdateWidgetValue(FrameworkElement fe, Widget w,
         IReadOnlyDictionary<string, TagValue> values)
-    {
-        var bindingKey = (w as IHasDataBinding)?.GetBindingKey();
+    {        var bindingKey = (w as IHasDataBinding)?.GetBindingKey();
         WarnIfBindingKeyMissing(w, bindingKey, values);
+
+        // 属性绑定：把 Bindings 声明的变量写回控件属性（如把"速度变量"绑到传送带/鼓风机的 Speed）
+        ApplyPropertyBindings(w, values);
 
         switch (w)
         {
@@ -164,9 +242,17 @@ public partial class MainWindow
                 var numVal = RawValue.ToDouble(ntv.Raw);
                 var numText = numVal.ToString($"F{nw.Decimals}");
                 numText = string.IsNullOrEmpty(nw.Unit) ? numText : $"{numText} {nw.Unit}";
+                // AllowInput=false 时渲染成 Border + TextBlock（见 ScreenRenderer.RenderNumeric）：
+                // 这个 Border 不是圆角包裹层、不带 Widget Tag，UnwrapBorderRadius 不会穿透它，
+                // 所以必须在这里认它的 Child。历史实现只判 TextBlock / Button，
+                // 导致**只读数值控件在运行端永远是空白**（真机实测：read_tag 读到 1040，界面却空着）。
                 if (fe is TextBlock ntb)
                 {
                     ntb.Text = numText;
+                }
+                else if (fe is Border { Child: TextBlock ntbBorder })
+                {
+                    ntbBorder.Text = numText;
                 }
                 else if (fe is System.Windows.Controls.Button nbtn && nbtn.Content is TextBlock ntb2)
                 {
@@ -174,10 +260,13 @@ public partial class MainWindow
                 }
                 break;
 
+            case BarGraphWidget bg when bg.Bars.Count > 0:
+                ApplyBarChartValues(fe, bg, values);
+                break;
+
             case BarGraphWidget bg when !string.IsNullOrEmpty(bindingKey)
                 && values.TryGetValue(bindingKey, out var bv):
-                if (fe is ProgressBar pb)
-                    pb.Value = Math.Clamp(RawValue.ToDouble(bv.Raw), bg.Min, bg.Max);
+                ApplyBarValue(fe, bg, RawValue.ToDouble(bv.Raw));
                 break;
 
             case LampWidget lw when !string.IsNullOrEmpty(bindingKey)
@@ -265,6 +354,11 @@ public partial class MainWindow
                 }
                 break;
 
+            case KnifeSwitchWidget ks when !string.IsNullOrEmpty(bindingKey)
+                && values.TryGetValue(bindingKey, out var kv):
+                ApplyKnifeSwitchState(fe, ks, RawValue.ToBool(kv.Raw));
+                break;
+
             case ToggleSwitchWidget ts when !string.IsNullOrEmpty(bindingKey)
                 && values.TryGetValue(bindingKey, out var sv):
                 var switchOn = RawValue.ToBool(sv.Raw);
@@ -301,13 +395,15 @@ public partial class MainWindow
 
             case SliderWidget sl when !string.IsNullOrEmpty(bindingKey)
                 && values.TryGetValue(bindingKey, out var sv):
-                if (fe is System.Windows.Controls.Slider sld)
+                // 拖动/键盘调整中不回填：否则滑块会被 PLC 旧值拉回，抢掉操作员正在进行的手势
+                if (fe is System.Windows.Controls.Slider sld && !sld.IsMouseCaptureWithin)
                     sld.Value = Math.Clamp(RawValue.ToDouble(sv.Raw), sl.Min, sl.Max);
                 break;
 
             case DropdownSelectWidget ds when !string.IsNullOrEmpty(bindingKey)
                 && values.TryGetValue(bindingKey, out var dv):
-                if (fe is ComboBox cb)
+                // 下拉展开时回填会打断操作员正在做的选择
+                if (fe is ComboBox cb && !cb.IsDropDownOpen)
                 {
                     var idx = RawValue.ToInt(dv.Raw);
                     if (idx >= 0 && idx < cb.Items.Count)
@@ -340,16 +436,6 @@ public partial class MainWindow
                 UpdateWaveValue(fe, ww, bindingKey, RawValue.ToDouble(wv.Raw));
                 break;
 
-            case PipeWidget pipe when !string.IsNullOrEmpty(bindingKey)
-                && values.TryGetValue(bindingKey, out var pipev):
-                SetPipeFlowing(fe, RawValue.ToBool(pipev.Raw));
-                break;
-
-            case ValveWidget valve when !string.IsNullOrEmpty(bindingKey)
-                && values.TryGetValue(bindingKey, out var valvev):
-                UpdateValveValue(fe, valve, RawValue.ToBool(valvev.Raw));
-                break;
-
             case BlowerWidget blw when !string.IsNullOrEmpty(bindingKey)
                 && values.TryGetValue(bindingKey, out var blwv):
                 SetWidgetRunning(fe, blw, RawValue.ToBool(blwv.Raw));
@@ -375,6 +461,22 @@ public partial class MainWindow
                 UpdateGaugeValue(fe, gauge, RawValue.ToDouble(gv.Raw), gv.DataType);
                 break;
 
+            // 实时趋势：多变量控件，没有单一 bindingKey，所以不参与"按 key 取值"的那套守卫；
+            // 每帧从趋势缓冲取回窗口内样本推给图表（增量去重与裁剪都在 TrendChart 里）。
+            case RealtimeTrendWidget trend:
+                UpdateTrendValue(fe, trend);
+                break;
+
+            // 历史趋势：同样是多变量控件，但取数是"固定时间窗 + 低频整段重查"（节流与缓存见 UpdateHistoryValue）
+            case HistoricalTrendWidget history:
+                UpdateHistoryValue(fe, history);
+                break;
+
+            // 饼图：每个扇区一个变量，值直接来自本轮缓存快照（不查历史、不发请求）
+            case PieChartWidget pie:
+                UpdatePieChartValue(fe, pie, values);
+                break;
+
             // 以上 case 覆盖全部内置控件；未命中的即第三方插件控件，
             // 回退到 Schema 上登记的 ValueUpdater，使插件无需修改本类即可参与运行时刷新。
             default:
@@ -382,6 +484,282 @@ public partial class MainWindow
                 if (updater != null)
                     updater(fe, w, bindingKey, values);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// 实时趋势：从趋势缓冲取每个变量窗口内的样本，交给图表增量推点。
+    /// </summary>
+    /// <remarks>
+    /// 缓冲未启动（工程里没有趋势控件时不会启动）也要能安全走完：<c>GetRecent</c> 对未追踪变量返回空，
+    /// 图表会显示"等待采样…"，不会抛异常。
+    /// </remarks>
+    private void UpdateTrendValue(FrameworkElement fe, RealtimeTrendWidget trend)
+    {
+        var chart = ScreenRenderer.FindTaggedChild<TrendPlot>(fe, TrendChart.ChartTag);
+        if (chart == null) return;
+
+        var tags = TrendChart.CleanTags(trend.TagNames);
+        if (tags.Count == 0) return;   // 提示由渲染层负责（"未绑定变量：…"）
+
+        var cap = TrendChart.WindowPointCap(trend.TimeWindowSec);
+        var samples = new List<IReadOnlyList<TrendSample>>(tags.Count);
+        foreach (var tag in tags)
+            samples.Add(_trendBuffer.GetRecent(tag, cap));
+
+        // 缓冲的键是解析后的变量全名，用户填的可能是短名：先取一次快照做差集，让提示能指出"名字不对"
+        var tracked = _trendBuffer.TrackedTags;
+        var untracked = tags.Where(t => !tracked.Contains(t)).ToList();
+
+        TrendChart.Apply(chart, trend, samples, DateTime.Now, untracked);
+    }
+
+    /// <summary>
+    /// 历史趋势：按控件的固定起止时间从**落盘采样**里取数（SQL 侧降采样），套用到图表。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 与实时趋势的关键差别是"不每帧查库"：查询按控件节流（窗口 ≤1 小时的每秒复查一次、更长的每 5 秒），
+    /// 且同一控件同时只允许一个查询在途；tick 里只负责把**已缓存的样本**套上去，查询完成后再刷新一次。
+    /// </para>
+    /// <para>
+    /// 查库一律走 <c>Task.Run</c>：Microsoft.Data.Sqlite 的异步 API 实际是同步执行（SQLite 本身没有异步 I/O），
+    /// 直接在 UI 线程 await 会把整个界面卡住一次查询的时长。
+    /// </para>
+    /// </remarks>
+    private void UpdateHistoryValue(FrameworkElement fe, HistoricalTrendWidget widget)
+    {
+        var state = _historyStates.GetValue(widget, _ => new HistoryChartState());
+        var tags = TrendChart.CleanTags(widget.TagNames);
+
+        var resolvedKeys = new List<string>(tags.Count);
+        var unresolved = new List<string>();
+        foreach (var tag in tags)
+        {
+            var key = ResolveCacheKey(tag);
+            if (key == null) unresolved.Add(tag);
+            else if (!resolvedKeys.Contains(key)) resolvedKeys.Add(key);
+        }
+
+        var maxPoints = HistoryChart.ResolveMaxPointCount(widget);
+        if (state.TryBeginRefresh(widget, resolvedKeys, maxPoints, DateTime.Now))
+            _ = RefreshHistoryAsync(widget, state, resolvedKeys, maxPoints);
+
+        var samples = new List<IReadOnlyList<TrendSample>>(tags.Count);
+        foreach (var tag in tags)
+        {
+            var key = ResolveCacheKey(tag);
+            samples.Add(key != null && state.TryGetSamples(key, out var s) ? s : Array.Empty<TrendSample>());
+        }
+
+        string? status = null;
+        if (unresolved.Count > 0)
+            status = $"变量未被识别：{string.Join("、", unresolved)}（写法需与其它控件一致，通常是「分组.变量名」）";
+        else if (state.Error != null)
+            status = $"历史查询失败：{state.Error}";
+        else if (!state.HasResult)
+            status = "正在读取历史…";
+
+        HistoryChart.Apply(fe, widget, samples, status);
+    }
+
+    /// <summary>后台查一轮历史样本（按控件同序），完成后更新缓存并触发一次重绘。</summary>
+    private async Task RefreshHistoryAsync(HistoricalTrendWidget widget, HistoryChartState state,
+        IReadOnlyList<string> keys, int maxPoints)
+    {
+        var from = widget.From;
+        var to = widget.To;
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        try
+        {
+            var tasks = keys
+                .Select(key => Task.Run(() => _trendBuffer.QueryHistoryDownsampledAsync(key, from, to, maxPoints)))
+                .ToArray();
+            var results = await Task.WhenAll(tasks).ConfigureAwait(true);
+
+            var snapshot = new Dictionary<string, IReadOnlyList<TrendSample>>(StringComparer.Ordinal);
+            for (var i = 0; i < keys.Count; i++)
+                snapshot[keys[i]] = results[i];
+
+            state.Complete(snapshot, error: null);
+            stopwatch.Stop();
+            Logger.Info("[History] 历史查询完成：变量 {Count} 个，区间 {From:yyyy-MM-dd HH:mm:ss} ~ {To:yyyy-MM-dd HH:mm:ss}，点数上限 {Max}，用时 {Ms} ms（点数 {Points}）",
+                keys.Count, from, to, maxPoints, stopwatch.ElapsedMilliseconds,
+                snapshot.Values.Sum(v => v.Count));
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            state.Complete(samples: null, error: ex.Message);
+            Logger.Warn(ex, "[History] 历史查询失败：区间 {From:yyyy-MM-dd HH:mm:ss} ~ {To:yyyy-MM-dd HH:mm:ss}（界面显示上一次成功结果）", from, to);
+        }
+    }
+
+    /// <summary>
+    /// 饼图：把每个扇区绑定的变量当前值交给图表（不绑变量或取值失败时用静态值兜底）。
+    /// </summary>
+    /// <remarks>
+    /// 质量位非 Good 的值按"没有值"处理而不是当 0：CommError 的变量当 0 参与占比会得到一张"看起来正常但完全错"的图。
+    /// </remarks>
+    private void UpdatePieChartValue(FrameworkElement fe, PieChartWidget widget,
+        IReadOnlyDictionary<string, TagValue> values)
+    {
+        var resolved = new List<double?>(widget.Slices.Count);
+        foreach (var slice in widget.Slices)
+        {
+            if (string.IsNullOrWhiteSpace(slice.TagName))
+            {
+                resolved.Add(null);   // 纯静态值扇区：由渲染层用 slice.Value
+                continue;
+            }
+
+            var key = ResolveCacheKey(slice.TagName);
+            if (key != null && values.TryGetValue(key, out var value) && value.Quality == Quality.Good)
+                resolved.Add(RawValue.ToDouble(value.Raw));
+            else
+                resolved.Add(null);
+        }
+
+        // 值没变就不重绘（图例与占比文字要排版，比画扇形贵）
+        var previous = _pieAppliedValues.GetValue(widget, _ => Array.Empty<double?>());
+        if (previous.Length == resolved.Count && previous.SequenceEqual(resolved)) return;
+        _pieAppliedValues.AddOrUpdate(widget, resolved.ToArray());
+
+        PieChart.Apply(fe, widget, resolved);
+    }
+
+    /// <summary>
+    /// 用户填写的变量名 → 缓存键（引擎推送的 TagId = 变量全名）。
+    /// </summary>
+    /// <remarks>
+    /// 控件里填裸名（"Speed"）而工程变量全名是"分组.Speed"是最常见的错法：直接拿字面名查缓存永远查不到，
+    /// 表现为"曲线一直等待采样 / 扇区一直没值"。这里先在名称或全名上各试一次（结果缓存在
+    /// <c>_cacheKeyByTypedName</c>），解析失败返回 null，由调用方给出"变量未被识别"的明确提示。
+    /// </remarks>
+    private string? ResolveCacheKey(string typedName)
+    {
+        if (string.IsNullOrWhiteSpace(typedName)) return null;
+        var name = typedName.Trim();
+        if (_cacheKeyByTypedName.TryGetValue(name, out var cached)) return cached;
+
+        var tags = _project?.AllTags ?? (IEnumerable<Tag>)Array.Empty<Tag>();
+        var match = tags.FirstOrDefault(t => string.Equals(t.FullName, name, StringComparison.Ordinal))
+                    ?? tags.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal));
+
+        var key = string.IsNullOrEmpty(match?.FullName) ? match?.Name : match.FullName;
+        _cacheKeyByTypedName[name] = key;
+        return key;
+    }
+
+    /// <summary>
+    /// 采样保留期清理：删除 <see cref="RuntimeSettings.SampleRetentionDays"/> 之前的采样记录（只动采样表）。
+    /// </summary>
+    /// <remarks>
+    /// 由工程加载流程调用一次。采样每 5 秒一批、按追踪变量数增长，长期不清理数据库会无上限膨胀；
+    /// 清理失败只记日志（不阻断启动），保留期 ≤0 表示不清理。
+    /// </remarks>
+    private async Task CleanupSampleRetentionAsync()
+    {
+        var days = _project?.Runtime.SampleRetentionDays ?? 0;
+        if (days <= 0)
+        {
+            Logger.Info("[History] 采样保留期为 {Days} 天（≤0 表示不清理），跳过保留期清理", days);
+            return;
+        }
+
+        try
+        {
+            var cutoff = DateTime.Now.AddDays(-days);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var deleted = await Task.Run(() => _auditRepo.DeleteSamplesBeforeAsync(cutoff)).ConfigureAwait(true);
+            stopwatch.Stop();
+
+            Logger.Info("[History] 采样保留期清理完成：删除 {Deleted} 条（{Cutoff:yyyy-MM-dd HH:mm:ss} 之前，保留 {Days} 天，用时 {Ms} ms）",
+                deleted, cutoff, days, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn(ex, "[History] 采样保留期清理失败（不影响运行）");
+        }
+    }
+
+    /// <summary>
+    /// 历史趋势的查询节流与结果缓存（按控件实例）。
+    /// </summary>
+    /// <remarks>
+    /// 节流规则：配置（变量集合/起止时间/点数上限）一变立刻重查；此外当时间窗覆盖到"现在"时，
+    /// 新样本仍在产生，需要低频复查（窗口 ≤1 小时每秒一次，更长每 5 秒一次）；
+    /// 纯历史区间（结束时间在过去）查一次就够，不会反复扫库。
+    /// </remarks>
+    private sealed class HistoryChartState
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<string, IReadOnlyList<TrendSample>> _samples = new(StringComparer.Ordinal);
+
+        private DateTime _lastQueryLocal = DateTime.MinValue;
+        private DateTime _lastFrom;
+        private DateTime _lastTo;
+        private string _lastKeys = "";
+        private int _lastMaxPoints;
+        private bool _inFlight;
+
+        /// <summary>最近一次查询是否已有结果（用来区分"正在读取"与"确实没数据"）。</summary>
+        public bool HasResult { get; private set; }
+
+        /// <summary>最近一次查询的失败原因（成功后清空）。</summary>
+        public string? Error { get; private set; }
+
+        public bool TryGetSamples(string key, out IReadOnlyList<TrendSample> samples)
+        {
+            lock (_gate) return _samples.TryGetValue(key, out samples!);
+        }
+
+        /// <summary>判断是否需要发起新一轮查询；返回 true 时同时把"在途"标志置上（防止重复发起）。</summary>
+        public bool TryBeginRefresh(HistoricalTrendWidget widget, IReadOnlyList<string> keys, int maxPoints, DateTime now)
+        {
+            lock (_gate)
+            {
+                if (_inFlight) return false;
+
+                var signature = string.Join('\u0001', keys);
+                var configChanged = widget.From != _lastFrom || widget.To != _lastTo
+                                    || maxPoints != _lastMaxPoints || signature != _lastKeys;
+
+                // 时间窗盖住"现在" → 新样本会持续落盘，需要复查；否则这是纯历史区间，查一次即可
+                var touchesNow = widget.To >= now.AddSeconds(-1);
+                var interval = (widget.To - widget.From) <= TimeSpan.FromHours(1)
+                    ? TimeSpan.FromSeconds(1)
+                    : TimeSpan.FromSeconds(5);
+                var due = touchesNow && now - _lastQueryLocal >= interval;
+
+                if (!configChanged && !due) return false;
+
+                _lastFrom = widget.From;
+                _lastTo = widget.To;
+                _lastMaxPoints = maxPoints;
+                _lastKeys = signature;
+                _inFlight = true;
+                return true;
+            }
+        }
+
+        /// <summary>查询结束（成功给样本、失败给原因）：无论成败都推进节流时钟。</summary>
+        public void Complete(Dictionary<string, IReadOnlyList<TrendSample>>? samples, string? error)
+        {
+            lock (_gate)
+            {
+                _inFlight = false;
+                _lastQueryLocal = DateTime.Now;
+                Error = error;
+
+                if (samples == null) return;
+
+                _samples.Clear();
+                foreach (var (key, value) in samples)
+                    _samples[key] = value;
+                HasResult = true;
+            }
         }
     }
 
@@ -492,27 +870,99 @@ public partial class MainWindow
         line.Points = pts;
     }
 
-    /// <summary>管道：切换 PipeFlow 元素可见性（流动动画由 _animTimer 驱动平移）。</summary>
-    private void SetPipeFlowing(FrameworkElement fe, bool flowing)
+    /// <summary>柱状图：按 Min/Max 归一化设置填充条长度（单柱模式：横排改宽、竖排改高）。</summary>
+    private static void ApplyBarValue(FrameworkElement fe, BarGraphWidget w, double value)
     {
-        var flow = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, "PipeFlow");
-        if (flow != null) flow.Visibility = flowing ? Visibility.Visible : Visibility.Collapsed;
+        var fill = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, "BarFill");
+        if (fill == null) return;
+
+        var ratio = BarGraphWidget.FillRatio(w, value);
+        if (w.Vertical) fill.Height = Math.Max(0, w.Height * ratio);
+        else fill.Width = Math.Max(0, w.Width * ratio);
     }
 
-    /// <summary>阀门：更新手柄角度（开=0°/关=90°）与状态指示环颜色。</summary>
-    private void UpdateValveValue(FrameworkElement fe, ValveWidget w, bool isOpen)
+    /// <summary>柱状图（图表模式）：按每柱绑定变量刷新柱高与柱顶数值；自动量程下同步网格线与刻度。</summary>
+    private void ApplyBarChartValues(FrameworkElement fe, BarGraphWidget w, IReadOnlyDictionary<string, TagValue> values)
     {
-        var handle = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, "ValveHandle");
-        if (handle != null && handle.RenderTransform is RotateTransform rt)
-            rt.Angle = isOpen ? 0 : 90;
-
-        var ring = ScreenRenderer.FindTaggedChild<System.Windows.Shapes.Ellipse>(fe, "ValveStateRing");
-        if (ring != null)
+        var vals = new double[w.Bars.Count];
+        for (int i = 0; i < w.Bars.Count; i++)
         {
-            var c = isOpen ? w.OpenColor : w.ClosedColor;
-            ring.Stroke = new SolidColorBrush(ToMediaColor(c));
+            var tag = w.Bars[i].TagName;
+            // 未绑定 / 无值 / 坏值：沿用设计期预览值，避免图表抖动到 0
+            vals[i] = !string.IsNullOrEmpty(tag) && values.TryGetValue(tag, out var tv) && tv.Raw is not null
+                ? RawValue.ToDouble(tv.Raw)
+                : w.Bars[i].Value;
+        }
+
+        var g = BarChartGeometry.Compute(w, vals);
+        for (int i = 0; i < w.Bars.Count; i++)
+        {
+            var barH = Math.Max(0, g.PlotH * Math.Clamp((vals[i] - g.Lo) / (g.Hi - g.Lo), 0, 1));
+
+            if (ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, $"Bar{i}") is FrameworkElement bar)
+            {
+                bar.Height = barH;
+                Canvas.SetTop(bar, g.Top + g.PlotH - barH);
+            }
+
+            if (ScreenRenderer.FindTaggedChild<TextBlock>(fe, $"BarValue{i}") is TextBlock valueText)
+            {
+                valueText.Text = vals[i].ToString($"F{w.Decimals}");
+                Canvas.SetTop(valueText, g.Top + g.PlotH - barH - g.FontSize * 1.45);
+            }
+        }
+
+        if (!w.AutoScale) return;
+
+        const int GridCount = 4;
+        for (int i = 0; i <= GridCount; i++)
+        {
+            var v = g.Lo + (g.Hi - g.Lo) * i / GridCount;
+            var y = g.Y(v);
+            if (ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, $"BarGrid{i}") is System.Windows.Shapes.Line line)
+            {
+                line.Y1 = y;
+                line.Y2 = y;
+            }
+            if (ScreenRenderer.FindTaggedChild<TextBlock>(fe, $"BarTick{i}") is TextBlock tick)
+            {
+                tick.Text = v.ToString($"F{w.Decimals}");
+                Canvas.SetTop(tick, y - g.FontSize * 0.72);
+            }
         }
     }
+
+    /// <summary>切换开关：闸刀转到当前位、手柄与两侧文字按状态换色（点击切换见 Write 侧挂接）。</summary>
+    private void ApplyKnifeSwitchState(FrameworkElement fe, KnifeSwitchWidget w, bool isOn)
+    {
+        w.IsOn = isOn;   // 点击切换时读"当前值"用
+
+        var blade = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, "KnifePointer");
+        if (blade?.RenderTransform is RotateTransform brt)
+            brt.Angle = w.LeverAngle(isOn);
+
+        var grip = ScreenRenderer.FindTaggedChild<Border>(fe, "KnifeGrip");
+        if (grip != null)
+            grip.Background = new SolidColorBrush(ToMediaColor(isOn ? w.OnColor : w.OffColor));
+
+        var onLabel = ScreenRenderer.FindTaggedChild<TextBlock>(fe, "KnifeTextOn");
+        if (onLabel != null)
+        {
+            onLabel.Text = w.OnText;
+            onLabel.Foreground = isOn ? new SolidColorBrush(ToMediaColor(w.OnColor)) : DimDialLabelBrush;
+            onLabel.FontWeight = isOn ? FontWeights.Bold : FontWeights.Normal;
+        }
+
+        var offLabel = ScreenRenderer.FindTaggedChild<TextBlock>(fe, "KnifeTextOff");
+        if (offLabel != null)
+        {
+            offLabel.Text = w.OffText;
+            offLabel.Foreground = isOn ? DimDialLabelBrush : new SolidColorBrush(ToMediaColor(w.OffColor));
+            offLabel.FontWeight = isOn ? FontWeights.Normal : FontWeights.Bold;
+        }
+    }
+
+    private static readonly Brush DimDialLabelBrush = new SolidColorBrush(Color.FromArgb(255, 158, 158, 158));
 
     /// <summary>鼓风机/传送带：更新控件 Running 状态（动画由 _animTimer 依据 Running 驱动）。</summary>
     private static void SetWidgetRunning(FrameworkElement fe, DataBoundWidget w, bool running)
@@ -630,7 +1080,7 @@ public partial class MainWindow
 
     /// <summary>
     /// 每 50ms 依据控件 Running/Flowing 状态做增量动画：
-    /// 管道流动（平移 PipeFlow）、鼓风机扇叶旋转（累加 BlowerBlades 角度）、传送带滚轮旋转。
+    /// 鼓风机扇叶旋转（累加 BlowerBlades 角度）、传送带滚筒与皮带虚线、切换开关闸刀转动。
     /// </summary>
     private void UpdateAnimations(double dt)
     {
@@ -638,34 +1088,14 @@ public partial class MainWindow
         {
             switch (w)
             {
-                case PipeWidget pipe when pipe.Flowing:
-                    AnimatePipe(actual, pipe, dt);
-                    break;
-                case BlowerWidget blower when blower.Running:
+                case BlowerWidget blower when ShouldRun(blower.Running, blower.Speed * blower.SpeedScale):
                     AnimateBlower(actual, blower, dt);
                     break;
-                case ConveyorWidget conveyor when conveyor.Running:
+                case ConveyorWidget conveyor when ShouldRun(conveyor.Running, conveyor.Speed * conveyor.SpeedScale):
                     AnimateConveyor(actual, conveyor, dt);
                     break;
             }
         }
-    }
-
-    private void AnimatePipe(FrameworkElement fe, PipeWidget w, double dt)
-    {
-        var flow = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, "PipeFlow");
-        if (flow == null) return;
-
-        var delta = w.FlowSpeed * dt;
-        // 累计偏移，超出一个周期后回卷，形成连续流动
-        var existing = flow.RenderTransform as TranslateTransform;
-        var offset = existing?.X ?? 0;
-        offset += delta;
-
-        var cycle = w.Direction == PipeDirection.Horizontal ? w.Width : w.Height;
-        if (cycle > 0) offset %= cycle;
-
-        flow.RenderTransform = new TranslateTransform(offset, 0);
     }
 
     private void AnimateBlower(FrameworkElement fe, BlowerWidget w, double dt)
@@ -675,29 +1105,50 @@ public partial class MainWindow
 
         var existing = blades.RenderTransform as RotateTransform;
         var angle = existing?.Angle ?? 0;
-        angle = (angle + w.Speed * dt) % 360;
+        // 带符号转速：正=正转、负=反转、0=静止；速度系数把变量量纲（如 rpm）换算成度/秒
+        angle = (angle + w.Speed * w.SpeedScale * dt) % 360;
 
-        // 围绕扇叶面板中心旋转
+        // 围绕扇叶面板中心旋转：轴心只在这里给（渲染侧也不再设 RenderTransformOrigin，避免双重定心甩偏）
         blades.RenderTransform = new RotateTransform(angle, blades.Width / 2, blades.Height / 2);
-        blades.RenderTransformOrigin = new Point(0.5, 0.5);
     }
+
+    /// <summary>传送带：端部滚筒按线速度转动 + 皮带虚线沿带面流动（方向由 Direction 决定）。</summary>
+    /// <summary>
+    /// 是否该动：布尔运行位为真，或速度（已含系数）非 0。
+    /// 速度绑变量（Bindings 把数值变量写进 Speed）时也能转起来，不必再绑布尔位。
+    /// </summary>
+    private static bool ShouldRun(bool running, double speed) => running || speed != 0;
 
     private void AnimateConveyor(FrameworkElement fe, ConveyorWidget w, double dt)
     {
-        var rollers = ScreenRenderer.FindTaggedChild<Canvas>(fe, "ConveyorRollers");
-        if (rollers == null) return;
+        // 带符号速度：正=正向、负=反向、0=静止；Direction 是设计期基准方向（反向时整体取反）
+        var speed = w.Speed * w.SpeedScale * (w.Direction == ConveyorDirection.Reverse ? -1 : 1);
+        if (speed == 0) return;
 
-        var delta = w.Speed * dt;
-        // 平移滚轮面板，模拟皮带前进；累计偏移按滚轮间距回卷
-        var existing = rollers.RenderTransform as TranslateTransform;
-        var offset = existing?.X ?? 0;
-        offset += delta;
+        // 滚筒转动：角速度 = 线速度 / 半径（半径取渲染出的滚筒尺寸，与实际几何一致）
+        var pulley = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, "ConveyorPulleyL");
+        var radius = pulley != null ? pulley.Width / 2 : 0;
+        if (radius > 1)
+        {
+            var deg = speed * dt * 180 / (Math.PI * radius);
+            RotatePulley(fe, "ConveyorPulleyL", deg);
+            RotatePulley(fe, "ConveyorPulleyR", deg);
+        }
 
-        var count = Math.Max(2, w.RollerCount);
-        var spacing = w.Width * 0.8 / (count - 1);
-        if (spacing > 0) offset %= spacing;
+        // 带筋虚线：StrokeDashOffset 以线宽为单位；偏移减小 = 图案向终点方向前进
+        var dash = ScreenRenderer.FindTaggedChild<System.Windows.Shapes.Shape>(fe, "ConveyorBeltDash");
+        if (dash == null || dash.StrokeThickness <= 0) return;
 
-        rollers.RenderTransform = new TranslateTransform(offset, 0);
+        var units = speed * dt / dash.StrokeThickness;
+        var span = dash.StrokeDashArray.Count > 0 ? dash.StrokeDashArray.Sum() : 3;
+        if (span > 0) dash.StrokeDashOffset = (dash.StrokeDashOffset - units) % span;
+    }
+
+    private static void RotatePulley(FrameworkElement fe, string tag, double deg)
+    {
+        var pulley = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, tag);
+        if (pulley?.RenderTransform is RotateTransform rt)
+            rt.Angle = (rt.Angle + deg) % 360;
     }
 
     // 波形缓冲：bindingKey → 采样点队列（供 WaveWidget 滚动刷新）
@@ -705,6 +1156,9 @@ public partial class MainWindow
 
     // 绑定 Key 未命中缓存的一次性告警去重（控件类型+Key），防止 200ms 刷新热路径刷屏
     private readonly HashSet<(Type WidgetType, string Key)> _bindingMissWarned = new();
+
+    // 属性绑定转换/设值失败的一次性告警去重（控件类型+属性名）
+    private readonly HashSet<(Type WidgetType, string Property)> _bindingApplyWarned = new();
 
     // 温度计子元素引用缓存：键为渲染出的 FrameworkElement（ConditionalWeakTable 弱引用，画面重渲染生成新 fe 后自动失效），
     // 避免每次数值刷新都遍历可视化树查找液柱/文本（高频 Tag 下减负，对应 P1-5）。

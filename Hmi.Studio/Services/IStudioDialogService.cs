@@ -5,6 +5,15 @@ using Hmi.Storage;
 
 namespace Hmi.Studio.Services;
 
+/// <summary>画面管理对话框的结果：画面列表 + 起始画面。</summary>
+/// <remarks>
+/// 用记录而不是继续加长元组：画面列表（含每张画面自己的分层引用）是直接改 <see cref="Screen"/> 对象的，
+/// 只有"起始画面"这个不属于任何单张画面的设置需要显式带回调用方。
+/// </remarks>
+public sealed record ScreensDialogResult(
+    List<Screen> Screens,
+    string? StartScreenId);
+
 /// <summary>Studio 业务对话框服务抽象 —— 封装所有领域对话框的创建与调用，
 /// 使 ViewModel 不再直接 new Views.Dialogs.xxx</summary>
 public interface IStudioDialogService
@@ -17,7 +26,7 @@ public interface IStudioDialogService
     /// <param name="currentGroups">当前变量分组列表（传入作为初始数据）</param>
     /// <param name="devices">当前设备列表</param>
     /// <returns>用户确认后返回的变量分组列表；null=取消</returns>
-    List<TagGroup>? ShowVariablesDialog(List<TagGroup> currentGroups, List<DeviceConfig> devices);
+    List<TagGroup>? ShowVariablesDialog(List<TagGroup> currentGroups, List<DeviceConfig> devices, int addressMergeGap);
 
     /// <summary>设备配置对话框</summary>
     /// <returns>用户确认后返回的设备列表；null=取消</returns>
@@ -27,8 +36,8 @@ public interface IStudioDialogService
     /// <param name="currentScreens">当前画面列表</param>
     /// <param name="startScreenId">当前起始画面 ID</param>
     /// <param name="defaultResolution">工程默认分辨率</param>
-    /// <returns>(画面列表, 起始画面ID)；screens=null 表示取消</returns>
-    (List<Screen>? screens, string? startScreenId) ShowScreensDialog(
+    /// <returns>用户确认后的画面列表与起始画面；null 表示取消</returns>
+    ScreensDialogResult? ShowScreensDialog(
         List<Screen> currentScreens, string? startScreenId, SizeD defaultResolution);
 
     /// <summary>脚本编辑对话框</summary>
@@ -87,4 +96,7 @@ public interface IStudioDialogService
     /// <param name="devices">当前设备列表</param>
     /// <returns>用户确认后返回的报警分组列表；null=取消</returns>
     List<AlarmGroup>? ShowAlarmDialog(List<AlarmGroup> currentGroups, List<DeviceConfig> devices);
+
+    /// <summary>自动化（MCP）服务设置对话框：开关 / 端口 / 权限分级 / 令牌。保存即写入本机设置（重启生效）。</summary>
+    void ShowAutomationSettingsDialog();
 }

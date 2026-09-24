@@ -5,7 +5,7 @@ namespace Hmi.Controls;
 
 // ---- 指示类 ----
 
-public sealed class TextLabelWidget : Widget, IHasFont
+public sealed class TextLabelWidget : Widget, IHasFont, IHasMeasurableText
 {
     public TextLabelWidget()
     {

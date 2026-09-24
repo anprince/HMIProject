@@ -1,8 +1,11 @@
+// UseWPF 项目的隐式 using 不含 System.IO
+using System.IO;
 using System.Windows;
 using Prism.DryIoc;
 using Prism.Ioc;
 using Prism.Modularity;
 using Hmi.Agent.Services;
+using Hmi.Automation;
 using Hmi.Controls;
 using Hmi.Core;
 using Hmi.Engine;
@@ -11,19 +14,87 @@ using Hmi.Storage;
 using Hmi.Studio.Services;
 using Hmi.Studio.ViewModels;
 using Hmi.Studio.ViewModels.Commands;
+using NLog;
 
 namespace Hmi.Studio;
 
 public partial class App : PrismApplication
 {
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+
+    private StudioAutomationHost? _automationHost;
+
+    /// <summary>
+    /// 启动参数里是否带了有效工程路径。
+    /// </summary>
+    /// <remarks>
+    /// 无人值守启动（命令行/自动化指定工程）时不再弹「方案列表」——那个窗口是模态的，
+    /// 会一直挡在界面前等用户点，而无人值守场景下没有人去点它。
+    /// </remarks>
+    internal static bool HasStartupProjectPath { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 必须在 base.OnStartup 之前判定：Shell 的 Loaded 处理要用这个标志决定弹不弹窗
+        HasStartupProjectPath = e.Args.Length > 0
+            && (File.Exists(e.Args[0]) || Directory.Exists(e.Args[0]));
+
         base.OnStartup(e);
         WidgetTypeRegistration.EnsureRegistered();
         ThemeManager.ApplySavedTheme();
 
         // 初始化脚本编辑器语法高亮主题（需在 ThemeManager 之后）
         EditorThemeManager.Initialize();
+
+        StartAutomationService();
+        OpenProjectFromCommandLine(e);
+    }
+
+    /// <summary>
+    /// 支持 <c>Hmi.Studio.exe &lt;工程路径&gt;</c> 直接打开工程（.hproj 文件或开发模式目录），
+    /// 与 Runtime 的启动约定保持一致；同时让「自动化联机验证」能在无人值守下进行。
+    /// </summary>
+    private async void OpenProjectFromCommandLine(StartupEventArgs e)
+    {
+        var path = e.Args.Length > 0 ? e.Args[0] : null;
+        if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
+            return;
+
+        try
+        {
+            var shell = (Views.MainWindow)MainWindow!;
+            var vm = (MainWindowViewModel)shell.DataContext;
+            await vm.OpenProjectFromPathAsync(path);
+            Logger.Info("[Startup] 命令行打开工程: {Path}", path);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "[Startup] 命令行打开工程失败: {Path}", path);
+        }
+    }
+
+    /// <summary>
+    /// 启动本机自动化（MCP）端点。默认关闭——需在「参数配置 → 自动化服务」里开启并存盘，
+    /// 下次启动才生效（端口/权限变更同理）。设置按角色分文件，这里只读 Studio 那份，
+    /// 因此勾写工程权限不会再连带影响运行端。
+    /// </summary>
+    private void StartAutomationService()
+    {
+        try
+        {
+            _automationHost = Container.Resolve<StudioAutomationHost>();
+            _automationHost.Start(AutomationSettingsStore.LoadForStartup(AutomationRoles.Studio));
+
+            Exit += async (_, _) =>
+            {
+                if (_automationHost != null) await _automationHost.StopAsync();
+            };
+        }
+        catch (Exception ex)
+        {
+            // 自动化服务故障绝不能拖垮 Studio 启动
+            Logger.Error(ex, "[Automation] Studio 自动化服务启动失败");
+        }
     }
 
     protected override Window CreateShell() => Container.Resolve<Views.MainWindow>();
@@ -51,6 +122,12 @@ public partial class App : PrismApplication
         // 存储服务
         containerRegistry.RegisterSingleton<IProjectService, ProjectService>();
         containerRegistry.RegisterSingleton<IRecentProjectRepository, RecentProjectRepository>();
+
+        // 多语言：设计器要靠它把 @lang:key 解析成中文再画到画布上，
+        // 否则设计预览里显示的是键本身（如 @lang:no_alarm）。
+        // 与运行端共用同一套实现与内建语言包，设计预览才与运行表现一致。
+        containerRegistry.RegisterSingleton<IResourceManager, ResourceManager>();
+        containerRegistry.RegisterSingleton<ILocalizationService, LocalizationService>();
 
         // 引擎核心服务
         containerRegistry.RegisterSingleton<DeviceManager>();
@@ -88,5 +165,18 @@ public partial class App : PrismApplication
         containerRegistry.RegisterSingleton<WidgetSchemaExporter>();
         containerRegistry.RegisterSingleton<IAgentService, LlmAgentService>();
         containerRegistry.RegisterSingleton<StudioAgentService>();
+
+        // ─── 自动化（MCP）服务 ───
+        // 必须从 Shell 的 DataContext 取 ViewModel：MainWindowViewModel 注册为 transient，
+        // 若用 Container.Resolve<MainWindowViewModel>() 会拿到另一个实例（Project 恒为 null），
+        // 表现为所有工具都报「Studio 当前没有打开工程」。工厂是延迟执行的，此时 Shell 已创建。
+        containerRegistry.RegisterSingleton<StudioAutomationHost>(sp =>
+        {
+            var shell = (Views.MainWindow)System.Windows.Application.Current.MainWindow;
+            var vm = (MainWindowViewModel)shell.DataContext;
+            return new StudioAutomationHost(vm, System.Windows.Application.Current.Dispatcher);
+        });
+        // StudioMcpTools 不在此注册：它由 StudioAutomationHost.Start 注入 MCP 宿主自己的容器
+        // （MCP 宿主用的是独立的 WebApplication ServiceCollection，Prism 容器里的注册对它不可见）。
     }
 }

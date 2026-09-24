@@ -63,8 +63,8 @@ public sealed class DeviceManager : IAsyncDisposable
 
     /// <summary>
     /// 更新已注册设备的配置副本（不重建驱动）。
-    /// 供「仅改超时/重试次数」等不影响连接目标、无需重建驱动的参数即时生效：
-    /// 更新 _configs，使后续 CheckAndReconnect 触发重连时能拿到新参数。
+    /// 供「仅改超时」等不影响连接目标、无需重建驱动的参数即时生效：
+    /// 更新 _configs，使后续读/写与 CheckAndReconnect 触发重连时能拿到新参数。
     /// </summary>
     public void TryUpdateConfig(DeviceConfig config)
     {
@@ -190,16 +190,33 @@ public sealed class DeviceManager : IAsyncDisposable
         _reconnectStates.TryRemove(deviceId, out _);
     }
 
+    /// <summary>
+    /// 重连退避（毫秒）：1s、2s、4s、8s…，上限 <see cref="MaxReconnectBackoffMs"/>。
+    /// 上限取 10s 而非 60s：退避过长时，线路恢复后要等满当前退避才会再试一次——
+    /// 实测 60s 上限下曾出现"线路恢复后仍等 15.4s 才回 Good"，操作员无法接受。
+    /// </summary>
+    public static int ReconnectDelayMs(int attemptCount)
+    {
+        // 先把尝试次数夹到 10：1000 << 10 已远超上限，再往上算会 int 溢出
+        // （原实现 1000 * (int)Math.Pow(2, attempt) 在 attempt≥31 时得到负值，
+        //  Task.Delay(负值) 抛 ArgumentOutOfRangeException 并被重连循环的 catch 吞掉 →
+        //  "无延迟自旋"：不重连、纯烧 CPU。10s 上限下离线约 5 分钟就会走到这一步。）
+        var attempt = Math.Clamp(attemptCount, 0, 10);
+        return Math.Min(1000 << attempt, MaxReconnectBackoffMs);
+    }
+
+    /// <summary>重连退避上限：离线期间最坏 10s 内必再试一次连接</summary>
+    public const int MaxReconnectBackoffMs = 10_000;
+
     private async Task ReconnectLoopAsync(string deviceId, IDeviceDriver driver, CancellationToken ct)
     {
         var state = _reconnectStates.GetOrAdd(deviceId, _ => new ReconnectState());
-        const int maxBackoffMs = 60_000; // 最大退避 60 秒
 
         while (!ct.IsCancellationRequested && !driver.IsConnected)
         {
             try
             {
-                var delay = Math.Min(1000 * (int)Math.Pow(2, state.AttemptCount), maxBackoffMs);
+                var delay = ReconnectDelayMs(state.AttemptCount);
                 Logger.Info("Device {DeviceId} reconnect attempt #{Attempt} in {Delay}ms",
                     deviceId, state.AttemptCount + 1, delay);
 

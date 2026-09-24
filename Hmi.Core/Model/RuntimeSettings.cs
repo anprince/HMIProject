@@ -14,14 +14,6 @@ public sealed class RuntimeSettings
     public string DataDirectory { get; set; } = "Data";
     public string LogDirectory { get; set; } = "Logs";
 
-    // ─── 分层画面默认引用（降级值） ───
-
-    /// <summary>默认底层画面 ID（中层画面未配置 BottomScreenId 时的降级值）</summary>
-    public string? DefaultBottomScreenId { get; set; }
-
-    /// <summary>默认上层画面 ID（中层画面未配置 TopScreenId 时的降级值）</summary>
-    public string? DefaultTopScreenId { get; set; }
-
     // ─── 通信优化 ───
 
     /// <summary>
@@ -36,6 +28,14 @@ public sealed class RuntimeSettings
     /// 防止PLC尚未处理完写入时读回旧值覆盖UI。设为 0 禁用抑制。默认 300。
     /// </summary>
     public int WriteSuppressWindowMs { get; set; } = 300;
+
+    // ─── 历史采样（历史趋势的数据来源） ───
+
+    /// <summary>
+    /// 采样记录保留天数。运行端启动时清理更早的采样记录；**≤0 表示不清理**（无限保留）。默认 30。
+    /// 只作用于采样表（<see cref="SampleRecord"/>），报警历史与事件日志不受影响。
+    /// </summary>
+    public int SampleRetentionDays { get; set; } = 30;
 
     // ─── AI Agent ───
 

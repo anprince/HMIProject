@@ -33,6 +33,12 @@ public static class RawValue
             case null: return false;
             case bool b: return b;
             case JsonElement je: return JsonElementToBool(je);
+            // 字符串字面量与 JsonElement 分支保持一致：先认 true/false，
+            // 认不出再按数值走（"1"/"0"）。少了这一支时 "true" 会经
+            // ConvertToDouble 落到 0，于是写入 Bool 变量会静默变成 False。
+            case string s:
+                if (bool.TryParse(s, out var sb)) return sb;
+                return ConvertToDouble(s) != 0;
             default: return ConvertToDouble(value) != 0;
         }
     }
@@ -61,6 +67,38 @@ public static class RawValue
             default: return value;
         }
     }
+
+    /// <summary>
+    /// 严格清洗：把外部传入的值（MCP 工具的字符串入参等）按目标类型解析成真实 CLR 值。
+    /// 解析不了或超范围返回 <c>false</c>，<b>绝不静默取 0</b>——调用方应据此返回明确的错误，
+    /// 而不是把 0 写进设备。
+    /// </summary>
+    public static bool TryCoerce(object? value, DataType dataType, out object? coerced)
+    {
+        coerced = null;
+        if (value is string s && !CanParse(s, dataType)) return false;
+
+        try
+        {
+            coerced = Coerce(value, dataType) ?? value;
+            return true;
+        }
+        catch (OverflowException) { return false; }  // 如 99999 写 Int16
+        catch (FormatException) { return false; }
+    }
+
+    /// <summary>字符串能否按目标类型解析（与 <see cref="Coerce"/> 的取值口径一致）。</summary>
+    private static bool CanParse(string s, DataType dataType) => dataType switch
+    {
+        DataType.String or DataType.Raw => true,
+        DataType.Bool => bool.TryParse(s, out _)
+                        || double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _),
+        DataType.Float or DataType.Double =>
+            double.TryParse(s, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out _),
+        // 整型族：数值必须无小数部分（"1450.0" 收，"1450.5" 拒），超范围由 Coerce 的 checked 转换兜住
+        _ => double.TryParse(s, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var d)
+             && d == Math.Truncate(d),
+    };
 
     private static double ConvertToDouble(object? value)
     {

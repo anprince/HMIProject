@@ -33,14 +33,14 @@ public enum WidgetType
     Polyline, Polygon, Arc, ScrollLabel, StateImage,
     DropdownSelect, Slider, ScreenKeyboard, BitStateSet,
     Gauge, LiquidLevel, PieChart,
-    AlarmDisplay, AlarmBar, EventDisplay,
+    AlarmDisplay, AlarmBar, AlarmHistory, EventDisplay,
     SoundPlayer, VideoPlayer, WebBrowser, UserLogin, RecipeCall,
     // 样式美化类 (M4)
     Progress, Step, Panel,
     // 数据显示扩展 (M4)
     Led, Wave,
     // 工业设备类 (M4)
-    Pipe, Valve, Blower, Conveyor, Bottle, Thermometer
+    Blower, Conveyor, Bottle, Thermometer, KnifeSwitch
 }
 
 /// <summary>触发静态构造，注册所有 Widget 子类到多态序列化转换器</summary>
@@ -91,6 +91,7 @@ public static class WidgetTypeRegistration
         WidgetJsonConverter.Register(nameof(WidgetType.PieChart), typeof(PieChartWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.AlarmDisplay), typeof(AlarmDisplayWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.AlarmBar), typeof(AlarmBarWidget));
+        WidgetJsonConverter.Register(nameof(WidgetType.AlarmHistory), typeof(AlarmHistoryWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.EventDisplay), typeof(EventDisplayWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.SoundPlayer), typeof(SoundPlayerWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.VideoPlayer), typeof(VideoPlayerWidget));
@@ -105,12 +106,11 @@ public static class WidgetTypeRegistration
         WidgetJsonConverter.Register(nameof(WidgetType.Led), typeof(LedWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Wave), typeof(WaveWidget));
         // 工业设备类 (M4)
-        WidgetJsonConverter.Register(nameof(WidgetType.Pipe), typeof(PipeWidget));
-        WidgetJsonConverter.Register(nameof(WidgetType.Valve), typeof(ValveWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Blower), typeof(BlowerWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Conveyor), typeof(ConveyorWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Bottle), typeof(BottleWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Thermometer), typeof(ThermometerWidget));
+        WidgetJsonConverter.Register(nameof(WidgetType.KnifeSwitch), typeof(KnifeSwitchWidget));
     }
 
     /// <summary>确保静态构造函数已执行（在应用启动时调用）</summary>

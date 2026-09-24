@@ -64,10 +64,10 @@ public class EngineTests
     }
 
     [Fact]
-    public void DeviceManager_GetConnectionStates_Works()
+    public async Task DeviceManager_GetConnectionStates_Works()
     {
         var sim = new SimDriver("D1");
-        sim.ConnectAsync().Wait();
+        await sim.ConnectAsync();
         var dm = new DeviceManager();
         dm.Register(sim);
         var states = dm.GetConnectionStates();

@@ -113,6 +113,8 @@ public sealed class AlarmEvaluator
             // 触发报警
             state.Active = true;
             state.Acked = false;
+            state.AckedAt = null;
+            state.AckOperator = null;
             state.TriggeredAt = now;
             var evt = new AlarmEvent
             {
@@ -122,7 +124,8 @@ public sealed class AlarmEvaluator
                 TagName = def.GetBindingKey() ?? "",
                 Value = value,
                 Timestamp = now,
-                Type = AlarmEventType.Raised
+                Type = AlarmEventType.Raised,
+                Group = def.Group
             };
             _eventQueue.Enqueue(evt);
             OnEvent?.Invoke(evt);
@@ -142,6 +145,8 @@ public sealed class AlarmEvaluator
             // 清除报警
             state.Active = false;
             state.Acked = false;
+            state.AckedAt = null;
+            state.AckOperator = null;
             var evt = new AlarmEvent
             {
                 AlarmId = def.Id,
@@ -150,7 +155,8 @@ public sealed class AlarmEvaluator
                 TagName = def.GetBindingKey() ?? "",
                 Value = value,
                 Timestamp = now,
-                Type = AlarmEventType.Cleared
+                Type = AlarmEventType.Cleared,
+                Group = def.Group
             };
             _eventQueue.Enqueue(evt);
             OnEvent?.Invoke(evt);
@@ -167,13 +173,16 @@ public sealed class AlarmEvaluator
 
         state.Acked = true;
         var now = DateTime.UtcNow;
+        state.AckedAt = now;
+        state.AckOperator = operatorName;
         var evt = new AlarmEvent
         {
             AlarmId = alarmId,
             Type = AlarmEventType.Acknowledged,
             Timestamp = now,
             Operator = operatorName,
-            AckedAt = now
+            AckedAt = now,
+            Group = GetDefinition(alarmId)?.Group
         };
         _eventQueue.Enqueue(evt);
         OnEvent?.Invoke(evt);
@@ -235,8 +244,11 @@ public sealed class AlarmEvaluator
                 Priority = def?.Priority ?? 0,
                 TagName = def?.GetBindingKey() ?? "",
                 Timestamp = state.TriggeredAt ?? DateTime.MinValue,
-                Operator = state.Acked ? "ack" : null,
-                AckedAt = state.Acked ? state.TriggeredAt : null
+                // 确认时间/操作人取真实记录：以前填的是触发时间和常量 "ack"，
+                // 报警列表与历史控件显示出来的确认信息因此是假的。
+                Operator = state.Acked ? state.AckOperator : null,
+                AckedAt = state.Acked ? state.AckedAt : null,
+                Group = def?.Group
             };
         }
     }
@@ -267,6 +279,8 @@ public sealed class AlarmEvaluator
         public bool Acked;
         public DateTime? ConditionFirstMetAt;  // 延迟计时起始点
         public DateTime? TriggeredAt;          // 实际触发时间
+        public DateTime? AckedAt;              // 真实确认时间（未确认为 null）
+        public string? AckOperator;            // 确认操作人
         public double? PreviousValue;          // 前次值（RateOfChange 用）
     }
 }
@@ -287,4 +301,7 @@ public sealed class AlarmEvent
     public AlarmEventType Type { get; set; }
     public string? Operator { get; set; }
     public DateTime? AckedAt { get; set; }
+
+    /// <summary>报警类别（取自 <see cref="AlarmDef.Group"/>，可空；落库后供历史报警按类别过滤）</summary>
+    public string? Group { get; set; }
 }

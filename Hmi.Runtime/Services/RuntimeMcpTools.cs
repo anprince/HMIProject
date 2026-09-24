@@ -1,0 +1,337 @@
+using System.ComponentModel;
+using System.IO;
+using Hmi.Automation;
+using Hmi.Core;
+using ModelContextProtocol.Server;
+
+namespace Hmi.Runtime.Services;
+
+/// <summary>
+/// 运行端 MCP 工具。读工具需 <see cref="AutomationPermissions.Read"/>，
+/// 写/仿真/确认报警需 <see cref="AutomationPermissions.WriteRuntime"/>。
+/// </summary>
+/// <remarks>
+/// 所有写操作都经 <c>MainWindow.AutomationWrite</c> → 私有 <c>PerformWrite</c>，
+/// 即与操作员在画面上操作完全相同的一条路（乐观更新、写入抑制窗口、发布给报警/脚本/趋势）。
+/// </remarks>
+[McpServerToolType]
+public sealed class RuntimeMcpTools
+{
+    private readonly RuntimeAutomationHost _host;
+
+    public RuntimeMcpTools(RuntimeAutomationHost host) => _host = host;
+
+    // ─── 只读 ───
+
+    [McpServerTool, Description("运行端状态：当前画面、扫描变量数、设备连接状态、活动报警数、PID")]
+    public string runtime_status() => Guard("runtime_status", () => AutomationJson.Serialize(_host.OnUi(() => new
+    {
+        pid = Environment.ProcessId,
+        role = AutomationRoles.Runtime,
+        currentScreenId = _host.Window.AutomationCurrentScreenId,
+        currentScreenName = _host.Window.AutomationCurrentScreenName,
+        scanningTagCount = _host.Window.AutomationScanGroupTagCount,
+        devices = _host.Window.AutomationDeviceStates().Select(d => new { d.DeviceId, d.Connected }),
+        activeAlarms = _host.Window.AutomationActiveAlarms().Count,
+    })));
+
+    [McpServerTool, Description("变量质量位汇总：总数、Good 数、非 Good 变量清单（排障首查：谁在 CommError / Bad）")]
+    public string dump_tag_quality() => Guard("dump_tag_quality", () => AutomationJson.Serialize(
+        TagQualitySummary.Summarize(_host.OnUi(() => _host.Window.AutomationSnapshot()))));
+
+    [McpServerTool, Description("读取单个变量当前值（变量名，或 deviceId|address 复合键）")]
+    public string read_tag([Description("变量缓存键")] string tag) => Guard("read_tag", () =>
+    {
+        var value = _host.OnUi(() => _host.Window.AutomationReadTag(tag));
+
+        return value == null
+            ? AutomationJson.Serialize(new { tag, found = false })
+            : AutomationJson.Serialize(new
+            {
+                tag,
+                found = true,
+                value = value.Value.Raw?.ToString(),
+                quality = value.Value.Quality.ToString(),
+                timestamp = value.Value.Timestamp,
+            });
+    });
+
+    [McpServerTool, Description("读取某变量的趋势缓冲：是否被追踪、采样数、最新样本与尾部样本。排查「趋势曲线为空」的第一步")]
+    public string dump_trend(
+        [Description("变量名")] string tag,
+        [Description("返回的尾部样本条数（默认 20，最大 200）")] int points = 20)
+        => Guard("dump_trend", () => AutomationJson.Serialize(new
+        {
+            tag,
+            tracked = _host.Window.AutomationTrendTracks(tag),
+            sampleCount = _host.Window.AutomationTrendSampleCount(tag),
+            last = _host.Window.AutomationTrendLast(tag),
+            recent = _host.Window.AutomationTrendRecent(tag, Math.Clamp(points, 1, 200)),
+        }));
+
+    [McpServerTool, Description("读取落盘的历史采样（SQL 侧降采样、时间正序）：点数 / 首末点 / 极值 / 查询耗时。排查「历史曲线为空或取值不对」的第一步")]
+    public Task<string> dump_history(
+        [Description("变量名（写法与画面上一致，通常是「分组.变量名」）")] string tag,
+        [Description("起始时间（本地时间，如 2026-09-23 08:00:00）")] string from,
+        [Description("结束时间（本地时间，须晚于起始时间）")] string to,
+        [Description("最大返回点数（默认 400，上限 2000）")] int maxPoints = 400)
+        => GuardAsync("dump_history", async () =>
+        {
+            // 可预期的失败返回结构化错误：MCP 宿主会把异常换成通用文案，agent 拿不到"该怎么改"
+            if (!DateTimeText.TryParse(from, out var fromTime) || !DateTimeText.TryParse(to, out var toTime))
+                return AutomationJson.Serialize(new { ok = false, error = "时间格式无法识别（示例：2026-09-23 08:00:00）", from, to });
+
+            if (toTime <= fromTime)
+                return AutomationJson.Serialize(new { ok = false, error = "结束时间必须晚于起始时间", from, to });
+
+            var cacheKey = _host.OnUi(() => _host.Window.AutomationResolveCacheKey(tag));
+            if (cacheKey == null)
+                return AutomationJson.Serialize(new
+                {
+                    ok = false,
+                    tag,
+                    resolved = false,
+                    error = "变量未被识别（写法需与其它控件一致，通常是「分组.变量名」）",
+                });
+
+            var limit = Math.Clamp(maxPoints, 1, 2000);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var samples = await _host.Window.AutomationQueryHistoryAsync(cacheKey, fromTime, toTime, limit);
+            stopwatch.Stop();
+
+            var tail = samples.Count <= 50 ? samples : samples.Skip(samples.Count - 50).ToList();
+
+            return AutomationJson.Serialize(new
+            {
+                ok = true,
+                tag,
+                cacheKey,
+                from = DateTimeText.ToText(fromTime),
+                to = DateTimeText.ToText(toTime),
+                maxPoints = limit,
+                pointCount = samples.Count,
+                elapsedMs = stopwatch.ElapsedMilliseconds,
+                min = samples.Count > 0 ? samples.Min(s => s.Value) : (double?)null,
+                max = samples.Count > 0 ? samples.Max(s => s.Value) : (double?)null,
+                first = samples.Count > 0 ? ToPoint(samples[0]) : null,
+                last = samples.Count > 0 ? ToPoint(samples[^1]) : null,
+                tail = tail.Select(ToPoint),
+            });
+        });
+
+    [McpServerTool, Description("列出工程全部画面（Id/名称/编号/尺寸/控件数/是否为当前画面）——navigate 前用它取目标")]
+    public string list_screens() => Guard("list_screens", () => AutomationJson.Serialize(_host.OnUi(() =>
+    {
+        var currentId = _host.Window.AutomationCurrentScreenId;
+        return _host.Window.AutomationScreens().Select(s => new
+        {
+            id = s.Id,
+            name = s.Name,
+            number = s.ScreenNumber,
+            width = s.Width,
+            height = s.Height,
+            widgetCount = s.Widgets.Count,
+            isCurrent = s.Id == currentId,
+        });
+    })));
+
+    [McpServerTool, Description("画面导航（等价于点击画面跳转控件；含分层解析与扫描组重建）。screen 传画面 Id / 名称 / 编号任一；失败返回 ok=false 与可用画面清单")]
+    public string navigate([Description("目标画面：Id / 名称 / 编号（任一）")] string screen)
+        => Guard("navigate", () => _host.OnUi(() =>
+        {
+            try
+            {
+                var target = _host.Window.AutomationResolveScreen(screen);
+                _host.Window.AutomationNavigateTo(target.Id);
+                return AutomationJson.Serialize(new
+                {
+                    ok = true,
+                    navigated = _host.Window.AutomationCurrentScreenId,
+                    name = _host.Window.AutomationCurrentScreenName,
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                // 与 Studio 侧同一约定：输入类错误返回结构化结果而不是抛异常——
+                // 抛出去会被 MCP 宿主换成通用文案，agent 就看不到可用画面清单了。
+                // 原先的实现更糟：目标不存在时 NavigateTo 只弹状态条，工具照样报 navigated=当前画面。
+                return AutomationJson.Serialize(new { ok = false, error = ex.Message });
+            }
+        }));
+
+    [McpServerTool, Description("列出当前活动报警（Id/消息/优先级/变量/触发时间/事件类型/确认人）")]
+    public string list_active_alarms() => Guard("list_active_alarms", () => AutomationJson.Serialize(
+        _host.OnUi(() => _host.Window.AutomationActiveAlarms().Select(a => new
+        {
+            id = a.AlarmId,
+            message = a.Message,
+            priority = a.Priority,
+            tagName = a.TagName,
+            value = a.Value,
+            timestamp = a.Timestamp,
+            type = a.Type.ToString(),
+            operatorName = a.Operator,
+            ackedAt = a.AckedAt,
+        }).ToList())));
+
+    [McpServerTool, Description("把运行端画面区域截图成 PNG（含实时数据），返回落盘路径与像素尺寸")]
+    public string screenshot([Description("可选：输出 PNG 路径，缺省写入临时目录")] string? outputPath = null)
+        => Guard("screenshot", () =>
+        {
+            var outPath = string.IsNullOrWhiteSpace(outputPath)
+                ? Path.Combine(Path.GetTempPath(), "hmi-render", $"runtime_{DateTime.Now:yyyyMMdd_HHmmss}.png")
+                : outputPath;
+
+            return AutomationJson.Serialize(_host.OnUi(() =>
+                WindowImageRenderer.RenderElementToPng(_host.Window.AutomationScreenHostElement, outPath)));
+        });
+
+    // ─── 写入（需 WriteRuntime 权限）───
+
+    [McpServerTool, Description("写入变量（等价于操作员在画面上输入/按键）：走与 UI 相同的写入路径，含乐观更新与失败回滚。值按目标类型严格解析，解析不了返回 { ok:false } 而不是静默写入")]
+    public string write_tag(
+        [Description("变量名，或 deviceId|地址 形式")] string tag,
+        [Description("要写入的值（Bool 用 1/0 或 true/false；整型族用十进制整数）")] string value,
+        [Description("可选：数据类型 Bool/Int16/Int32/Double/Float/String，缺省按变量表声明")] string? dataType = null)
+        => GuardWrite("write_tag", () => _host.OnUi(() =>
+        {
+            var (deviceId, cacheKey) = WriteTargetResolver.Resolve(tag, _host.Window.AutomationDefaultDeviceId);
+            var type = _host.Window.AutomationResolveDataType(cacheKey, dataType);
+
+            // 严格解析：解析失败明确报错，不把 0 写进缓存与设备（驱动按 type 写入，收到错值会静默生效）
+            if (!RawValue.TryCoerce(value, type, out var coerced) || coerced is null)
+            {
+                return AutomationJson.Serialize(new
+                {
+                    ok = false,
+                    tag = cacheKey,
+                    dataType = type.ToString(),
+                    error = $"值 \"{value}\" 不能按 {type} 解析；Bool 用 1/0 或 true/false，整型族用十进制整数",
+                });
+            }
+
+            _host.Window.AutomationWrite(cacheKey, coerced, type, deviceId);
+
+            return AutomationJson.Serialize(new
+            {
+                written = true,
+                cacheKey,
+                deviceId,
+                dataType = type.ToString(),
+                value = coerced?.ToString(),
+            });
+        }));
+
+    [McpServerTool, Description("注入仿真值：仅对仿真/内存驱动有效（真实 PLC 会被拒绝并说明原因）。值经与 UI 相同的写入路径，报警/脚本/趋势都能看到")]
+    public string set_sim_value(
+        [Description("变量名（变量表 FullName，或 deviceId|地址 形式）")] string tag,
+        [Description("固定值")] double value)
+        => GuardWrite("set_sim_value", () => _host.OnUi(() =>
+        {
+            var (deviceId, cacheKey) = WriteTargetResolver.Resolve(tag, _host.Window.AutomationDefaultDeviceId);
+
+            if (!_host.Window.AutomationIsSimulated(deviceId))
+            {
+                return AutomationJson.Serialize(new
+                {
+                    ok = false,
+                    tag,
+                    reason = $"设备 {deviceId} 不是仿真/内存驱动，set_sim_value 被拒绝；如需真实写入请改用 write_tag",
+                });
+            }
+
+            var type = _host.Window.AutomationResolveDataType(cacheKey, null);
+            var coerced = RawValue.Coerce(value, type) ?? value;
+            _host.Window.AutomationWrite(cacheKey, coerced, type, deviceId);
+
+            return AutomationJson.Serialize(new { ok = true, tag = cacheKey, deviceId, value });
+        }));
+
+    [McpServerTool, Description("设置仿真行为（保持当前值不变）：Fixed / RandomWalk / Increment / Toggle / Sine")]
+    public string set_sim_behavior(
+        [Description("变量名")] string tag,
+        [Description("行为名")] string behavior,
+        [Description("可选参数，如 {\"min\":0,\"max\":100,\"step\":1}")] Dictionary<string, double>? parameters = null)
+        => GuardWrite("set_sim_behavior", () => _host.OnUi(() =>
+        {
+            var ok = _host.Window.AutomationSetSimBehavior(tag, behavior, parameters, out var error);
+
+            return ok
+                ? AutomationJson.Serialize(new { ok, tag, behavior })
+                : AutomationJson.Serialize(new { ok, tag, behavior, error });
+        }));
+
+    [McpServerTool, Description("确认单个报警（等价于操作员在报警条上点确认）")]
+    public string ack_alarm(
+        [Description("报警 Id（可从 list_active_alarms 获取）")] string alarmId,
+        [Description("操作员名，缺省 automation")] string operatorName = "automation")
+        => GuardWrite("ack_alarm", () => _host.OnUi(() =>
+            AutomationJson.Serialize(new
+            {
+                acknowledged = _host.Window.AutomationAckAlarm(alarmId, operatorName),
+                alarmId,
+                operatorName,
+            })));
+
+    // ─── 权限与审计 ───
+
+    private string Guard(string tool, Func<string> body)
+    {
+        AutomationContext.Ensure(AutomationPermissions.Read);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var result = body();
+            AutomationAudit.Record(tool, "(runtime-read)", true, sw.ElapsedMilliseconds, null);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            AutomationAudit.Record(tool, "(runtime-read)", false, sw.ElapsedMilliseconds, ex.Message);
+            throw;
+        }
+    }
+
+    /// <summary>读工具 + 真异步（查库等不能在 UI 线程上跑的操作）。权限与审计口径同 <see cref="Guard"/>。</summary>
+    private async Task<string> GuardAsync(string tool, Func<Task<string>> body)
+    {
+        AutomationContext.Ensure(AutomationPermissions.Read);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var result = await body();
+            AutomationAudit.Record(tool, "(runtime-read)", true, sw.ElapsedMilliseconds, null);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            AutomationAudit.Record(tool, "(runtime-read)", false, sw.ElapsedMilliseconds, ex.Message);
+            throw;
+        }
+    }
+
+    /// <summary>样本 → 可读形态（值 + 本地时刻），便于 agent 与画面/表格逐点对照。</summary>
+    private static object ToPoint(TrendSample sample) => new
+    {
+        value = sample.Value,
+        time = UnixTime.ToLocalFromMilliseconds(sample.TimestampMs).ToString("yyyy-MM-dd HH:mm:ss"),
+        ts = sample.TimestampMs,
+    };
+
+    private string GuardWrite(string tool, Func<string> body)
+    {
+        AutomationContext.Ensure(AutomationPermissions.WriteRuntime);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var result = body();
+            AutomationAudit.Record(tool, "(runtime-write)", true, sw.ElapsedMilliseconds, null);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            AutomationAudit.Record(tool, "(runtime-write)", false, sw.ElapsedMilliseconds, ex.Message);
+            throw;
+        }
+    }
+}

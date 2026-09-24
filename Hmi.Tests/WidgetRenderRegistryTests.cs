@@ -234,6 +234,20 @@ public class WidgetRenderRegistryTests
                 new ThermometerWidget { ShowText = true, Width = 60, Height = 160, Min = 0, Max = 100, Value = 30 }, false);
             Assert.NotNull(ScreenRenderer.FindTaggedChild<Border>(thermo, "ThermometerColumn"));
 
+            // 实时趋势：运行态给空曲线 + 图例（等推点），设计态给坐标轴 + 提示——两种模式都不能是空白
+            var trend = new RealtimeTrendWidget { Width = 300, Height = 160 };
+            trend.TagNames.AddRange(new[] { "Speed", "Temp" });
+
+            var runtimeTrend = renderer.Render(trend, false);
+            var runtimePlot = ScreenRenderer.FindTaggedChild<TrendPlot>(runtimeTrend, TrendChart.ChartTag);
+            Assert.NotNull(runtimePlot);
+            Assert.Contains("等待采样", runtimePlot!.StatusText);
+
+            var designTrend = renderer.Render(trend, true);
+            var designPlot = ScreenRenderer.FindTaggedChild<TrendPlot>(designTrend, TrendChart.ChartTag);
+            Assert.NotNull(designPlot);
+            Assert.Contains("设计预览", designPlot!.StatusText);   // 设计画布/预览图不再是一块空白
+
         });
     }
 

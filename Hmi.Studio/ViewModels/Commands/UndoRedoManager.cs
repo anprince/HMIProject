@@ -140,6 +140,46 @@ public sealed class UndoRedoManager
         CommandExecuted?.Invoke();
     }
 
+    /// <summary>
+    /// 登记一个「已经执行过」的命令（调用方已自行修改目标，不希望再执行一次），
+    /// 压入撤销栈并清空重做栈。供自动化门面使用——它需要先做类型转换后再登记，
+    /// 若走 <see cref="Execute"/> 会绕过类型转换再写一次原始值。
+    /// </summary>
+    public void PushExecuted(IUndoableCommand cmd)
+    {
+        _undoStack.Push(cmd);
+        _redoStack.Clear();
+        CommandExecuted?.Invoke();
+    }
+
+    /// <summary>
+    /// 把最近 <paramref name="count"/> 个**已执行**的命令合并成一步。
+    /// </summary>
+    /// <remarks>
+    /// 一次自动化（MCP）工具调用内部常做多步修改——例如"新增控件"再加逐个设置属性——
+    /// 若不合并，用户要按 N 次 Ctrl+Z 才能撤掉 agent 的一次操作，与内置 AI 面板
+    /// （走 <see cref="GroupUndoCommand"/>）的行为不一致。这些子命令都已生效，
+    /// 因此这里只重新组织撤销栈、不再执行一次（区别于此处的 <see cref="Execute"/>）。
+    /// </remarks>
+    public void CollapseRecent(string description, int count)
+    {
+        if (count < 2) return;
+
+        var taken = new List<IUndoableCommand>();
+        for (var i = 0; i < count && _undoStack.Count > 0; i++)
+            taken.Add(_undoStack.Pop());
+
+        if (taken.Count < 2)
+        {
+            // 栈里没有足够的命令（例如中途被清空）：原样放回，不要凭空造出一个组命令
+            for (var i = taken.Count - 1; i >= 0; i--) _undoStack.Push(taken[i]);
+            return;
+        }
+
+        taken.Reverse();   // 栈是后进先出，反转回执行顺序，组命令才能按逆序正确撤销
+        _undoStack.Push(new GroupUndoCommand(description, taken.ToArray()));
+    }
+
     /// <summary>撤销最近一个命令</summary>
     public bool Undo()
     {

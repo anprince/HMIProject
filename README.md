@@ -11,7 +11,9 @@
 
 - **离线优先**：内置 `SimDriver` 仿真驱动，无需 PLC 即可开发、演示与跑测试
 - **7 种 PLC 协议**：信捷 XD/XDH/XDE、汇川 H3U/H5U（Modbus TCP）、三菱 FX3U/FX5U、松下 MEWTOCOL、西门子 S7-1200/1500、Modbus TCP
-- **51+ 种控件**：按钮 / 指示灯 / 数值输入 / 仪表 / 趋势图 / 报表 / 视频 / 网页 等
+- **52+ 种控件**：按钮 / 指示灯 / 数值输入 / 仪表 / 趋势图 / 报表 / 视频 / 网页 等；报警条支持静态/横向滚动/多条轮播三态，
+  报警列表支持列显隐与列宽、排序/类别过滤、批量确认与行点击跳转，另有历史报警表（过滤 + 分页 + CSV 导出）
+- **分层画面**：每张画面可各自引用底层与上层画面（公共导航条、报警弹窗），设计预览、离线出图与运行端同一合成口径
 - **数据链**：按需轮询 → 标签缓存 → 报警评估 / 趋势缓冲 → SQLite 落库
 - **脚本**：内嵌 Roslyn C# 脚本引擎 + AvalonEdit 编辑器
 - **权限与多语言**：PBKDF2 口令散列、细粒度权限位、JSON 语言包（内置中英双语）
@@ -21,7 +23,7 @@
 
 ```bash
 dotnet build -m:1     # 必须 -m:1：并行构建会触发 WPF _wpftmp 竞态
-dotnet test           # 基线 486 tests
+dotnet test           # 基线 679 tests
 dotnet run --project Hmi.Studio
 ```
 
@@ -45,8 +47,18 @@ Hmi.Tests      xUnit（含端到端集成用例）
 
 ## 安全提示
 
+- **自动化服务（MCP，可选）**：Studio / Runtime 可开启本机自动化服务，允许外部 AI Agent 读取工程、
+  渲染画面预览，并在授权下修改控件或写入运行时变量。该服务只监听 `127.0.0.1`、需令牌鉴权（每次启动
+  随机生成、不落盘）、按「读 / 改工程 / 写运行时变量」三级授权，且所有工程改动都进撤销栈可被 Ctrl+Z 回退。
+  **两端默认值不同**：Studio **默认关闭**（菜单「参数配置 → 自动化服务(MCP)」显式开启）；运行端**默认开启但仅只读**
+  （产线机通常只装运行端，默认关闭会让自动化永远开不起来），要写运行时变量需手改
+  `%APPDATA%\HmiStudio\automation-settings.runtime.json` 的 `permissions` 并重启运行端。
+  两个角色的连接信息与设置**分别落盘、互不覆盖**，可同时被 AI 助手连接。
+  详见 [docs/AUTOMATION.md](docs/AUTOMATION.md)；离线只读通道另见 [Hmi.Mcp/README.md](Hmi.Mcp/README.md)。
 - **AI Agent API Key**：保存在工程配置中，会随工程一起序列化。
   **请勿把工程文件（`*.hproj`）或工程解包目录提交到版本库。**
+- **工程文件不加密**：`.hproj` 为明文 ZIP。口令派生密钥（AES-256-GCM + PBKDF2）方案已评估，
+  **2026-09-22 决定不实施**，工程文件请按机密资料自行保管。
 
 ## Third-party Notices
 
@@ -56,7 +68,6 @@ Hmi.Tests      xUnit（含端到端集成用例）
   许可全文见 [`assets/fonts/LICENSE.txt`](assets/fonts/LICENSE.txt) 与
   [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)。
 - **HslCommunication** — PLC 通信
-- **LiveCharts2** — 实时趋势曲线
 - **Dirkster.AvalonDock** — 设计器停靠布局
 - **SqlSugarCore** — 数据访问
 - **NLog** — 日志

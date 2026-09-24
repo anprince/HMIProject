@@ -102,6 +102,19 @@ public class RawValueTests
         Assert.False(RawValue.ToBool(null));
     }
 
+    [Fact]
+    public void ToBool_StringLiteral_Works()
+    {
+        // MCP write_tag 的 value 是裸 string（不是 JsonElement），这条路径要与 JsonElement 分支一致；
+        // 少了它时 "true" 会经 ConvertToDouble 落到 0，写入 Bool 变量静默变成 False
+        Assert.True(RawValue.ToBool("true"));
+        Assert.False(RawValue.ToBool("false"));
+        Assert.True(RawValue.ToBool("True"));
+        Assert.False(RawValue.ToBool("False"));
+        Assert.True(RawValue.ToBool("1"));
+        Assert.False(RawValue.ToBool("0"));
+    }
+
     // ─── Coerce（写入侧清洗） ───
 
     [Theory]
@@ -126,6 +139,16 @@ public class RawValueTests
     }
 
     [Fact]
+    public void Coerce_BoolStringLiteral_ReturnsBool()
+    {
+        // write_tag 走的就是这条：裸字符串 "true"/"false" 必须落到正确的 bool
+        Assert.Equal(true, RawValue.Coerce("true", DataType.Bool));
+        Assert.Equal(false, RawValue.Coerce("false", DataType.Bool));
+        Assert.Equal(true, RawValue.Coerce("1", DataType.Bool));
+        Assert.Equal(false, RawValue.Coerce("0", DataType.Bool));
+    }
+
+    [Fact]
     public void Coerce_StringType_ReturnsString()
     {
         var result = RawValue.Coerce("hello", DataType.String);
@@ -137,5 +160,34 @@ public class RawValueTests
     {
         // 原生类型不经转换直接透传（类型与目标一致）
         Assert.Equal((short)5, RawValue.Coerce((short)5, DataType.Int16));
+    }
+
+    // ─── TryCoerce（写入侧严格解析：解析不了必须报失败，不静默取 0） ───
+
+    [Theory]
+    [InlineData("1", DataType.Bool, true)]
+    [InlineData("0", DataType.Bool, false)]
+    [InlineData("true", DataType.Bool, true)]
+    [InlineData("False", DataType.Bool, false)]
+    [InlineData("123", DataType.Int16, (short)123)]
+    [InlineData("1450.0", DataType.Int16, (short)1450)]  // 无小数部分的数字串收
+    [InlineData("3.5", DataType.Double, 3.5)]
+    [InlineData("hello", DataType.String, "hello")]
+    public void TryCoerce_Parsable_ReturnsTypedValue(string raw, DataType type, object expected)
+    {
+        Assert.True(RawValue.TryCoerce(raw, type, out var coerced));
+        Assert.Equal(expected, coerced);
+    }
+
+    [Theory]
+    [InlineData("abc", DataType.Bool)]
+    [InlineData("abc", DataType.Int16)]
+    [InlineData("", DataType.Int32)]
+    [InlineData("1450.5", DataType.Int16)]  // 整型族不收小数部分
+    [InlineData("99999", DataType.Int16)]   // 超 Int16 范围
+    public void TryCoerce_Unparsable_ReturnsFalse(string raw, DataType type)
+    {
+        Assert.False(RawValue.TryCoerce(raw, type, out var coerced));
+        Assert.Null(coerced);
     }
 }

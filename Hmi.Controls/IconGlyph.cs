@@ -29,12 +29,14 @@ public static class IconGlyph
 
     // ==================== 状态栏 ====================
     public const string Clock = "\uf017";
+    public const string Calendar = "\uf133";           // 日期/时间选择按钮（属性面板的历史趋势起止时间）
     public const string CircleCheck = "\uf058";
     public const string CircleXmark = "\uf057";
     public const string CircleExclamation = "\uf06a";
     public const string ExclamationCircle = CircleExclamation; // 报警条（别名，同 CircleExclamation）
-    public const string ChartSimple = "\uf473";       // 性能图表
+    public const string ChartSimple = "\ue473";       // 性能图表（FA6.1+ 的 chart-simple 码点为 U+E473；旧的 U+F473 在 FA7 免费字体中不存在）
     public const string ClipboardList = "\uf46d";     // 日志列表
+    public const string History = "\uf1da";           // 历史报警（FA clock-rotate-left，受 IconGlyphCoverageTests 守护）
 
     // ==================== 视图标题 ====================
     public const string Lightbulb = "\uf0eb";
@@ -52,10 +54,12 @@ public static class IconGlyph
     public const string CircleOutline = Circle;        // 圆(轮廓) — 用于弧线（别名，同 Circle）
     public const string Table = "\uf0ce";              // 表格
     public const string ChartLine = "\uf201";          // 折线
-    public const string DrawPolygon = "\uf44a";        // 多边形
+    public const string Shapes = "\uf61f";             // 多边形（FA7 免费版没有 draw-polygon，用 shapes 表达）
+    public const string DrawPolygon = Shapes;          // 多边形（旧名别名；旧码点 U+F44A 在 FA7 免费字体中不存在）
     // 指示类 + 通用
     public const string TrafficLight = "\uf637";       // 多态灯
     public const string Text = "\uf031";               // 动态文本 / 滚动标签
+    public const string Font = Text;                   // 文本标签（别名，同 Text；工具箱 IconKey="Font" 需要此常量名，否则静默兜底成实心圆）
     // 输入类
     public const string CheckSquare = "\uf14a";        // 按钮
     public const string Edit = "\uf044";               // 文本输入

@@ -1,0 +1,13 @@
+<Project>
+
+  <!--
+    全解决方案统一编译约束（F14 CI 门禁）。
+    告警即错误：基线已于 2026-09-22 清零（原 60 条：xUnit1031/CS8602/xUnit2013/xUnit2009），
+    此后任何新告警都会直接让构建失败，避免再次累积。
+    个别项目若确需放行某条告警，请在项目文件内用 <NoWarn> 局部标注并写明原因，不要在此全局关闭。
+  -->
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>

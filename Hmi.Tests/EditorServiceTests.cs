@@ -96,7 +96,7 @@ int y = 2;
         var foldings = strategy.CreateNewFoldings(doc, out int firstError).ToList();
         Assert.Equal(-1, firstError);
         Assert.Single(foldings);
-        Assert.True(foldings[0].Name.Contains("region"));
+        Assert.Contains("region", foldings[0].Name);
     }
 
     [Fact]

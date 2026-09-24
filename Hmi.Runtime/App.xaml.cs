@@ -4,9 +4,11 @@ using System.Windows.Threading;
 using Prism.DryIoc;
 using Prism.Ioc;
 using Prism.Modularity;
+using Hmi.Automation;
 using Hmi.Controls;
 using Hmi.Core;
 using Hmi.Engine;
+using Hmi.Runtime.Services;
 using Hmi.Scripting;
 using Hmi.Storage;
 using NLog;
@@ -81,7 +83,10 @@ public partial class App : PrismApplication
         var args = Environment.GetCommandLineArgs();
         var projectPath = args.Length > 1 ? args[1] : null;
 
-        if (!string.IsNullOrEmpty(projectPath) && File.Exists(projectPath))
+        // 目录同样合法：ProjectService.LoadAsync 支持开发模式目录，
+        // 此前只判 File.Exists 会让目录工程被静默忽略并回退到起始窗口（无人值守启动会卡住）
+        if (!string.IsNullOrEmpty(projectPath)
+            && (File.Exists(projectPath) || Directory.Exists(projectPath)))
         {
             // 命令行指定工程路径 → 直接加载
             StartupProjectPath = projectPath;
@@ -150,6 +155,9 @@ public partial class App : PrismApplication
             shell.Show();
             await WaitForFirstRenderAsync(shell, TimeSpan.FromSeconds(3));
             splash.Close();
+
+            // 自动化（MCP）服务：默认关闭，须在 Studio 的「参数配置 → 自动化服务」里开启
+            StartAutomationService(shell);
         }
         catch (Exception ex)
         {
@@ -175,6 +183,36 @@ public partial class App : PrismApplication
         finally
         {
             window.ContentRendered -= Handler;
+        }
+    }
+
+    private RuntimeAutomationHost? _automationHost;
+
+    /// <summary>
+    /// 启动运行端自动化（MCP）端点。配置在 <c>%APPDATA%\HmiStudio\automation-settings.runtime.json</c>：
+    /// 默认开启且只读（产线机通常只装运行端，默认关闭会让自动化永远开不起来）。
+    /// 运行端**没有设置界面**，要放开写权限需手改该文件的 permissions，改完重启运行端生效。
+    /// </summary>
+    private void StartAutomationService(Views.MainWindow shell)
+    {
+        try
+        {
+            // 角色由存储层按参数注入（连接信息与设置都按角色分文件，与 Studio 互不覆盖）
+            var options = AutomationSettingsStore.LoadForStartup(AutomationRoles.Runtime);
+            options.ProjectPath = StartupProjectPath;
+
+            _automationHost = new RuntimeAutomationHost(shell, Dispatcher);
+            _automationHost.Start(options);
+
+            Exit += async (_, _) =>
+            {
+                if (_automationHost != null) await _automationHost.StopAsync();
+            };
+        }
+        catch (Exception ex)
+        {
+            // 自动化故障绝不能拖垮运行端启动（它连着产线设备）
+            Logger.Error(ex, "[Automation] Runtime 自动化服务启动失败");
         }
     }
 
@@ -213,12 +251,12 @@ public partial class App : PrismApplication
         // Demo 模式（StartupProjectPath 为 null）回退到 default 方案目录。
         containerRegistry.RegisterSingleton<Hmi.Core.IDataRecordRepository>(sp =>
         {
-            var repo = new SqlSugarRecordRepository();
             var dbDir = RuntimePaths.GetDataDirectory(App.StartupProjectPath);
             var dbPath = Path.Combine(dbDir, "runtime.db");
             Directory.CreateDirectory(dbDir);
-            repo.InitializeAsync($"Data Source={dbPath}").Wait();
-            return repo;
+            // 不在此处建表：仓储在首次数据操作时惰性完成初始化（建表 + WAL/busy_timeout），
+            // 避免在 DI 解析期同步阻塞启动流程。
+            return new SqlSugarRecordRepository($"Data Source={dbPath}");
         });
 
         // 引擎核心服务（单例，全局共享）
@@ -287,13 +325,14 @@ public partial class App : PrismApplication
             return new AlarmEvaluator(reader, Array.Empty<AlarmDef>());
         });
 
-        // 趋势缓冲（通过 PollEngine.Subscribe() 获取独立 Channel）
+        // 趋势缓冲：订阅推迟到 TrendBuffer.Start()。
+        // 不能在此处 engine.Subscribe()——运行端目前并不启动 TrendBuffer，
+        // 提前订阅会让通道无人读取，随轮询无上限堆积。
         containerRegistry.RegisterSingleton<TrendBuffer>(sp =>
         {
             var engine = sp.Resolve<PollEngine>();
-            var reader = engine.Subscribe();
             var repo = sp.Resolve<Hmi.Core.IDataRecordRepository>();
-            return new TrendBuffer(reader, 3600, repo);
+            return new TrendBuffer(engine, 3600, repo);
         });
 
         // ─── 脚本引擎 ───

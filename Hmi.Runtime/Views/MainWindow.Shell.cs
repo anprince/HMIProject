@@ -132,45 +132,56 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 退出最后一步：后台保存方案文件（仅写 .hproj，不含运行时数据），然后立即关闭窗口。
-    /// 保存经 SaveAsync 在独立线程执行，不阻塞 UI；极端情况（关机/杀进程）会留下 .tmp，下次启动可识别提示。
+    /// 退出最后一步：后台保存方案文件（仅写 .hproj，不含运行时数据），
+    /// 等待在途落库写入收尾（限时 2 秒），然后关闭窗口。
+    /// 保存经 SaveAsync 在独立线程执行且不被等待（保持"立即退出"体感）；
+    /// 极端情况（关机/杀进程）会留下 .tmp，下次启动可识别提示。
     /// </summary>
     private void KickOffRepackageAndShutdown()
     {
-        if (_project == null || string.IsNullOrEmpty(_projectSourcePath))
+        // 1) 方案保存：仅单文件 .hproj 需要回写
+        if (_project != null
+            && !string.IsNullOrEmpty(_projectSourcePath)
+            && _projectSourcePath.EndsWith(".hproj", StringComparison.OrdinalIgnoreCase))
         {
-            Application.Current.Shutdown();
-            return;
-        }
-        if (!_projectSourcePath.EndsWith(".hproj", StringComparison.OrdinalIgnoreCase))
-        {
-            Application.Current.Shutdown();
-            return;
+            // 捕获快照，避免后台任务持有 UI 引用
+            var project = _project;
+            var targetPath = _projectSourcePath;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _projectService.SaveAsync(project, targetPath)
+                        .ConfigureAwait(false);
+                    System.Diagnostics.Debug.WriteLine($"[ProjectSave] 方案已保存: {targetPath}");
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[ProjectSave] 方案保存失败: {ex.Message}");
+                    System.IO.File.WriteAllText(
+                        targetPath + ".writefail.log",
+                        $"[{DateTime.Now}] SaveAsync 失败: {ex.Message}\n{ex.StackTrace}");
+                }
+            });
         }
 
-        // 捕获快照，避免后台任务持有 UI 引用
-        var project = _project;
-        var targetPath = _projectSourcePath;
-
+        // 2) 收尾：审计/报警/采样落库都是 fire-and-forget，直接 Shutdown 会把最后几条记录掐断，
+        //    因此限时等待在途写入完成（正常为空，立即返回；最坏 2 秒兜底）。
         _ = Task.Run(async () =>
         {
             try
             {
-                await _projectService.SaveAsync(project, targetPath)
-                    .ConfigureAwait(false);
-                System.Diagnostics.Debug.WriteLine($"[ProjectSave] 方案已保存: {targetPath}");
+                if (!await _auditRepo.DrainAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+                    Logger.Warn("[Exit] 仍有在途写入未落库（等待 2s 超时）");
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[ProjectSave] 方案保存失败: {ex.Message}");
-                System.IO.File.WriteAllText(
-                    targetPath + ".writefail.log",
-                    $"[{DateTime.Now}] SaveAsync 失败: {ex.Message}\n{ex.StackTrace}");
+                Logger.Warn(ex, "[Exit] 等待在途写入落库失败");
             }
-        });
 
-        // 立即退出，不等保存
-        Application.Current.Shutdown();
+            _ = Dispatcher.BeginInvoke(new Action(() => Application.Current.Shutdown()));
+        });
     }
 
     /// <summary>

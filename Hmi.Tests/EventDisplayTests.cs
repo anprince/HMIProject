@@ -82,6 +82,28 @@ public class EventDisplayTests
         Assert.Equal(0, buf.Count);
     }
 
+    /// <summary>
+    /// 版本号语义：每次入队/清空自增，供 200ms 刷新的消费端先判"缓冲变没变"，
+    /// 没变就不必 Snapshot()（原先每 tick 都拷一份列表）。
+    /// </summary>
+    [Fact]
+    public void EventLogBuffer_Version_IncreasesOnAddAndClear()
+    {
+        var buf = new EventLogBuffer();
+        var initial = buf.Version;
+
+        buf.Add(Entry("Info", "e1"));
+        var afterAdd = buf.Version;
+        Assert.True(afterAdd > initial, "入队后版本号必须增加");
+
+        buf.Add(Entry("Info", "e2"));
+        Assert.True(buf.Version > afterAdd, "再次入队后版本号必须继续增加");
+
+        var beforeClear = buf.Version;
+        buf.Clear();
+        Assert.True(buf.Version > beforeClear, "清空后版本号必须增加（消费端据此重建为「无事件」）");
+    }
+
     // ─── 控件契约与默认值 ───
 
     [Fact]

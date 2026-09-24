@@ -163,10 +163,53 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = $"工程已保存 ({DateTime.Now:HH:mm:ss})";
     }
 
+    /// <summary>设计期翻译解析器（注入的本地化服务；词条来自工程语言表或内建中英包）。</summary>
+    private readonly Hmi.Engine.ILocalizationService _designLocalizer;
+
+    /// <summary>上次载入词条所用的语言表对象与其内容签名，用于判断是否需要重载。</summary>
+    private Dictionary<string, string>? _designLangSource;
+    private int _designLangStamp = -1;
+
+    /// <summary>
+    /// 设计期文本解析：把 <c>@lang:key</c> 解析成当前语言的文字。
+    /// </summary>
+    /// <remarks>
+    /// 词条**按需重载**，而不是在每个"加载工程"入口显式初始化：只要当前工程的
+    /// <see cref="Hmi.Core.Project.Languages"/> 换了对象或内容变了，下次取词条就会重新载入。
+    /// 这样新建 / 打开 / 命令行 / 撤销后替换工程对象都能自动生效，不依赖谁记得调用；
+    /// 内容变动用「条数 + 词条总长度」这个廉价签名识别（取字符串长度是 O(1)，渲染热路径上开销可忽略）。
+    /// 加载策略与运行端一致：内建中英包打底 + 工程语言表按 key 覆盖——
+    /// 老工程存的是保存当时的语言表，二选一的话新增控件文案会以键名画在设计画布上。
+    /// </remarks>
+    private string ResolveDesignText(string text)
+    {
+        var languages = Project?.Languages;
+        var stamp = languages == null
+            ? 0
+            : HashCode.Combine(languages.Count, TotalEntryLength(languages));
+
+        if (!ReferenceEquals(_designLangSource, languages) || stamp != _designLangStamp)
+        {
+            _designLangSource = languages;
+            _designLangStamp = stamp;
+            _designLocalizer.Initialize(BuiltInLanguagePack.Merge(languages));
+        }
+
+        return _designLocalizer.GetString(text);
+    }
+
+    private static int TotalEntryLength(Dictionary<string, string> languages)
+    {
+        var total = 0;
+        foreach (var value in languages.Values) total += value?.Length ?? 0;
+        return total;
+    }
+
     public MainWindowViewModel(IProjectService projectService, WidgetRegistry widgetRegistry,
         IRecentProjectRepository recentProjectRepository, StudioAgentService agentService,
         IMessageDialogService dialogService, IFileDialogService fileDialogService,
-        IProcessService processService, IStudioDialogService studioDialogService)
+        IProcessService processService, IStudioDialogService studioDialogService,
+        Hmi.Engine.ILocalizationService designLocalizer)
     {
         _projectService = projectService;
         _widgetRegistry = widgetRegistry;
@@ -175,8 +218,11 @@ public partial class MainWindowViewModel : ObservableObject
         _fileDialogService = fileDialogService;
         _processService = processService;
         _studioDialogService = studioDialogService;
+        _designLocalizer = designLocalizer;
 
-        Renderer = new ScreenRenderer(widgetRegistry);
+        // 传入文本解析器：否则画布上的 @lang:key 会原样显示成键名（报警条就是典型：设计预览里
+        // 显示的是一串英文键，运行时才被替换成"无报警"）
+        Renderer = new ScreenRenderer(widgetRegistry, ResolveDesignText);
         Toolbox = new ToolboxViewModel(widgetRegistry);
         PropertyPanel = new PropertyPanelViewModel();
         ProjectTree = new ProjectTreeViewModel(widgetRegistry);
@@ -273,7 +319,12 @@ public partial class MainWindowViewModel : ObservableObject
         {
             ScriptEditor.SaveToProject(); // 保存前同步脚本编辑器状态
             ValidateDirectAddressDeviceOnSave();
-            if (!string.IsNullOrEmpty(CurrentProjectPath) && System.IO.File.Exists(CurrentProjectPath))
+            // 目录同样合法（开发模式工程）。此前只判 File.Exists，于是目录工程保存时
+            // 一律落到「另存为」——在自动化（MCP）场景下那是个弹给无人看的模态对话框，
+            // 工具调用会一直挂着；实测就是这样把成果写成同级目录的 .hproj 的。
+            // （OpenProjectFromPathAsync 早先修过同一类判断，此处是漏掉的一处）
+            if (!string.IsNullOrEmpty(CurrentProjectPath)
+                && (System.IO.File.Exists(CurrentProjectPath) || System.IO.Directory.Exists(CurrentProjectPath)))
             {
                 await _projectService.SaveAsync(Project, CurrentProjectPath);
                 await _recentProjectRepository.AddOrUpdateAsync(CurrentProjectPath, System.IO.Path.GetFileNameWithoutExtension(CurrentProjectPath));
@@ -365,10 +416,14 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>从指定路径打开工程</summary>
+    /// <summary>从指定路径打开工程（.hproj 包，或含 project.json 的开发模式目录）</summary>
     public async Task OpenProjectFromPathAsync(string filePath)
     {
-        if (string.IsNullOrEmpty(filePath) || !System.IO.File.Exists(filePath)) return;
+        // 目录同样合法：ProjectService.LoadAsync 支持开发模式目录，此前只判 File.Exists
+        // 会让目录工程被静默忽略（表现为「点了没反应」，命令行打开尤其明显）
+        if (string.IsNullOrEmpty(filePath)
+            || (!System.IO.File.Exists(filePath) && !System.IO.Directory.Exists(filePath)))
+            return;
 
         var project = await _projectService.LoadAsync(filePath);
         if (project == null)
@@ -403,24 +458,48 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>功能开发中、暂不可添加到画布的控件类型（优化完成后从数组移除对应项即可恢复）</summary>
     private static readonly Type[] DevWipTypes =
     {
-        // 图表类（占位/存根，无运行时数据绑定）
-        typeof(RealtimeTrendWidget), typeof(HistoricalTrendWidget), typeof(PieChartWidget),
+        // 图表类：实时趋势（TrendChart）、历史趋势（HistoryChart）、饼图（PieChart）均已落地，不再拦截
         // 多媒体（占位渲染）
         typeof(SoundPlayerWidget), typeof(VideoPlayerWidget), typeof(WebBrowserWidget),
         // 系统（占位渲染）
         typeof(UserLoginWidget), typeof(RecipeCallWidget),
     };
 
-    /// <summary>从工具箱添加控件到画布</summary>
+    /// <summary>从工具箱添加控件到画布（交互路径：被拒时弹窗提示）</summary>
     public void AddWidget(WidgetSchema schema, double x, double y)
     {
-        if (Project == null) return;
+        var widget = TryAddWidget(schema, x, y, out var error);
+        if (widget == null && error != null) _dialogService.ShowWarning(error, "提示");
+    }
 
-        // 功能开发中的控件：拦截添加，仅弹窗提示
+    /// <summary>
+    /// 创建控件并添加到当前画面。
+    /// </summary>
+    /// <remarks>
+    /// 自动化（MCP）路径必须走这个重载，原因有两条：
+    /// <list type="number">
+    /// <item>不能弹窗——无人值守时没人点确认，工具调用会一直挂着；</item>
+    /// <item>调用方需要拿到**真正的实例**。不得用「取 Widgets 末尾」来猜新建的控件：
+    /// 控件类型被拒（见 <see cref="DevWipTypes"/>）时集合根本没变化，那一猜就会把属性写到
+    /// 上一个控件身上（实测踩过：趋势图被拒后，它的几何被写进了前一个标签，工具还报成功）。</item>
+    /// </list>
+    /// </remarks>
+    /// <returns>新建的控件；被拒绝时返回 null 并给出原因。</returns>
+    public Widget? TryAddWidget(WidgetSchema schema, double x, double y, out string? error)
+    {
+        error = null;
+
+        if (Project == null)
+        {
+            error = "Studio 当前没有打开工程";
+            return null;
+        }
+
+        // 功能开发中的控件：拦截添加（交互路径由 AddWidget 负责弹窗）
         if (DevWipTypes.Contains(schema.WidgetType))
         {
-            _dialogService.ShowWarning("该控件功能开发中，敬请期待", "提示");
-            return;
+            error = $"控件 {schema.DisplayName} 尚未实现（开发中），已拒绝添加";
+            return null;
         }
 
         var widget = schema.DefaultFactory?.Invoke()
@@ -435,6 +514,7 @@ public partial class MainWindowViewModel : ObservableObject
         RefreshCanvas();
         SelectWidget(widget);
         Log($"添加 {schema.DisplayName} 于 ({x:F0}, {y:F0})");
+        return widget;
     }
 
     /// <summary>选中控件（单选，替换当前选择）</summary>
@@ -808,6 +888,7 @@ public partial class MainWindowViewModel : ObservableObject
     {
         if (UndoRedo.Undo())
         {
+            PruneStaleSelection();
             RefreshCanvas();
             PropertyPanel.RefreshCounter++;
             ProjectTree.SyncScreenWidgets(CurrentScreen);
@@ -820,11 +901,36 @@ public partial class MainWindowViewModel : ObservableObject
     {
         if (UndoRedo.Redo())
         {
+            PruneStaleSelection();
             RefreshCanvas();
             PropertyPanel.RefreshCounter++;
             ProjectTree.SyncScreenWidgets(CurrentScreen);
             Log("重做");
         }
+    }
+
+    /// <summary>
+    /// 剔除已经不在当前画面上的选中项。
+    /// </summary>
+    /// <remarks>
+    /// 撤销/重做可能把控件从画面上移除（撤销"新增控件"时尤其常见），而
+    /// <see cref="SelectedWidgets"/> 持有的是控件实例引用、不会自动失效。不清理就会出现
+    /// "幽灵选中"：属性面板仍显示一个已经不存在的控件，后续按该 Id 调用的自动化操作
+    /// 也会命中无效对象。
+    /// </remarks>
+    private void PruneStaleSelection()
+    {
+        if (SelectedWidgets.Count == 0 || CurrentScreen == null) return;
+
+        var stale = SelectedWidgets
+            .Where(w => Hmi.Automation.WidgetFinder.FindById(CurrentScreen, w.Id) == null)
+            .ToList();
+
+        if (stale.Count == 0) return;
+
+        foreach (var widget in stale) SelectedWidgets.Remove(widget);
+        UpdatePropertyPanel();
+        Log($"清理 {stale.Count} 个无效选中项");
     }
 
     // ─── 对话框（管理界面） ───
@@ -833,7 +939,8 @@ public partial class MainWindowViewModel : ObservableObject
     private void OpenTagTable()
     {
         if (Project == null) return;
-        var result = _studioDialogService.ShowVariablesDialog(Project.TagGroups, Project.Devices);
+        var result = _studioDialogService.ShowVariablesDialog(
+            Project.TagGroups, Project.Devices, Project.Runtime.AddressMergeGap);
         if (result != null)
         {
             Project.TagGroups.Clear();
@@ -843,7 +950,25 @@ public partial class MainWindowViewModel : ObservableObject
             MarkDirty();
             RebuildTagNames();
             Log($"变量表已更新 ({Project.AllTags.Count()} 个变量, {Project.TagGroups.Count} 个分组)");
+            LogScanBudget();
         }
+    }
+
+    /// <summary>
+    /// 变量表变更后输出扫描负载摘要（配置期提示，不改变运行时行为）。
+    /// 估算复用运行时的地址合并逻辑与协议上限，避免"估算一套、运行一套"。
+    /// </summary>
+    private void LogScanBudget()
+    {
+        if (Project == null) return;
+
+        var report = ScanBudgetAdvisor.ForProject(Project);
+        if (report.Items.Count == 0)
+            return;
+
+        Log("扫描负载：" + report.ToSummaryText().Replace(Environment.NewLine, " ｜ "));
+        foreach (var item in report.OverBudgetItems)
+            Log($"⚠ {item.DeviceId} [{item.Scan}]：{item.Suggestions[0]}");
     }
 
     [RelayCommand]
@@ -866,20 +991,23 @@ public partial class MainWindowViewModel : ObservableObject
     private void OpenScreenManager()
     {
         if (Project == null) return;
-        var (screens, startScreenId) = _studioDialogService.ShowScreensDialog(
+
+        var result = _studioDialogService.ShowScreensDialog(
             Project.Screens, Project.StartScreenId, Project.BaseResolution);
-        if (screens != null)
-        {
-            Project.Screens.Clear();
-            Project.Screens.AddRange(screens);
-            if (startScreenId != null)
-                Project.StartScreenId = startScreenId;
-            ProjectTree.LoadProject(Project);
-            OnPropertyChanged(nameof(ScreenDisplayItems));
-            RefreshCanvas();
-            MarkDirty();
-            Log($"画面管理已更新 ({Project.Screens.Count} 个画面)");
-        }
+        if (result == null) return;
+
+        Project.Screens.Clear();
+        Project.Screens.AddRange(result.Screens);
+        if (result.StartScreenId != null)
+            Project.StartScreenId = result.StartScreenId;
+
+        // 分层引用（底层/上层）是改在 Screen 对象上的：改完必须重绘画布，
+        // 否则设计预览里看不到新加的底层画面、或还留着已撤销的旧引用。
+        ProjectTree.LoadProject(Project);
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        RefreshCanvas();
+        MarkDirty();
+        Log($"画面管理已更新 ({Project.Screens.Count} 个画面)");
     }
 
     /// <summary>打开脚本编辑弹窗（公开方法，由菜单/工程树调用）</summary>
@@ -1319,8 +1447,7 @@ public partial class MainWindowViewModel : ObservableObject
             PlcType = PlcType.ModbusTcp,
             Host = "127.0.0.1",
             Port = 502,
-            TimeoutMs = 3000,
-            RetryCount = 3
+            TimeoutMs = 3000
         };
         Project.Devices.Add(dev);
         ProjectTree.AddDeviceNode(dev);
@@ -1623,7 +1750,6 @@ public partial class MainWindowViewModel : ObservableObject
         Host = src.Host,
         Port = src.Port,
         TimeoutMs = src.TimeoutMs,
-        RetryCount = src.RetryCount,
         Options = new Dictionary<string, string>(src.Options),
         SiemensSeries = src.SiemensSeries
     };

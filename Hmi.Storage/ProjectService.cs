@@ -13,6 +13,11 @@ public sealed class ProjectService : IProjectService
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        // 模型里用 double.NaN 表示"未设置"（如 RealtimeTrendWidget 的 YMin/YMax = 自动适应），
+        // 而 System.Text.Json 默认拒绝写出 NaN/Infinity —— 结果不是报错就是丢字段：
+        // 实测保存带趋势控件的工程时抛「.NET number values such as ... cannot be written as valid JSON」。
+        // 允许具名浮点字面量后写成 "NaN"，读回同样是 NaN，往返无损。
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         Converters = { new WidgetJsonConverter(), new ColorArgbJsonConverter() }
     };
 

@@ -28,6 +28,23 @@ public interface IHasFont
     WidgetVerticalAlignment VerticalAlignment { get; set; }
 }
 
+/// <summary>
+/// 控件带有可测量的显示文本——用于按文本内容自动调整尺寸。
+/// </summary>
+/// <remarks>
+/// 典型场景：标签的文字比控件宽度长时会被裁掉。实现本接口的控件可以由调用方
+/// （如自动化工具）按文本量算所需尺寸并自动撑开。
+/// 测量口径见 <c>Hmi.Controls.WidgetTextSizer</c>，它刻意与渲染端保持一致。
+/// </remarks>
+public interface IHasMeasurableText
+{
+    /// <summary>显示文本</summary>
+    string Text { get; set; }
+
+    /// <summary>字号（DIP）</summary>
+    double FontSize { get; set; }
+}
+
 /// <summary>具备数据绑定能力的控件接口</summary>
 public interface IHasDataBinding
 {

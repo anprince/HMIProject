@@ -21,6 +21,12 @@ public sealed class ScriptContext : IScriptHost
     /// <summary>Tag 名 → Tag 定义（用于 ReadTagValue/WriteTagValue 类型感知，只读查找）</summary>
     private readonly IReadOnlyDictionary<string, Tag>? _tagDefs;
 
+    /// <summary>
+    /// 写入成功后把新值注入更新通道（报警评估 / 其他脚本 OnTagChange / 趋势）。
+    /// 为空即跳过（Studio 预览等没有引擎的场景不影响写入本身）。
+    /// </summary>
+    private readonly Action<BatchUpdate>? _publishAction;
+
     /// <summary>当前画面 ID</summary>
     public string? CurrentScreenId => _currentScreenGetter?.Invoke();
 
@@ -30,13 +36,15 @@ public sealed class ScriptContext : IScriptHost
         Func<string, Task>? navigateAction = null,
         Func<string?>? currentScreenGetter = null,
         IReadOnlyDictionary<string, string>? tagDeviceMap = null,
-        IReadOnlyList<Tag>? tagDefs = null)
+        IReadOnlyList<Tag>? tagDefs = null,
+        Action<BatchUpdate>? publishAction = null)
     {
         _tagCache = tagCache;
         _deviceManager = deviceManager;
         _navigateAction = navigateAction;
         _currentScreenGetter = currentScreenGetter;
         _tagDeviceMap = tagDeviceMap;
+        _publishAction = publishAction;
 
         if (tagDefs != null)
         {
@@ -60,11 +68,15 @@ public sealed class ScriptContext : IScriptHost
     {
         if (_tagCache == null) return;
 
+        // 乐观值按变量定义的数据类型写入：固定 Int32 会让温度计/仪表盘等按类型取小数位的控件在写入后跳变
+        var dataType = ResolveDataType(tagName);
+        var coerced = RawValue.Coerce(value, dataType) ?? value;
+
         // 1. 乐观更新缓存 + 写入抑制
-        _tagCache.SetWithSuppress(tagName, value, TimeSpan.FromMilliseconds(300));
+        _tagCache.SetWithSuppress(tagName, coerced, TimeSpan.FromMilliseconds(300), dataType);
 
         // 2. 异步下发 PLC（不等待）
-        _ = WriteToPlcAsync(tagName, value);
+        _ = WriteToPlcAsync(tagName, coerced);
     }
 
     // ─── 多类型 Tag 读写 ───
@@ -83,22 +95,50 @@ public sealed class ScriptContext : IScriptHost
     {
         if (_tagCache == null || value == null) return;
 
+        var dataType = ResolveDataType(tagName);
+        var coerced = RawValue.Coerce(value, dataType) ?? value;
+
         // 1. 乐观更新缓存 + 写入抑制
-        _tagCache.SetWithSuppress(tagName, value, TimeSpan.FromMilliseconds(300));
+        _tagCache.SetWithSuppress(tagName, coerced, TimeSpan.FromMilliseconds(300), dataType);
 
         // 2. 异步下发 PLC（不等待）
-        _ = WriteToPlcAsync(tagName, value);
+        _ = WriteToPlcAsync(tagName, coerced);
+    }
+
+    /// <summary>
+    /// 解析变量数据类型：优先变量定义，其次缓存里轮询得到的类型，最后回退 Int32。
+    /// </summary>
+    private DataType ResolveDataType(string tagName)
+    {
+        if (_tagDefs?.TryGetValue(tagName, out var def) == true)
+            return def.DataType;
+        if (_tagCache != null && _tagCache.ContainsKey(tagName))
+            return _tagCache.Get(tagName).DataType;
+        return DataType.Int32;
     }
 
     private async Task WriteToPlcAsync(string tagName, object value)
     {
         try
         {
-            // 查找驱动
-            if (_deviceManager == null || _tagDeviceMap == null) return;
-            if (!_tagDeviceMap.TryGetValue(tagName, out var deviceId)) return;
+            // 查找驱动：任何一步失败都必须走失败收尾（解除抑制），否则脚本以为写了、PLC 其实没变，
+            // 而界面上的乐观值还挂着 300ms 甚至更久，操作员无从判断。
+            if (_deviceManager == null || _tagDeviceMap == null)
+            {
+                FailScriptWrite(tagName, "脚本宿主未注入 DeviceManager / 变量→设备映射");
+                return;
+            }
+            if (!_tagDeviceMap.TryGetValue(tagName, out var deviceId))
+            {
+                FailScriptWrite(tagName, "变量未映射到任何设备");
+                return;
+            }
             var driver = _deviceManager.Get(deviceId);
-            if (driver == null) return;
+            if (driver == null)
+            {
+                FailScriptWrite(tagName, $"设备 {deviceId} 的驱动未注册");
+                return;
+            }
 
             // 获取 DataType 与 PLC 地址：优先用 _tagDefs 中的定义（变量名→真实地址），回退到缓存中的类型
             var dataType = _tagCache!.Get(tagName).DataType;
@@ -109,12 +149,39 @@ public sealed class ScriptContext : IScriptHost
                 if (!string.IsNullOrEmpty(def.Address))
                     address = def.Address;
             }
-            await driver.WriteAsync(address, value, dataType).ConfigureAwait(false);
+
+            // 驱动契约是"失败返回 false、不抛异常"：必须检查返回值，
+            // 否则脚本写入失败会被静默吞掉（乐观值还挂在界面上，PLC 实际没变）。
+            if (!await driver.WriteAsync(address, value, dataType).ConfigureAwait(false))
+            {
+                FailScriptWrite(tagName, $"驱动返回失败（address={address}）");
+                return;
+            }
+
+            // 写成功：注入更新通道，让报警评估与其他脚本的 OnTagChange 看到脚本写入。
+            // 与操作员写入走同一条通道——否则脚本之间的联动链（A 写 T1 → B 的 OnTagChange）是断的。
+            _publishAction?.Invoke(new BatchUpdate(
+                tagName, dataType, value, _tagCache.GetTransformed(tagName), Quality.Good, DateTime.UtcNow));
         }
         catch (Exception ex)
         {
-            Logger.Warn(ex, "ScriptHost async PLC write failed: {TagName}", tagName);
+            FailScriptWrite(tagName, "写入异常", ex);
         }
+    }
+
+    /// <summary>
+    /// 脚本写入失败收尾：解除写入抑制，让下一次轮询把 PLC 真实值读回。
+    /// 与操作员写入路径（MainWindow.Write.OnWriteFailed）同一口径——
+    /// 否则乐观值会一直挂在界面上（脚本以为写了、PLC 其实没变），操作员无从判断。
+    /// </summary>
+    private void FailScriptWrite(string tagName, string reason, Exception? ex = null)
+    {
+        if (ex != null)
+            Logger.Warn(ex, "ScriptHost 脚本写入未生效: {TagName}——{Reason}（已解除抑制，等轮询读回真实值）", tagName, reason);
+        else
+            Logger.Warn("ScriptHost 脚本写入未生效: {TagName}——{Reason}（已解除抑制，等轮询读回真实值）", tagName, reason);
+
+        _tagCache?.ClearSuppress(tagName);
     }
 
     /// <summary>切换画面</summary>

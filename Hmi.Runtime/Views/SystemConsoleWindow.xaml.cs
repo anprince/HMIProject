@@ -28,7 +28,7 @@ public class PlcTypeItem
 }
 
 /// <summary>
-/// 系统控制台浮窗——运行模式下修改 PLC 设备连接参数（IP/端口/类型/超时/重试）。
+/// 系统控制台浮窗——运行模式下修改 PLC 设备连接参数（IP/端口/类型/超时）。
 /// 对标威纶通系统设置区，供具备 SystemConfig 权限的现场人员做背景化配置。
 /// </summary>
 public partial class SystemConsoleWindow : Window
@@ -117,7 +117,6 @@ public partial class SystemConsoleWindow : Window
         HostBox.Text = dev.Host;
         PortBox.Text = dev.Port.ToString();
         TimeoutBox.Text = dev.TimeoutMs.ToString();
-        RetryBox.Text = dev.RetryCount.ToString();
 
         // 选中对应的 PLC 类型下拉项
         for (int i = 0; i < PlcTypeBox.Items.Count; i++)
@@ -154,12 +153,6 @@ public partial class SystemConsoleWindow : Window
             return;
         }
 
-        if (!int.TryParse(RetryBox.Text.Trim(), out var retryCount) || retryCount < 0)
-        {
-            MessageBox.Show("重试次数必须为非负整数", "系统控制台", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
         var plcType = (PlcTypeBox.SelectedItem as PlcTypeItem)?.Value ?? _selected.PlcType;
 
         // 判断是否需要重建驱动（连接目标变了）
@@ -173,15 +166,14 @@ public partial class SystemConsoleWindow : Window
         _selected.Port = port;
         _selected.PlcType = plcType;
         _selected.TimeoutMs = timeoutMs;
-        _selected.RetryCount = retryCount;
 
         RefreshDeviceList(); // 刷新列表显示新地址/名称
 
         if (!needReconnect)
         {
-            // 仅超时/重试改动：即时生效（后续 CheckAndReconnect/重连会用到新 config）
+            // 仅超时改动：即时生效（后续读/写与重连都会用到新 config）
             _dm.TryUpdateConfig(_selected);
-            MessageBox.Show("参数已应用（超时/重试次数即时生效）", "系统控制台",
+            MessageBox.Show("参数已应用（超时即时生效）", "系统控制台",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }

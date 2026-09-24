@@ -126,7 +126,29 @@ public class CollectionEditorWindow : Window
             case "States": BuildStatesEditor(); break;
             case "Strings": BuildStringsEditor(); break;
             case "Numbers": BuildNumbersEditor(); break;
+            case "PieSlices": BuildPieSlicesEditor(); break;
         }
+    }
+
+    /// <summary>饼图扇区：标签 / 变量 / 静态值 / 颜色（颜色留空 = 用内置调色板）。</summary>
+    private void BuildPieSlicesEditor()
+    {
+        var items = new ObservableCollection<PieSliceEditorItem>();
+        foreach (var slice in _originalCollection.OfType<PieSlice>())
+            items.Add(new PieSliceEditorItem
+            {
+                Label = slice.Label,
+                TagName = slice.TagName,
+                Value = slice.Value,
+                Color = slice.Color?.ToString() ?? ""
+            });
+
+        _editorGrid.Columns.Add(new DataGridTextColumn { Header = "标签", Binding = new Binding("Label") { UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        _editorGrid.Columns.Add(new DataGridTextColumn { Header = "变量（留空用静态值）", Binding = new Binding("TagName") { UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, Width = new DataGridLength(1.4, DataGridLengthUnitType.Star) });
+        _editorGrid.Columns.Add(new DataGridTextColumn { Header = "静态值", Binding = new Binding("Value") { StringFormat = "0.##", UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, Width = new DataGridLength(0.8, DataGridLengthUnitType.Star) });
+        _editorGrid.Columns.Add(new DataGridTextColumn { Header = "颜色(#HEX, 空=自动)", Binding = new Binding("Color") { UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        _editorGrid.ItemsSource = items;
+        _editorGrid.Tag = items;
     }
 
     private void BuildPointsEditor()
@@ -231,6 +253,17 @@ public class CollectionEditorWindow : Window
                     if (_editorGrid.Tag is ObservableCollection<NumberEditorItem> nums)
                         foreach (var n in nums) _originalCollection.Add(n.Value);
                     break;
+                case "PieSlices":
+                    if (_editorGrid.Tag is ObservableCollection<PieSliceEditorItem> pieSlices)
+                        foreach (var s in pieSlices)
+                            _originalCollection.Add(new PieSlice
+                            {
+                                Label = s.Label?.Trim() ?? "",
+                                TagName = s.TagName?.Trim() ?? "",
+                                Value = s.Value,
+                                Color = ParseColorOrNull(s.Color)
+                            });
+                    break;
             }
             DialogResult = true;
             Close();
@@ -245,6 +278,17 @@ public class CollectionEditorWindow : Window
     {
         DialogResult = false;
         Close();
+    }
+
+    /// <summary>
+    /// 颜色文本 → <see cref="ColorArgb"/>；留空表示"用内置调色板"。
+    /// 填错的那一格按自动配色处理而不是整张表保存失败（编辑到一半时最容易出现半截 hex）。
+    /// </summary>
+    private static ColorArgb? ParseColorOrNull(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try { return ColorArgb.Parse(text.Trim()); }
+        catch (FormatException) { return null; }
     }
 
     // ─── Editor wrapper classes ───
@@ -289,5 +333,15 @@ public class CollectionEditorWindow : Window
         private void Notify([CallerMemberName] string? n = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
         private int _idx; public int Index { get => _idx; set { _idx = value; Notify(); } }
         private double _val; public double Value { get => _val; set { _val = value; Notify(); } }
+    }
+
+    private class PieSliceEditorItem : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void Notify([CallerMemberName] string? n = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
+        private string _label = ""; public string Label { get => _label; set { _label = value; Notify(); } }
+        private string _tag = ""; public string TagName { get => _tag; set { _tag = value; Notify(); } }
+        private double _value; public double Value { get => _value; set { _value = value; Notify(); } }
+        private string _color = ""; public string Color { get => _color; set { _color = value; Notify(); } }
     }
 }

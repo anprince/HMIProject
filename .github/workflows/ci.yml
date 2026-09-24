@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    # WPF（net8.0-windows）只能在 Windows 上构建与运行
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # 需 9.0.2xx+ / 10.x 才支持 .slnx 解决方案文件（本地基线 10.0.400）
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore Hmi.slnx
+
+      # 必须 -m:1：并行构建会触发 WPF _wpftmp 竞态（见 README）。
+      # TreatWarningsAsErrors 由 Directory.Build.props 全局开启 —— 有告警即失败。
+      - name: Build（告警即错误）
+        run: dotnet build Hmi.slnx -c Release -m:1 --no-restore
+
+      - name: Test + 采集覆盖率
+        run: >
+          dotnet test Hmi.Tests/Hmi.Tests.csproj -c Release -m:1 --no-build
+          --collect:"XPlat Code Coverage" --results-directory ./TestResults
+
+      # 门槛基线：2026-09-22 实测行覆盖率 49.2%，门槛取 48% 留出波动余量。
+      # 提高门槛前请先补测试，不要直接调高数字。
+      - name: 覆盖率门槛（行 ≥ 48%）
+        shell: pwsh
+        run: |
+          $report = Get-ChildItem -Recurse ./TestResults -Filter coverage.cobertura.xml |
+                    Select-Object -First 1
+          if (-not $report) { throw "未找到覆盖率报告 coverage.cobertura.xml" }
+          [xml]$doc = Get-Content $report.FullName
+          $line = [double]$doc.coverage.'line-rate'
+          Write-Host ("行覆盖率: {0:P2}（门槛 48%）" -f $line)
+          if ($line -lt 0.48) {
+            throw ("行覆盖率 {0:P2} 低于门槛 48%，请补充测试后再合并" -f $line)
+          }
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: ./TestResults
+          if-no-files-found: ignore

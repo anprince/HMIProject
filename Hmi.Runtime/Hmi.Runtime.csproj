@@ -27,6 +27,7 @@
     <ProjectReference Include="..\Hmi.Drivers\Hmi.Drivers.csproj" />
     <!-- 插件控件模块：Runtime 需能渲染插件控件，故挂载 SampleWidgetModule（只注册控件、不依赖面板体系） -->
     <ProjectReference Include="..\Hmi.Plugins.Sample\Hmi.Plugins.Sample.csproj" />
+    <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />
   </ItemGroup>
 
   <!-- 构建后清除 NuGet 依赖自动生成的多语言 satellite 资源文件夹（de/、zh-Hans/、pt-BR/ 等），保留 runtimes/Data -->
@@ -35,11 +36,10 @@
       <_SatOutDir Include="$([System.IO.Directory]::GetDirectories('$(OutDir)'))" />
     </ItemGroup>
     <ItemGroup>
-      <_SatCulture Include="@(_SatOutDir)"
-                   Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\\[a-z]{2}(-[a-zA-Z]{2,4})?$'))" />
+      <_SatCulture Include="@(_SatOutDir)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\\[a-z]{2}(-[a-zA-Z]{2,4})?$'))" />
     </ItemGroup>
     <RemoveDir Directories="@(_SatCulture)" ContinueOnError="true" />
-    <Message Text="RemoveSatelliteFolders: removed @(_SatCulture->Count()) satellite language folder(s)" Importance="low" />
+    <Message Text="RemoveSatelliteFolders: removed @(_SatCulture-&gt;Count()) satellite language folder(s)" Importance="low" />
   </Target>
 
 </Project>

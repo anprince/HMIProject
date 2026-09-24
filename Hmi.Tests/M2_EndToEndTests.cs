@@ -145,12 +145,12 @@ public class M2_EndToEndTests
             Screens = { new Screen { Name = "S1" } }
         };
 
-        Assert.Equal(1, project.Devices.Count);
-        Assert.Equal(1, project.TagGroups.Count);
-        Assert.Equal(1, project.AllTags.Count());
-        Assert.Equal(1, project.AllAlarms.Count());
-        Assert.Equal(1, project.Recipes.Count);
-        Assert.Equal(1, project.Screens.Count);
+        Assert.Single(project.Devices);
+        Assert.Single(project.TagGroups);
+        Assert.Single(project.AllTags);
+        Assert.Single(project.AllAlarms);
+        Assert.Single(project.Recipes);
+        Assert.Single(project.Screens);
 
         // 验证配方字段 Min/Max
         var field = project.Recipes[0].Recipes[0].Fields[0];

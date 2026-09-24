@@ -52,7 +52,6 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
@@ -80,12 +79,8 @@
                 <TextBox Grid.Row="4" Grid.Column="1" x:Name="TimeoutBox" Height="26" FontSize="12"
                          VerticalContentAlignment="Center" Margin="0,0,0,8"/>
 
-                <TextBlock Grid.Row="5" Grid.Column="0" Text="重试次数" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8"/>
-                <TextBox Grid.Row="5" Grid.Column="1" x:Name="RetryBox" Height="26" FontSize="12"
-                         VerticalContentAlignment="Center" Margin="0,0,0,8"/>
-
-                <TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2" x:Name="HintText"
-                           Text="提示：修改 IP/端口/PLC类型将立即重建连接；超时/重试次数即时生效。"
+                <TextBlock Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2" x:Name="HintText"
+                           Text="提示：修改 IP/端口/PLC类型将立即重建连接；超时即时生效。"
                            FontSize="10" Foreground="#888" TextWrapping="Wrap" Margin="0,0,0,8"/>
             </Grid>
         </Grid>

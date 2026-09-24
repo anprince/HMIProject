@@ -40,17 +40,16 @@ public partial class ScreensDialog : Window
     /// <summary>构建底/上层引用下拉选项（所有窗口平等可选）</summary>
     private void BuildRefComboItems()
     {
-        BottomRefCombo.Items.Clear();
-        BottomRefCombo.Items.Add(new ComboBoxItem { Content = "(无)", Tag = null });
-        TopRefCombo.Items.Clear();
-        TopRefCombo.Items.Add(new ComboBoxItem { Content = "(无)", Tag = null });
+        foreach (var combo in new[] { BottomRefCombo, TopRefCombo })
+        {
+            combo.Items.Clear();
+            combo.Items.Add(new ComboBoxItem { Content = "(无)", Tag = null });
+        }
 
         foreach (var s in _allScreens.OrderBy(s => s.ScreenNumber))
         {
-            var item = new ComboBoxItem { Content = $"{s.ScreenNumber}. {s.Name}", Tag = s.Id };
-            BottomRefCombo.Items.Add(item);
-            var item2 = new ComboBoxItem { Content = $"{s.ScreenNumber}. {s.Name}", Tag = s.Id };
-            TopRefCombo.Items.Add(item2);
+            foreach (var combo in new[] { BottomRefCombo, TopRefCombo })
+                combo.Items.Add(new ComboBoxItem { Content = $"{s.ScreenNumber}. {s.Name}", Tag = s.Id });
         }
     }
 

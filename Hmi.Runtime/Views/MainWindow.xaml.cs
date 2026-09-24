@@ -123,6 +123,10 @@ public partial class MainWindow : Window, IDisposable
         SetupAlarmEvents();
         SetupSoundPlayer();
         SetupEventDisplay();
+
+        // 关闭兜底：无论从哪条路径关闭窗口，都保证服务被停止（ShutdownServices 幂等）。
+        // 主路径 Exit_Click 已显式调用；此处覆盖非正常关闭路径，补齐原先只是注释承诺的兜底。
+        Closed += (_, _) => Dispose();
     }
 
     /// <summary>
@@ -343,30 +347,50 @@ public partial class MainWindow : Window, IDisposable
         var resolvedTags = ResolveVisibleTags(visibleTags, directAddressMeta);
         _engine.RebuildScanGroups(resolvedTags);
 
+        // 趋势缓冲：按**全部画面**的趋势控件变量配置并启动（不只是当前画面）——
+        // 采样只覆盖当前扫描组内的变量（RebuildPolling 随画面切换更新），但缓冲追踪全集，
+        // 这样切到别的画面时缓冲里已有近期历史，曲线一出现就是满的。
+        //
+        // 变量名必须**先经 ResolveVisibleTags 解析**再配置：TrendBuffer 的键是引擎推送的 TagId
+        // （= 变量 FullName，如 "数值.Speed"），直接拿用户填的字面名当键会永远匹配不上。
+        // 实测踩到过：tracked=true 但 sampleCount 恒为 0，曲线一直"等待采样"——
+        // 因为控件里填的是裸名 "Speed"，而真实变量全名是"分组.变量名"。
+        // 解析不到的变量会被丢弃，于是 tracked=false 正好成为"变量名不对"的明确信号。
+        //
+        // 必须判空再启动：追踪集为空时 TrendBuffer 会记录**所有**变量（见其 Configure 注释）。
+        // 图表控件（历史趋势 / 饼图）的"用户填的变量名 → 缓存键"解析缓存：变量表换了，旧解析结果作废
+        _cacheKeyByTypedName.Clear();
+
+        var trendTags = Screen.GetTrendTagNames(_project.Screens);
+        var trendKeys = ResolveVisibleTags(trendTags)
+            .Select(t => string.IsNullOrEmpty(t.FullName) ? t.Name : t.FullName)
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (trendKeys.Count > 0)
+        {
+            _trendBuffer.Configure(trendKeys);
+            _trendBuffer.Start();
+            Logger.Info("[Trend] 趋势缓冲已启动，追踪 {Count} 个变量: {Tags}",
+                trendKeys.Count, string.Join(", ", trendKeys));
+        }
+        else
+        {
+            Logger.Info("[Trend] 工程内没有绑定变量的趋势控件，趋势缓冲未启动");
+        }
+
+        // 采样保留期清理：启动时执行一次（采样每 5 秒一批落盘，长期不清理数据库会无上限膨胀）
+        await CleanupSampleRetentionAsync();
+
         // 配置报警服务（报警数据为后台常驻评估，加载全部扁平定义）
         if (_project.AllAlarms.Any())
         {
             _alarmService.LoadDefinitions(_project.AllAlarms);
         }
 
-        // 初始化多语言（从工程加载语言包）
-        if (_project.Languages != null && _project.Languages.Count > 0)
-        {
-            _localizer.Initialize(_project.Languages);
-        }
-        else
-        {
-            // 加载默认内建语言包（中英双语）
-            var rm = new ResourceManager();
-            rm.Load("zh", "{\"title\":\"HMI 运行系统\",\"alarm_title\":\"报警\",\"no_alarm\":\"无报警\",\"alarm_time\":\"时间\",\"alarm_message\":\"报警消息\",\"alarm_priority\":\"优先级\",\"alarm_demo_1\":\"温度过高警告\",\"alarm_demo_2\":\"压力偏低\",\"alarm_demo_3\":\"通讯正常\",\"login\":\"登录\",\"recipe\":\"配方\",\"sound_player\":\"声音\",\"video_player\":\"视频\",\"web_browser\":\"网页\",\"pie_chart\":\"饼图\"}");
-            rm.Load("en", "{\"title\":\"HMI Runtime\",\"alarm_title\":\"Alarm\",\"no_alarm\":\"No Alarm\",\"alarm_time\":\"Time\",\"alarm_message\":\"Message\",\"alarm_priority\":\"Priority\",\"alarm_demo_1\":\"High Temperature\",\"alarm_demo_2\":\"Low Pressure\",\"alarm_demo_3\":\"Comm OK\",\"login\":\"Login\",\"recipe\":\"Recipe\",\"sound_player\":\"Sound\",\"video_player\":\"Video\",\"web_browser\":\"Web\",\"pie_chart\":\"Pie\"}");
-            var langs = new Dictionary<string, string>
-            {
-                ["zh"] = "{\"title\":\"HMI 运行系统\",\"alarm_title\":\"报警\",\"no_alarm\":\"无报警\",\"alarm_time\":\"时间\",\"alarm_message\":\"报警消息\",\"alarm_priority\":\"优先级\",\"alarm_demo_1\":\"温度过高警告\",\"alarm_demo_2\":\"压力偏低\",\"alarm_demo_3\":\"通讯正常\",\"login\":\"登录\",\"recipe\":\"配方\",\"sound_player\":\"声音\",\"video_player\":\"视频\",\"web_browser\":\"网页\",\"pie_chart\":\"饼图\"}",
-                ["en"] = "{\"title\":\"HMI Runtime\",\"alarm_title\":\"Alarm\",\"no_alarm\":\"No Alarm\",\"alarm_time\":\"Time\",\"alarm_message\":\"Message\",\"alarm_priority\":\"Priority\",\"alarm_demo_1\":\"High Temperature\",\"alarm_demo_2\":\"Low Pressure\",\"alarm_demo_3\":\"Comm OK\",\"login\":\"Login\",\"recipe\":\"Recipe\",\"sound_player\":\"Sound\",\"video_player\":\"Video\",\"web_browser\":\"Web\",\"pie_chart\":\"Pie\"}"
-            };
-            _localizer.Initialize(langs);
-        }
+        // 初始化多语言：内建词条打底 + 工程语言表按 key 覆盖。
+        // 不能二选一：老工程的 .hproj 里存着它保存当时的语言表，新增控件文案会查不到而显示出键名
+        //（实测：历史报警控件的表头显示 history_col_time）。合并后老工程自动拿到新词条，用户改过的翻译仍然优先。
+        _localizer.Initialize(Hmi.Core.BuiltInLanguagePack.Merge(_project.Languages));
 
         // 初始化用户认证（从工程加载用户列表）
         InitializeAuth(_project.Users, _project.Runtime.SessionTimeoutMinutes);
@@ -429,7 +453,10 @@ public partial class MainWindow : Window, IDisposable
             navigateAction: async (screenId) => await Dispatcher.InvokeAsync(() => NavigateTo(screenId)),
             currentScreenGetter: () => _currentMainScreen?.Id,
             tagDeviceMap: _tagDeviceMap,
-            tagDefs: _project.AllTags.ToList());
+            tagDefs: _project.AllTags.ToList(),
+            // 脚本写入成功后注入更新通道：与操作员写入走同一条路，
+            // 否则报警评估与其他脚本的 OnTagChange 看不到脚本写入（脚本联动链是断的）
+            publishAction: _engine.PublishValue);
 
         // 更新占位 Host 为真实上下文
         _scriptExecutor.SetHost(host);

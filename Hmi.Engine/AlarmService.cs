@@ -12,10 +12,21 @@ public sealed class AlarmService : IAlarmService, IDisposable
 
     private readonly AlarmEvaluator _evaluator;
     private readonly IDataRecordRepository? _repository;
-    private readonly ConcurrentDictionary<string, AlarmRecord> _pendingRecords = new(); // alarmId → in-progress record
+    private readonly ConcurrentDictionary<string, PendingAlarm> _pendingRecords = new(); // alarmId → in-progress record
     private Timer? _blinkTimer;
     private int _blinkTick;
     private volatile bool _hasUnackedActiveAlarm;
+
+    /// <summary>
+    /// 一次报警生命周期的历史行：记录对象 + 插入任务。
+    /// 插入任务必须留着——UPDATE 按行 Id 定位，而行 Id 由插入回填，
+    /// 因此更新要串在插入之后执行（见 <see cref="UpdateAfterInsertAsync"/>）。
+    /// </summary>
+    private sealed class PendingAlarm
+    {
+        public required AlarmRecord Record { get; init; }
+        public required Task<long> InsertTask { get; init; }
+    }
 
     public event Action<AlarmEvent>? OnAlarmChanged;
     public event Action<string?>? OnSoundRequested;
@@ -52,18 +63,9 @@ public sealed class AlarmService : IAlarmService, IDisposable
 
     public bool Ack(string alarmId, string operatorName)
     {
+        // 落库统一由 OnAlarmAcknowledged 事件处理：单条确认与 AckAll 走同一条路径，
+        // 以前这里单独写库、AckAll 却绕过了它，导致「全部确认」一条历史都不更新。
         var result = _evaluator.Ack(alarmId, operatorName);
-        if (result)
-        {
-            // 更新持久化记录（UPDATE 而非 INSERT）
-            if (_pendingRecords.TryGetValue(alarmId, out var record))
-            {
-                record.Acked = DateTime.UtcNow;
-                record.Operator = operatorName;
-                _ = _repository?.UpdateAlarmRecordAsync(record);
-            }
-            UpdateSoundState();
-        }
         return result;
     }
 
@@ -112,13 +114,16 @@ public sealed class AlarmService : IAlarmService, IDisposable
             Raised = evt.Timestamp,
             Value = evt.Value,
             Priority = evt.Priority,
-            Message = evt.Message
+            Message = evt.Message,
+            GroupName = evt.Group
         };
-        _pendingRecords[evt.AlarmId] = record;
 
-        // 异步持久化
-        if (_repository != null)
-            _ = _repository.InsertAlarmRecordAsync(record);
+        // 异步持久化（fire-and-forget，但失败要记日志而不是抛成未观察异常）
+        var insertTask = _repository != null
+            ? InsertSafeAsync(_repository, record)
+            : Task.FromResult(0L);
+
+        _pendingRecords[evt.AlarmId] = new PendingAlarm { Record = record, InsertTask = insertTask };
 
         // 更新声光状态
         _hasUnackedActiveAlarm = true;
@@ -127,19 +132,59 @@ public sealed class AlarmService : IAlarmService, IDisposable
 
     private void OnAlarmCleared(AlarmEvent evt)
     {
-        if (_pendingRecords.TryRemove(evt.AlarmId, out var record))
+        if (_pendingRecords.TryRemove(evt.AlarmId, out var pending))
         {
-            record.Cleared = evt.Timestamp;
-            // 更新数据库记录（UPDATE 而非 INSERT）
-            if (_repository != null)
-                _ = _repository.UpdateAlarmRecordAsync(record);
+            pending.Record.Cleared = evt.Timestamp;
+            UpdateAfterInsert(pending);
         }
         UpdateSoundState();
     }
 
     private void OnAlarmAcknowledged(AlarmEvent evt)
     {
+        // 单条确认与 AckAll 都会走到这里（AckAll 在评估器里逐条触发 Acknowledged 事件）
+        if (_pendingRecords.TryGetValue(evt.AlarmId, out var pending))
+        {
+            pending.Record.Acked = evt.AckedAt ?? evt.Timestamp;
+            pending.Record.Operator = evt.Operator;
+            UpdateAfterInsert(pending);
+        }
         UpdateSoundState();
+    }
+
+    /// <summary>插入历史行：给插入任务加异常兜底，避免 fire-and-forget 变成未观察异常</summary>
+    private static async Task<long> InsertSafeAsync(IDataRecordRepository repository, AlarmRecord record)
+    {
+        try
+        {
+            return await repository.InsertAlarmRecordAsync(record).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "报警历史插入失败：{AlarmId}", record.AlarmId);
+            return 0;
+        }
+    }
+
+    /// <summary>排队更新：等插入完成（行 Id 已回填）后再 UPDATE，避免更新落到 Id=0 上而丢失</summary>
+    private void UpdateAfterInsert(PendingAlarm pending)
+    {
+        var repository = _repository;
+        if (repository == null) return;
+        _ = UpdateAfterInsertAsync(repository, pending);
+    }
+
+    private static async Task UpdateAfterInsertAsync(IDataRecordRepository repository, PendingAlarm pending)
+    {
+        try
+        {
+            await pending.InsertTask.ConfigureAwait(false);
+            await repository.UpdateAlarmRecordAsync(pending.Record).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "报警历史更新失败：{AlarmId}", pending.Record.AlarmId);
+        }
     }
 
     private void UpdateSoundState()

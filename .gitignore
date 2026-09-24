@@ -151,6 +151,9 @@ coverage*.info
 *.coverage
 *.coveragexml
 
+# CI 测试产物（dotnet test --results-directory ./TestResults）
+/TestResults/
+
 # NCrunch
 _NCrunch_*
 .*crunch*.local.xml

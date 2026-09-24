@@ -8,9 +8,11 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary>
+                    <!-- 字体族名取自 OTF name 表实测值（Regular 文件的族名是 "Font Awesome 7 Free"，与 Solid 共用排版族名，靠文件路径区分字面）
+                         C# 侧请改用 Hmi.Controls.FontAwesomeFonts（同一套字体，勿再手写 pack URI） -->
                     <FontFamily x:Key="FASolid">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Solid-900.otf#Font Awesome 7 Free Solid</FontFamily>
-                    <FontFamily x:Key="FARegular">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Regular-400.otf#Font Awesome 7 Free Regular</FontFamily>
-                    <FontFamily x:Key="FABrands">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Brands-Regular-400.otf#Font Awesome 7 Brands Regular</FontFamily>
+                    <FontFamily x:Key="FARegular">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Regular-400.otf#Font Awesome 7 Free</FontFamily>
+                    <FontFamily x:Key="FABrands">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Brands-Regular-400.otf#Font Awesome 7 Brands</FontFamily>
                 </ResourceDictionary>
 
                 <!-- 共享控件样式（TextBox/Button/ComboBox/TabItem/DataGrid/ScrollBar/Slider 等，Studio 与 Runtime 共用） -->

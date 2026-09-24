@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 仅因后续要引用 Hmi.Controls（WPF 类型注册 + 渲染）而需要；本进程不创建任何窗口 -->
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Hmi.Mcp</AssemblyName>
+    <RootNamespace>Hmi.Mcp</RootNamespace>
+    <!-- 只需英文，减少 NuGet 依赖自动复制的多语言 satellite 资源文件夹 -->
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
+    <!-- 显式对齐 SDK 传递依赖的版本，避免 Hosting 8.x 与 Abstractions 10.x 混装导致运行时 MissingMethod -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />
+  </ItemGroup>
+
+</Project>

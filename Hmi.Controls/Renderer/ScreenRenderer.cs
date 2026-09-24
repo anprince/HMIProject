@@ -9,6 +9,59 @@ using Hmi.Core;
 namespace Hmi.Controls;
 
 /// <summary>
+/// 柱状图（图表模式）的绘图区几何与量程换算。
+/// 渲染（RenderBarChart）与运行时刷新（ApplyBarChartValues）共用同一套计算，
+/// 消除"设计态与运行态量程/柱高不一致"的问题。
+/// </summary>
+public sealed class BarChartGeometry
+{
+    public double Left;
+    public double Top;
+    public double PlotW;
+    public double PlotH;
+    public double Lo;
+    public double Hi;
+    public double FontSize;
+
+    public double X(double t) => Left + PlotW * t;
+    public double Y(double v) => Top + PlotH * (1 - (v - Lo) / Math.Max(Hi - Lo, double.Epsilon));
+
+    /// <summary>按控件尺寸与当前各柱数值计算绘图区与量程。</summary>
+    public static BarChartGeometry Compute(BarGraphWidget w, IReadOnlyList<double> values)
+    {
+        var width = Math.Max(w.Width, 60);
+        var height = Math.Max(w.Height, 60);
+        var fontSize = Math.Max(9, Math.Min(12, height * 0.09));
+
+        var g = new BarChartGeometry
+        {
+            FontSize = fontSize,
+            Left = fontSize * 3.4,
+            Top = w.ShowValue ? fontSize * 1.6 : fontSize * 0.4
+        };
+        g.PlotW = Math.Max(10, width - g.Left - fontSize * 0.4);
+        g.PlotH = Math.Max(10, height - g.Top - fontSize * 1.8);
+
+        var dataMin = values.Count > 0 ? values.Min() : 0d;
+        var dataMax = values.Count > 0 ? values.Max() : 0d;
+        g.Lo = w.AutoScale ? Math.Min(0, dataMin) : w.Min;
+        g.Hi = w.AutoScale ? g.Lo + NiceCeil(Math.Max(dataMax - g.Lo, 1e-6)) : w.Max;
+        if (g.Hi <= g.Lo) g.Hi = g.Lo + 1;
+        return g;
+    }
+
+    /// <summary>把量程跨度取整到"好看的刻度"（1 / 2 / 2.5 / 5 × 10^n）。</summary>
+    public static double NiceCeil(double value)
+    {
+        if (value <= 0 || double.IsNaN(value) || double.IsInfinity(value)) return 1;
+        var pow = Math.Pow(10, Math.Floor(Math.Log10(value)));
+        var n = value / pow;
+        var nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+        return nice * pow;
+    }
+}
+
+/// <summary>
 /// 温度计几何布局参数。仅依赖控件尺寸与 Min/Max（与当前值无关），
 /// 渲染（RenderThermometer）与运行时刷新（UpdateThermometerValue）共用同一套计算，
 /// 消除设计态/运行态几何漂移，并保证液柱自底向上对齐玻璃管与球泡。
@@ -356,7 +409,7 @@ public sealed class ScreenRenderer : IScreenRenderer
 
         // 1) 底层（最下，控件可交互）
         if (bottom != null)
-            rootGrid.Children.Add(RenderLayer(bottom, designMode));
+            rootGrid.Children.Add(RenderLayer(bottom, designMode, isLockedLayer: true));
 
         // 2) 中层（主画面）
         rootGrid.Children.Add(RenderLayer(main, designMode));
@@ -374,15 +427,26 @@ public sealed class ScreenRenderer : IScreenRenderer
 
         // 4) 上层（最上）
         if (top != null)
-            rootGrid.Children.Add(RenderLayer(top, designMode));
+            rootGrid.Children.Add(RenderLayer(top, designMode, isLockedLayer: true));
 
         return rootGrid;
     }
 
-    /// <summary>渲染单层画面：背景 Rectangle + 控件 Canvas，空区域自然穿透到下层</summary>
-    private Grid RenderLayer(Screen screen, bool designMode)
+    /// <summary>
+    /// 设计模式下非中层画面（底层/上层）的不透明度——这两层在设计器里是"锁定层"，
+    /// 用半透明区别于当前编辑画面。Studio 设计画布沿用同一数值，保证设计预览与离线出图一致。
+    /// </summary>
+    public const double DesignDimmedOpacity = 0.4;
+
+    /// <summary>
+    /// 渲染单层画面：背景 Rectangle + 控件 Canvas，空区域自然穿透到下层。
+    /// </summary>
+    /// <param name="isLockedLayer">是否非当前编辑层（底层/上层）：设计模式下整体降透明以示"锁定"</param>
+    private Grid RenderLayer(Screen screen, bool designMode, bool isLockedLayer = false)
     {
         var grid = new Grid();
+        if (designMode && isLockedLayer)
+            grid.Opacity = DesignDimmedOpacity;
 
         // 背景色作为纯视觉矩形（不参与命中测试，避免阻挡下层控件）
         if (screen.BackgroundColor.HasValue)
@@ -482,32 +546,63 @@ public sealed class ScreenRenderer : IScreenRenderer
         }
     };
 
+    /// <summary>
+    /// 构建 Icon 模式的渲染元素（Image 与 StateImage 共用）。
+    /// <para>
+    /// 字形解析交给 <see cref="FontAwesomeFonts"/>（字体加载的唯一入口，禁止在此手写 pack URI：
+    /// <c>FontFamily</c> 单参构造不会按 URI 解析，会静默回退系统字体，导致图标空白/豆腐块）；
+    /// 所选样式画不出该字形时自动回退到首个可用样式，保证「选了就有得看」。
+    /// </para>
+    /// 返回 null 表示字形无法解析（空值或名称表里找不到），由调用方按「无有效图片源」处理。
+    /// </summary>
+    internal static FrameworkElement? RenderIconElement(ImageWidget w, double fontScale = 0.75)
+    {
+        var glyph = FontAwesomeFonts.Resolve(w.IconGlyph);
+        if (glyph == null) return null;
+
+        var color = w.IconColor ?? new ColorArgb(255, 51, 51, 51);
+        var text = CreateGlyphTextBlock(glyph, w.IconFont, color, Math.Min(w.Width, w.Height) * fontScale);
+
+        // Canvas 会忽略子元素的 HorizontalAlignment/VerticalAlignment，故用一个铺满控件框的 Grid 承载，
+        // 让字形在控件内水平垂直居中（此前直接用裸 TextBlock，图标会贴左上角）。
+        var host = new Grid();
+        host.Children.Add(text);
+
+        // 圆角裁剪由 Border 承担（ApplyCommon 会把背景与圆角写到 Border 上）
+        return new Border
+        {
+            CornerRadius = new CornerRadius(Math.Max(w.BorderRadius, 0)),
+            ClipToBounds = true,
+            Child = host
+        };
+    }
+
+    /// <summary>创建一个 Font Awesome 字形 TextBlock（字体走统一入口，样式不可用时自动回退）。</summary>
+    private static TextBlock CreateGlyphTextBlock(string glyph, FaFontStyle style, ColorArgb color, double fontSize)
+    {
+        var effective = FontAwesomeFonts.HasGlyph(style, glyph)
+            ? style
+            : FontAwesomeFonts.FirstStyleWith(glyph) ?? style;
+
+        return new TextBlock
+        {
+            Text = glyph,
+            FontFamily = FontAwesomeFonts.Get(effective),
+            Foreground = new SolidColorBrush(ToMediaColor(color)),
+            FontSize = Math.Max(fontSize, 1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center
+        };
+    }
+
     internal FrameworkElement RenderImage(ImageWidget w)
     {
-        // ── Icon 模式：TextBlock + FA 字体渲染 ──
-        if (w.SourceType == ImageSourceType.Icon && !string.IsNullOrEmpty(w.IconGlyph))
+        // ── Icon 模式：FA 字体图标 ──
+        if (w.SourceType == ImageSourceType.Icon)
         {
-            var fontPath = w.IconFont switch
-            {
-                FaFontStyle.Regular => "pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Regular-400.otf#Font Awesome 7 Free Regular",
-                FaFontStyle.Brands  => "pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Brands-Regular-400.otf#Font Awesome 7 Brands Regular",
-                _ => "pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Solid-900.otf#Font Awesome 7 Free Solid"
-            };
-            var color = w.IconColor ?? new ColorArgb(255, 51, 51, 51);
-            var tb = new TextBlock
-            {
-                Text = w.IconGlyph,
-                FontFamily = new System.Windows.Media.FontFamily(fontPath),
-                Foreground = new SolidColorBrush(ToMediaColor(color)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                FontSize = Math.Min(w.Width, w.Height) * 0.75
-            };
-
-            // BorderRadius 圆角裁剪
-            if (Math.Abs(w.BorderRadius) > 0.001)
-                return new Border { CornerRadius = new CornerRadius(w.BorderRadius), Child = tb, ClipToBounds = true };
-            return tb;
+            var icon = RenderIconElement(w);
+            if (icon != null) return icon;
         }
 
         // ── File / Embedded 模式：BitmapImage 渲染 ──
@@ -569,16 +664,9 @@ public sealed class ScreenRenderer : IScreenRenderer
     /// <summary>创建 FA 图标 + 提示文字的占位框</summary>
     private static FrameworkElement CreateImagePlaceholder(double width, double height, string iconGlyph, string hintText)
     {
-        var faIcon = new TextBlock
-        {
-            Text = iconGlyph,
-            FontFamily = new System.Windows.Media.FontFamily(
-                "pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Solid-900.otf#Font Awesome 7 Free Solid"),
-            FontSize = Math.Min(width, height) * 0.35,
-            Foreground = Brushes.Gray,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        // 字体走统一入口（此前手写 pack URI 的单参构造会静默回退系统字体 → 图标位置空白）
+        var faIcon = CreateGlyphTextBlock(iconGlyph, FaFontStyle.Solid,
+            new ColorArgb(255, 128, 128, 128), Math.Min(width, height) * 0.35);
 
         var hint = new TextBlock
         {
@@ -787,9 +875,166 @@ public sealed class ScreenRenderer : IScreenRenderer
             (byte)(mercury.B + (255 - mercury.B) * 0.5));
     }
 
-    internal FrameworkElement RenderBar(BarGraphWidget w) => new ProgressBar {
-        Minimum = w.Min, Maximum = w.Max, Foreground = new SolidColorBrush(ToMediaColor(w.FillColor)),
-        Height = w.Height };
+    /// <summary>
+    /// 柱状图——Bars 非空时走图表模式（坐标轴 + 网格 + 多柱 + 柱顶数值 + 可选辅助线）；
+    /// 否则为单柱模式：轨道 + 填充条（横排从左向右、竖排从下往上）。
+    /// </summary>
+    internal FrameworkElement RenderBar(BarGraphWidget w)
+        => w.Bars.Count > 0 ? RenderBarChart(w) : RenderSingleBar(w);
+
+    private FrameworkElement RenderSingleBar(BarGraphWidget w)
+    {
+        var radius = Math.Max(0, w.BorderRadius);
+        var trackBrush = new SolidColorBrush(ToMediaColor(w.TrackColor));
+        var fillBrush = new SolidColorBrush(ToMediaColor(w.FillColor));
+        var ratio = BarGraphWidget.FillRatio(w, w.Value);
+
+        var grid = new Grid();
+        grid.Children.Add(new Border
+        {
+            Background = trackBrush,
+            CornerRadius = new CornerRadius(radius),
+            Tag = "BarTrack"
+        });
+
+        var fill = new Border
+        {
+            Background = fillBrush,
+            CornerRadius = new CornerRadius(radius),
+            HorizontalAlignment = w.Vertical ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
+            VerticalAlignment = w.Vertical ? VerticalAlignment.Bottom : VerticalAlignment.Stretch,
+            Tag = "BarFill"
+        };
+        if (w.Vertical) fill.Height = Math.Max(0, w.Height * ratio);
+        else fill.Width = Math.Max(0, w.Width * ratio);
+        grid.Children.Add(fill);
+
+        return grid;
+    }
+
+    /// <summary>图表模式：左侧 Y 刻度 + 横向网格 + 等宽柱 + 柱顶数值 + 柱下标签 + 可选辅助线。</summary>
+    private FrameworkElement RenderBarChart(BarGraphWidget w)
+    {
+        var canvas = new Canvas { Width = Math.Max(w.Width, 60), Height = Math.Max(w.Height, 60) };
+        var textBrush = new SolidColorBrush(ToMediaColor(w.TextColor));
+        var axisBrush = new SolidColorBrush(ToMediaColor(w.AxisColor));
+        var gridBrush = new SolidColorBrush(ToMediaColor(w.GridColor));
+        var fillBrush = new SolidColorBrush(ToMediaColor(w.FillColor));
+
+        var values = w.Bars.Select(b => b.Value).ToArray();
+        var g = BarChartGeometry.Compute(w, values);
+
+        // Y 刻度 + 横向网格
+        const int GridCount = 4;
+        for (int i = 0; i <= GridCount; i++)
+        {
+            var v = g.Lo + (g.Hi - g.Lo) * i / GridCount;
+            var y = g.Y(v);
+            if (w.ShowGrid)
+            {
+                canvas.Children.Add(new Line
+                {
+                    X1 = g.Left,
+                    Y1 = y,
+                    X2 = g.Left + g.PlotW,
+                    Y2 = y,
+                    Stroke = gridBrush,
+                    StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 4, 4 },
+                    Tag = $"BarGrid{i}"
+                });
+            }
+            var tick = new TextBlock
+            {
+                Text = v.ToString($"F{w.Decimals}"),
+                FontSize = g.FontSize,
+                Foreground = textBrush,
+                TextAlignment = TextAlignment.Right,
+                Width = g.Left - 4,
+                Tag = $"BarTick{i}"
+            };
+            Canvas.SetLeft(tick, 0);
+            Canvas.SetTop(tick, y - g.FontSize * 0.72);
+            canvas.Children.Add(tick);
+        }
+
+        // 坐标轴
+        canvas.Children.Add(new Line { X1 = g.Left, Y1 = g.Top, X2 = g.Left, Y2 = g.Top + g.PlotH, Stroke = axisBrush, StrokeThickness = 1.2 });
+        canvas.Children.Add(new Line { X1 = g.Left, Y1 = g.Top + g.PlotH, X2 = g.Left + g.PlotW, Y2 = g.Top + g.PlotH, Stroke = axisBrush, StrokeThickness = 1.2 });
+
+        // 柱子 + 柱顶数值 + 柱下标签
+        var slot = g.PlotW / w.Bars.Count;
+        var barW = Math.Max(3, slot * Math.Clamp(w.BarWidthRatio, 0.2, 1.0));
+        for (int i = 0; i < w.Bars.Count; i++)
+        {
+            var item = w.Bars[i];
+            var cx = g.X((i + 0.5) / w.Bars.Count);
+            var barH = Math.Max(0, g.PlotH * Math.Clamp((item.Value - g.Lo) / (g.Hi - g.Lo), 0, 1));
+
+            var bar = new Border
+            {
+                Width = barW,
+                Height = barH,
+                Background = item.Color.HasValue ? new SolidColorBrush(ToMediaColor(item.Color.Value)) : fillBrush,
+                CornerRadius = new CornerRadius(2),
+                Tag = $"Bar{i}"
+            };
+            Canvas.SetLeft(bar, cx - barW / 2);
+            Canvas.SetTop(bar, g.Top + g.PlotH - barH);
+            canvas.Children.Add(bar);
+
+            if (w.ShowValue)
+            {
+                var value = new TextBlock
+                {
+                    Text = item.Value.ToString($"F{w.Decimals}"),
+                    FontSize = g.FontSize,
+                    Foreground = textBrush,
+                    TextAlignment = TextAlignment.Center,
+                    Width = slot,
+                    Tag = $"BarValue{i}"
+                };
+                Canvas.SetLeft(value, cx - slot / 2);
+                Canvas.SetTop(value, g.Top + g.PlotH - barH - g.FontSize * 1.45);
+                canvas.Children.Add(value);
+            }
+
+            var label = new TextBlock
+            {
+                Text = item.Label,
+                FontSize = g.FontSize,
+                Foreground = textBrush,
+                TextAlignment = TextAlignment.Center,
+                Width = slot,
+                Tag = $"BarLabel{i}"
+            };
+            Canvas.SetLeft(label, cx - slot / 2);
+            Canvas.SetTop(label, g.Top + g.PlotH + g.FontSize * 0.3);
+            canvas.Children.Add(label);
+        }
+
+        // 辅助线（如 1000 阈值）
+        if (w.MarkValue.HasValue)
+        {
+            var y = g.Y(w.MarkValue.Value);
+            if (y >= g.Top - 1 && y <= g.Top + g.PlotH + 1)
+            {
+                canvas.Children.Add(new Line
+                {
+                    X1 = g.Left,
+                    Y1 = y,
+                    X2 = g.Left + g.PlotW,
+                    Y2 = y,
+                    Stroke = new SolidColorBrush(ToMediaColor(w.MarkColor)),
+                    StrokeThickness = 1.4,
+                    StrokeDashArray = new DoubleCollection { 6, 4 },
+                    Tag = "BarMark"
+                });
+            }
+        }
+
+        return canvas;
+    }
 
     /// <summary>
     /// 解析仪表当前值的报警显示色：常态返回 null（调用方沿用各自配置的 ValueColor / NeedleColor）；
@@ -1325,20 +1570,134 @@ public sealed class ScreenRenderer : IScreenRenderer
         return null;
     }
 
-    internal FrameworkElement RenderJump(ScreenJumpWidget w, bool designMode) => SafeDesign(
-        new System.Windows.Controls.Button {
-        Content = T(w.Label), Background = Brushes.LightBlue }, designMode);
-
-    internal FrameworkElement RenderRealtimeTrend(RealtimeTrendWidget w)
+    /// <summary>
+    /// 画面跳转按钮。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// **必须返回 <see cref="System.Windows.Controls.Button"/>**：运行端按
+    /// <c>actual is Button</c> 绑定点击事件（<c>Hmi.Runtime/Views/MainWindow.Write.cs</c>），
+    /// 换成 Border/TextBlock 会让跳转功能直接失效。
+    /// </para>
+    /// <para>
+    /// 但 WPF 的 Button 由主题模板绘制：历史实现只给了 <c>Background = Brushes.LightBlue</c>，
+    /// 于是控件自己的背景色/边框/文字色/圆角**全部无效**（实测：设了深蓝底才发现字看不清、
+    /// 设了圆角也没效果）。这里显式带上四件套，并用自定模板承载圆角——
+    /// 模板按圆角缓存，避免每次刷新都解析一遍 XAML。
+    /// </para>
+    /// </remarks>
+    internal FrameworkElement RenderJump(ScreenJumpWidget w, bool designMode)
     {
-        var chart = new LiveChartsCore.SkiaSharpView.WPF.CartesianChart
+        var button = new System.Windows.Controls.Button
         {
-            Series = new LiveChartsCore.ISeries[w.TagNames.Count],
-            XAxes = new[] { new LiveChartsCore.SkiaSharpView.Axis { MinLimit = null, MaxLimit = null } },
-            YAxes = new[] { new LiveChartsCore.SkiaSharpView.Axis { MinLimit = w.YMin, MaxLimit = w.YMax } }
+            Content = T(w.Label),
+            Background = w.BackgroundColor.HasValue
+                ? new SolidColorBrush(ToMediaColor(w.BackgroundColor.Value))
+                : Brushes.LightBlue,
+            BorderBrush = w.BorderBrush.HasValue
+                ? new SolidColorBrush(ToMediaColor(w.BorderBrush.Value))
+                : null,
+            BorderThickness = new Thickness(w.BorderThickness),
+            Foreground = new SolidColorBrush(ToMediaColor(w.FontColor)),
+            Template = JumpButtonTemplate(w.BorderRadius),
         };
-        return new Border { Child = chart, Background = Brushes.White };
+
+        // 字号 0 = 不设置：老画面沿用 Button 默认字号，外观零变化
+        if (w.FontSize > 0) button.FontSize = w.FontSize;
+
+        return SafeDesign(button, designMode);
     }
+
+    /// <summary>圆角 → 模板缓存（圆角取值有限，不必每次渲染都解析 XAML）。</summary>
+    private static readonly Dictionary<double, ControlTemplate> JumpTemplateCache = new();
+
+    /// <summary>
+    /// 遍历渲染树，把所有画面跳转按钮按当前画面刷新高亮。
+    /// </summary>
+    /// <remarks>
+    /// 运行端（切画面后）、Studio 设计画布（按正在编辑的画面）、离线/MCP 出图（按被渲染的画面）三处共用，
+    /// 保证三者的"当前页"标注完全一致——出图少这一层的话，agent 按图核对导航条会得出错误结论。
+    /// </remarks>
+    public static void RefreshJumpHighlights(FrameworkElement root, string? currentScreenId)
+    {
+        if (root.Tag is ScreenJumpWidget tagged && tagged.HighlightWhenActive)
+            ApplyJumpHighlight(root, tagged, currentScreenId);
+
+        if (root is Panel panel)
+        {
+            foreach (var child in panel.Children)
+                if (child is FrameworkElement fe)
+                    RefreshJumpHighlights(fe, currentScreenId);
+            return;
+        }
+
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (System.Windows.Media.VisualTreeHelper.GetChild(root, i) is FrameworkElement child)
+                RefreshJumpHighlights(child, currentScreenId);
+        }
+    }
+
+    /// <summary>
+    /// 刷新画面跳转按钮的"当前页高亮"：仅在控件开启 <see cref="ScreenJumpWidget.HighlightWhenActive"/> 时，
+    /// 按 <paramref name="currentScreenId"/> 改写底色与文字色（底部导航条标出当前页）。
+    /// </summary>
+    /// <remarks>
+    /// 运行端（每次切换画面后）与 Studio 设计画布（按正在编辑的画面刷新底层导航条）共用同一实现，
+    /// 保证"设计器里看到的高亮页 = 运行端里的高亮页"。
+    /// </remarks>
+    public static void ApplyJumpHighlight(FrameworkElement element, ScreenJumpWidget jump, string? currentScreenId)
+    {
+        if (!jump.HighlightWhenActive) return;
+        if (element is not System.Windows.Controls.Button button) return;
+
+        var isActive = !string.IsNullOrEmpty(jump.TargetScreenId)
+                       && string.Equals(jump.TargetScreenId, currentScreenId, StringComparison.Ordinal);
+
+        var background = isActive ? jump.ActiveColor : jump.InactiveColor ?? jump.BackgroundColor;
+        var foreground = isActive ? jump.ActiveFontColor ?? jump.FontColor : jump.FontColor;
+
+        button.Background = background.HasValue
+            ? new SolidColorBrush(ToMediaColor(background.Value))
+            : Brushes.LightBlue;
+        button.Foreground = new SolidColorBrush(ToMediaColor(foreground));
+    }
+
+    /// <summary>按圆角生成按钮模板：一个 Border 承载背景/边框/圆角，内放文本。</summary>
+    private static ControlTemplate JumpButtonTemplate(double radius)
+    {
+        lock (JumpTemplateCache)
+        {
+            if (JumpTemplateCache.TryGetValue(radius, out var cached)) return cached;
+
+            const string xaml = """
+                <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+                                 xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+                                 TargetType='Button'>
+                  <Border Background='{TemplateBinding Background}'
+                          BorderBrush='{TemplateBinding BorderBrush}'
+                          BorderThickness='{TemplateBinding BorderThickness}'
+                          CornerRadius='__RADIUS__'>
+                    <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'
+                                      Margin='4,2'/>
+                  </Border>
+                </ControlTemplate>
+                """;
+
+            var template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
+                xaml.Replace("__RADIUS__", radius.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)));
+
+            JumpTemplateCache[radius] = template;
+            return template;
+        }
+    }
+
+    /// <summary>
+    /// 实时趋势：曲线构建与推点逻辑都在 <see cref="TrendChart"/>，运行端按 <c>Tag="TrendChart"</c> 取图表元素推点。
+    /// </summary>
+    internal FrameworkElement RenderRealtimeTrend(RealtimeTrendWidget w, bool designMode)
+        => TrendChart.Create(w, designMode);
 
     internal FrameworkElement RenderGroup(GroupContainerWidget w, bool designMode)
     {
@@ -1541,7 +1900,16 @@ public sealed class ScreenRenderer : IScreenRenderer
         };
     }
 
-    /// <summary>报警滚动条——Border + TextBlock，显示最高优先级报警消息</summary>
+    /// <summary>
+    /// 报警条——外层 Border 承载外观，内层按显示形态产出可视树：
+    /// <list type="bullet">
+    /// <item>静态：Border 直挂 TextBlock（Tag=<c>AlarmBarText</c>），与旧版结构一致，零视觉回归；</item>
+    /// <item>横向滚动 / 多条轮播：Grid[3px 优先级色条（Tag=<c>AlarmBarAccent</c>）|
+    /// 裁剪区内的 TextBlock（Tag=<c>AlarmBarText</c>，带 TranslateTransform）|
+    /// 计数（Tag=<c>AlarmBarCount</c>）]，内容与动画由运行端驱动——
+    /// 渲染器不启动动画，设计模式只显示占位文本，保证"所见即所得"。</item>
+    /// </list>
+    /// </summary>
     internal FrameworkElement RenderAlarmBar(AlarmBarWidget w)
     {
         var tb = new TextBlock
@@ -1576,8 +1944,70 @@ public sealed class ScreenRenderer : IScreenRenderer
         // Tag 标记用于 Runtime 识别
         tb.Tag = "AlarmBarText";
 
-        // 外观（背景/边框/圆角）由 ApplyCommon 根据 AlarmBarWidget 的 IHasBorder 属性统一应用
-        return new Border { Child = tb };
+        // 根元素不加 Tag：ApplyCommon 会把根元素的 Tag 覆盖为 Widget 对象（设计如此），
+        // 运行端通过「控件 → 元素」映射拿到本元素，再按下面的子元素 Tag 定位色条/文本/计数。
+        var root = new Border();
+
+        // 边框显式应用：ApplyCommon 只对 Control 类型套 BorderBrush/BorderThickness，
+        // Border 承载的控件（报警条/事件列表等）此前把自己声明的边框丢掉了。
+        if (w.BorderBrush.HasValue)
+            root.BorderBrush = new SolidColorBrush(ToMediaColor(w.BorderBrush.Value));
+        if (Math.Abs(w.BorderThickness) > 0.001)
+            root.BorderThickness = new Thickness(w.BorderThickness);
+
+        // 静态：保持旧结构（Border → TextBlock），不做任何额外包装
+        if (w.ScrollMode == AlarmBarScrollMode.Static)
+        {
+            root.Child = tb;
+            return root;
+        }
+
+        // 滚动/轮播：色条 + 裁剪区 + 计数三栏
+        var accent = new Border
+        {
+            Tag = "AlarmBarAccent",
+            Width = 3,
+            Background = Brushes.Cyan, // 占位色，运行端按优先级或自定义色刷新
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+
+        var count = new TextBlock
+        {
+            Tag = "AlarmBarCount",
+            Foreground = Brushes.LightGray,
+            FontSize = 14,
+            Margin = new Thickness(8, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            // 轮播的 i/N 已写在文本里，无需另设计数；滚动才需要右侧固定的剩余计数
+            Visibility = w.ScrollMode == AlarmBarScrollMode.Scroll ? Visibility.Visible : Visibility.Collapsed
+        };
+
+        if (w.ScrollMode == AlarmBarScrollMode.Scroll)
+        {
+            // 滚动时完整消息参与位移，不截断
+            tb.TextTrimming = TextTrimming.None;
+            tb.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        tb.RenderTransform = new TranslateTransform();
+
+        var clipHost = new Border { ClipToBounds = true, Child = tb };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(accent, 0);
+        Grid.SetColumn(clipHost, 1);
+        Grid.SetColumn(count, 2);
+        grid.Children.Add(accent);
+        grid.Children.Add(clipHost);
+        grid.Children.Add(count);
+
+        root.ClipToBounds = true;
+        root.Child = grid;
+
+        // 外观（背景/圆角）由 ApplyCommon 根据 AlarmBarWidget 的 IHasBorder 属性统一应用
+        return root;
     }
 
     /// <summary>优先级 → 前景刷子映射（设计模式与运行时共用，保证配色一致）</summary>
@@ -1589,127 +2019,751 @@ public sealed class ScreenRenderer : IScreenRenderer
         _ => Brushes.Cyan
     };
 
+    // ─── 历史报警 ───
+
+    // 列宽常量：表头与数据行共用同一套，避免两处各写一份后错位
+    internal const double AlarmHistoryAccentWidth = 3;
+    internal const double AlarmHistoryTimeWidth = 140;
+    internal const double AlarmHistoryPriorityWidth = 60;
+    internal const double AlarmHistoryStateWidth = 120;
+    internal const double AlarmHistoryOperatorWidth = 90;
+
+    private static readonly Brush AlarmHistoryHeaderBackground = FrozenBrush(0x26, 0x26, 0x26);
+    private static readonly Brush AlarmHistoryZebraBackground = FrozenBrush(0x19, 0x19, 0x19);
+    private static readonly Brush AlarmHistoryFilterBarBackground = FrozenBrush(0x1E, 0x1E, 0x1E);
+    private static readonly Brush AlarmHistorySecondaryText = FrozenBrush(0x9E, 0x9E, 0x9E);
+    private static readonly Brush AlarmHistoryPrimaryText = FrozenBrush(0xE6, 0xE6, 0xE6);
+    private static readonly Brush AlarmHistoryActiveState = FrozenBrush(0xE5, 0x39, 0x35);
+    private static readonly Brush AlarmHistoryClearedState = FrozenBrush(0x9E, 0x9E, 0x9E);
+    private static readonly Brush AlarmHistoryAckedState = FrozenBrush(0x32, 0xCD, 0x32);
+
     /// <summary>
-    /// 构建单条报警列式行（时间80 / 消息填充 / 优先级50，可选行内确认按钮）。
-    /// 设计模式与运行时共用，保证"所见即所得"。
+    /// 冻结点单色画刷——静态共享的 Freezable **必须**冻结。
     /// </summary>
-    /// <param name="ackAction">不为 null 时在行末追加"确认"按钮，点击触发 ackAction（运行时用）</param>
-    /// <param name="isAcked">报警是否已确认（灰显）</param>
-    /// <param name="displayColor">报警项自定义显示颜色（null=按优先级着色；isAcked 时仍灰显优先）</param>
-    public static FrameworkElement BuildAlarmRow(string time, string message, int priority, double fontSize,
-        bool isAcked = false, Action? ackAction = null, ColorArgb? displayColor = null)
+    /// <remarks>
+    /// 未冻结的画刷会记住创建它的线程：UI 线程首次渲染时创建，随后离线出图的 STA 渲染线程再复用时，
+    /// WPF 抛「无法使用属于与父 Freezable 不同的线程的 DependencyObject」（实测：MCP 联机出图整张画面失败）。
+    /// 冻结后的画刷线程无关，可安全共享。
+    /// </remarks>
+    private static Brush FrozenBrush(byte r, byte g, byte b)
     {
-        var rowBrush = isAcked ? Brushes.Gray
-            : displayColor.HasValue ? new SolidColorBrush(ToMediaColor(displayColor.Value))
-            : PriorityBrush(priority);
-        var dock = new DockPanel
-        {
-            Margin = new Thickness(4, 1, 4, 1),
-            LastChildFill = false
-        };
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
-        var timeTb = new TextBlock
-        {
-            Text = time,
-            Width = 80,
-            FontSize = fontSize,
-            Foreground = isAcked ? Brushes.Gray : Brushes.LightGray,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        DockPanel.SetDock(timeTb, Dock.Left);
-        dock.Children.Add(timeTb);
+    /// <summary>历史行状态：确认优先（确认即代表已处理），其次看是否已清除</summary>
+    public static AlarmHistoryStateKind ResolveHistoryState(AlarmRecord record)
+        => record.Acked.HasValue ? AlarmHistoryStateKind.Acked
+            : record.Cleared.HasValue ? AlarmHistoryStateKind.Cleared
+            : AlarmHistoryStateKind.Active;
 
-        var msgTb = new TextBlock
+    /// <summary>状态 → 语义色（活动红 / 已清除灰 / 已确认绿）</summary>
+    private static Brush HistoryStateBrush(AlarmHistoryStateKind kind) => kind switch
+    {
+        AlarmHistoryStateKind.Active => AlarmHistoryActiveState,
+        AlarmHistoryStateKind.Acked => AlarmHistoryAckedState,
+        _ => AlarmHistoryClearedState
+    };
+
+    /// <summary>历史报警的六列网格：3px 状态色条 | 时间 | 消息 | 优先级 | 状态 | 操作员</summary>
+    private static Grid CreateAlarmHistoryColumns()
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AlarmHistoryAccentWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AlarmHistoryTimeWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AlarmHistoryPriorityWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AlarmHistoryStateWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AlarmHistoryOperatorWidth) });
+        return grid;
+    }
+
+    /// <summary>
+    /// 构建单条历史报警行——设计模式与运行时共用，列宽与表头严格对齐（同一套列宽常量）。
+    /// </summary>
+    /// <param name="record">历史记录（时间以 UTC 落库）</param>
+    /// <param name="timeText">已本地化的时间文本（调用方负责时区换算）</param>
+    /// <param name="stateText">已本地化的状态文本（活动/已清除/已确认）</param>
+    /// <param name="fontSize">字号</param>
+    /// <param name="displayColor">报警自定义显示色（null=按优先级四档色）</param>
+    public static FrameworkElement BuildAlarmHistoryRow(AlarmRecord record, string timeText, string stateText,
+        double fontSize, ColorArgb? displayColor = null)
+    {
+        var kind = ResolveHistoryState(record);
+        var accentBrush = displayColor.HasValue
+            ? new SolidColorBrush(ToMediaColor(displayColor.Value))
+            : PriorityBrush(record.Priority);
+        var stateBrush = HistoryStateBrush(kind);
+        // 已确认行整体降饱和，让未确认/活动项在列表里跳出来
+        var bodyBrush = kind == AlarmHistoryStateKind.Acked ? AlarmHistorySecondaryText : AlarmHistoryPrimaryText;
+
+        var grid = CreateAlarmHistoryColumns();
+        grid.Height = double.NaN;
+        grid.Margin = new Thickness(0, 0, 6, 0);
+        grid.IsHitTestVisible = false; // 行只展示：命中交给 ListBoxItem（滚动/触摸更顺）
+
+        var accent = new Border { Background = accentBrush, VerticalAlignment = VerticalAlignment.Stretch };
+        Grid.SetColumn(accent, 0);
+        grid.Children.Add(accent);
+
+        grid.Children.Add(HistoryCell(timeText, 1, fontSize,
+            kind == AlarmHistoryStateKind.Acked ? AlarmHistorySecondaryText : Brushes.LightGray, TextAlignment.Left));
+        grid.Children.Add(HistoryCell(record.Message, 2, fontSize, bodyBrush, TextAlignment.Left));
+        grid.Children.Add(HistoryCell(record.Priority.ToString(), 3, fontSize, accentBrush, TextAlignment.Right));
+        grid.Children.Add(HistoryCell(stateText, 4, fontSize, stateBrush, TextAlignment.Left));
+        grid.Children.Add(HistoryCell(record.Operator ?? "", 5, fontSize, AlarmHistorySecondaryText, TextAlignment.Left));
+
+        return grid;
+    }
+
+    private static TextBlock HistoryCell(string text, int column, double fontSize, Brush foreground, TextAlignment align)
+    {
+        var tb = new TextBlock
         {
-            Text = message,
+            Text = text,
             FontSize = fontSize,
-            Foreground = rowBrush,
+            Foreground = foreground,
+            TextAlignment = align,
+            Margin = new Thickness(6, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        DockPanel.SetDock(msgTb, Dock.Left);
-        dock.Children.Add(msgTb);
-
-        var prioTb = new TextBlock
-        {
-            Text = priority.ToString(),
-            Width = 50,
-            FontSize = fontSize,
-            Foreground = rowBrush,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        DockPanel.SetDock(prioTb, Dock.Right);
-        dock.Children.Add(prioTb);
-
-        if (ackAction != null)
-        {
-            var ackBtn = new System.Windows.Controls.Button
-            {
-                Content = "确认",
-                FontSize = fontSize - 2,
-                Padding = new Thickness(6, 0, 6, 0),
-                Margin = new Thickness(4, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            ackBtn.Click += (_, _) => ackAction();
-            DockPanel.SetDock(ackBtn, Dock.Right);
-            dock.Children.Add(ackBtn);
-        }
-
-        return dock;
+        if (align == TextAlignment.Right) tb.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(tb, column);
+        return tb;
     }
 
-    /// <summary>报警列表——列头 + ListBox，显示活跃报警</summary>
-    internal FrameworkElement RenderAlarmDisplay(AlarmDisplayWidget w, bool designMode)
+    /// <summary>
+    /// 历史报警控件——过滤栏 + 表头 + 数据列表（+ 查询进度 / 导出提示）。
+    /// 控件不访问数据库：运行时由装配层查询并填充 <c>AlarmHistoryList</c>；
+    /// 设计模式填 3 行示例数据（含已清除、已确认各一），静态呈现。
+    /// </summary>
+    internal FrameworkElement RenderAlarmHistory(AlarmHistoryWidget w, bool designMode)
     {
         var grid = new Grid();
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // header
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // list
+        if (w.ShowFilterBar)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                       // 表头
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 列表
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                       // 导出提示
 
-        // 列头（ShowHeader=false 时隐藏）
-        // 半透明深灰底，既与列表区区分，又不盖住外层 Grid 的 BackgroundColor
+        var row = 0;
+        if (w.ShowFilterBar)
+        {
+            var filterBar = BuildAlarmHistoryFilterBar(w);
+            Grid.SetRow(filterBar, row++);
+            grid.Children.Add(filterBar);
+        }
+
+        var header = BuildAlarmHistoryHeader(w);
+        Grid.SetRow(header, row++);
+        grid.Children.Add(header);
+
+        var listHost = new Grid();
+        var listBox = new System.Windows.Controls.ListBox
+        {
+            Tag = "AlarmHistoryList",
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            AlternationCount = 2,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        var itemStyle = new Style(typeof(System.Windows.Controls.ListBoxItem));
+        itemStyle.Setters.Add(new Setter(FrameworkElement.HeightProperty, Math.Max(w.RowHeight, 20)));
+        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        itemStyle.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+        // 斑马纹：靠 AlternationIndex 交替底色，行构建器无需知道行号
+        var alternate = new Trigger { Property = ItemsControl.AlternationIndexProperty, Value = 1 };
+        alternate.Setters.Add(new Setter(Control.BackgroundProperty, AlarmHistoryZebraBackground));
+        itemStyle.Triggers.Add(alternate);
+        listBox.ItemContainerStyle = itemStyle;
+        listHost.Children.Add(listBox);
+
+        var empty = new TextBlock
+        {
+            Tag = "AlarmHistoryEmpty",
+            Text = T("@lang:history_empty"),
+            Foreground = AlarmHistorySecondaryText,
+            FontSize = w.FontSize,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        listHost.Children.Add(empty);
+
+        var busy = new System.Windows.Controls.ProgressBar
+        {
+            Tag = "AlarmHistoryBusy",
+            IsIndeterminate = true,
+            Height = 2,
+            Width = 120,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Collapsed
+        };
+        listHost.Children.Add(busy);
+
+        Grid.SetRow(listHost, row++);
+        grid.Children.Add(listHost);
+
+        var toast = new TextBlock
+        {
+            Tag = "AlarmHistoryToast",
+            FontSize = w.FontSize,
+            Padding = new Thickness(6, 2, 6, 2),
+            Visibility = Visibility.Collapsed
+        };
+        Grid.SetRow(toast, row);
+        grid.Children.Add(toast);
+
+        // 设计模式：填示例行（含已清除与已确认各一），静态呈现，不查询、不显示进度
+        if (designMode)
+        {
+            var demoNow = new DateTime(2026, 9, 24, 8, 15, 0, DateTimeKind.Local);
+            listBox.Items.Add(BuildAlarmHistoryRow(
+                new AlarmRecord { Priority = 9, Message = T("@lang:alarm_demo_1"), Raised = demoNow },
+                demoNow.ToString("MM-dd HH:mm:ss"), T("@lang:history_state_active"), w.FontSize));
+            listBox.Items.Add(BuildAlarmHistoryRow(
+                new AlarmRecord { Priority = 5, Message = T("@lang:alarm_demo_2"), Raised = demoNow, Cleared = demoNow },
+                demoNow.ToString("MM-dd HH:mm:ss"), T("@lang:history_state_cleared"), w.FontSize));
+            listBox.Items.Add(BuildAlarmHistoryRow(
+                new AlarmRecord { Priority = 3, Message = T("@lang:alarm_demo_3"), Raised = demoNow, Acked = demoNow, Operator = "admin" },
+                demoNow.ToString("MM-dd HH:mm:ss"), T("@lang:history_state_acked"), w.FontSize));
+        }
+
+        var root = new Border { ClipToBounds = true };
+        if (w.BackgroundColor.HasValue)
+            root.Background = new SolidColorBrush(ToMediaColor(w.BackgroundColor.Value));
+        // 边框/圆角显式应用：ApplyCommon 只对 Control 类型套 BorderBrush/BorderThickness
+        if (w.BorderBrush.HasValue)
+            root.BorderBrush = new SolidColorBrush(ToMediaColor(w.BorderBrush.Value));
+        if (Math.Abs(w.BorderThickness) > 0.001)
+            root.BorderThickness = new Thickness(w.BorderThickness);
+        if (Math.Abs(w.BorderRadius) > 0.001)
+            root.CornerRadius = new CornerRadius(w.BorderRadius);
+        root.Child = grid;
+
+        return SafeDesign(root, designMode);
+    }
+
+    private FrameworkElement BuildAlarmHistoryHeader(AlarmHistoryWidget w)
+    {
         var header = new Border
         {
+            Tag = "AlarmHistoryHeader",
+            Height = 32,
+            Background = AlarmHistoryHeaderBackground,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x50, 0x50, 0x50)),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Visibility = w.ShowHeader ? Visibility.Visible : Visibility.Collapsed
+        };
+
+        var grid = CreateAlarmHistoryColumns();
+        grid.Children.Add(HistoryHeaderCell(T("@lang:history_col_time"), 1, w));
+        grid.Children.Add(HistoryHeaderCell(T("@lang:history_col_message"), 2, w));
+        grid.Children.Add(HistoryHeaderCell(T("@lang:history_col_priority"), 3, w, TextAlignment.Right));
+        grid.Children.Add(HistoryHeaderCell(T("@lang:history_col_state"), 4, w));
+        grid.Children.Add(HistoryHeaderCell(T("@lang:history_col_operator"), 5, w));
+        header.Child = grid;
+        return header;
+    }
+
+    private TextBlock HistoryHeaderCell(string text, int column, AlarmHistoryWidget w, TextAlignment align = TextAlignment.Left)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = w.FontSize,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AlarmHistorySecondaryText,
+            TextAlignment = align,
+            Margin = new Thickness(6, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis   // 长列名（或未解析的键名）不越界挤掉相邻列
+        };
+        if (align == TextAlignment.Right) tb.HorizontalAlignment = HorizontalAlignment.Right;
+        if (!string.IsNullOrEmpty(w.FontFamily)) tb.FontFamily = new System.Windows.Media.FontFamily(w.FontFamily);
+        Grid.SetColumn(tb, column);
+        return tb;
+    }
+
+    /// <summary>过滤栏：时间范围下拉（含自定义起止）+ 翻页 + 导出。运行端接线，设计模式只呈现控件。</summary>
+    private FrameworkElement BuildAlarmHistoryFilterBar(AlarmHistoryWidget w)
+    {
+        var bar = new Border
+        {
+            Tag = "AlarmHistoryFilterBar",
+            Height = 40,
+            Padding = new Thickness(6, 4, 6, 4),
+            Background = AlarmHistoryFilterBarBackground,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x50, 0x50, 0x50)),
+            BorderThickness = new Thickness(0, 0, 0, 1)
+        };
+
+        var grid = new Grid();
+        for (var i = 0; i < 4; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var rangePicker = new System.Windows.Controls.ComboBox
+        {
+            Tag = "AlarmHistoryRange",
+            Width = 104,
+            Height = 30,
+            FontSize = w.FontSize,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        foreach (var key in new[] { "history_range_today", "history_range_24h", "history_range_7d",
+                                    "history_range_30d", "history_range_all", "history_range_custom" })
+            rangePicker.Items.Add(T($"@lang:{key}"));
+        rangePicker.SelectedIndex = (int)w.DefaultRange;
+        Grid.SetColumn(rangePicker, 0);
+        grid.Children.Add(rangePicker);
+
+        // 自定义区间：默认折叠，运行端在选择"自定义"时展开
+        var custom = new StackPanel
+        {
+            Tag = "AlarmHistoryCustomRange",
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        custom.Children.Add(new TextBlock
+        {
+            Text = T("@lang:history_start"),
+            FontSize = w.FontSize,
+            Foreground = AlarmHistorySecondaryText,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        custom.Children.Add(new System.Windows.Controls.DatePicker
+        {
+            Tag = "AlarmHistoryFrom",
+            Width = 112,
+            Height = 30,
+            Margin = new Thickness(4, 0, 8, 0)
+        });
+        custom.Children.Add(new TextBlock
+        {
+            Text = T("@lang:history_end"),
+            FontSize = w.FontSize,
+            Foreground = AlarmHistorySecondaryText,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        custom.Children.Add(new System.Windows.Controls.DatePicker
+        {
+            Tag = "AlarmHistoryTo",
+            Width = 112,
+            Height = 30,
+            Margin = new Thickness(4, 0, 0, 0)
+        });
+        Grid.SetColumn(custom, 1);
+        grid.Children.Add(custom);
+
+        var pager = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        pager.Children.Add(HistoryNavButton("◀", "AlarmHistoryPrev", T("@lang:history_prev")));
+        pager.Children.Add(new TextBlock
+        {
+            Tag = "AlarmHistoryPageLabel",
+            Text = "1/1",
+            Width = 120,
+            FontSize = w.FontSize,
+            Foreground = AlarmHistorySecondaryText,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        pager.Children.Add(HistoryNavButton("▶", "AlarmHistoryNext", T("@lang:history_next")));
+        Grid.SetColumn(pager, 3);
+        grid.Children.Add(pager);
+
+        if (w.ShowExportButton)
+        {
+            var export = new System.Windows.Controls.Button
+            {
+                Tag = "AlarmHistoryExport",
+                Content = T("@lang:history_export"),
+                FontSize = w.FontSize,
+                Height = 30,
+                MinWidth = 72,
+                Padding = new Thickness(10, 0, 10, 0),
+                Margin = new Thickness(8, 0, 0, 0),
+                Foreground = Brushes.White,
+                Background = new SolidColorBrush(Color.FromRgb(0x21, 0x96, 0xF3)),
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(export, 4);
+            grid.Children.Add(export);
+        }
+
+        bar.Child = grid;
+        return bar;
+    }
+
+    private static System.Windows.Controls.Button HistoryNavButton(string glyph, string tag, string tooltip)
+        => new()
+        {
+            Tag = tag,
+            Content = glyph,
+            ToolTip = tooltip,
+            Width = 32,
+            Height = 30,
+            Margin = new Thickness(0, 0, 4, 0),
+            Foreground = AlarmHistoryPrimaryText,
+            Background = new SolidColorBrush(Color.FromRgb(0x30, 0x30, 0x30)),
+            BorderThickness = new Thickness(0)
+        };
+
+    /// <summary>报警列表单行的数据（与显示配置分离，运行端只需组装数据）</summary>
+    public sealed record AlarmRowData(
+        string TimeText, string Message, int Priority,
+        string? Category, AlarmHistoryStateKind State, string StateText, string? Operator);
+
+    /// <summary>
+    /// 报警列表的列与交互配置（由 <c>AlarmDisplayWidget</c> 的属性计算，设计模式与运行端共用）。
+    /// </summary>
+    /// <remarks>
+    /// 列宽语义、斑马纹、状态语义色与「历史报警」表完全同源——两张表并排时看起来是同一个控件族，
+    /// 这也是把列定义收敛到一处的原因（此前报警列表只有写死的"时间80/消息/优先级50"）。
+    /// </remarks>
+    public sealed record AlarmListLayout(
+        bool ShowTime, bool ShowPriority, bool ShowCategory, bool ShowState, bool ShowOperator,
+        double TimeWidth, double PriorityWidth, double CategoryWidth, double StateWidth, double OperatorWidth,
+        bool HighlightUnacked)
+    {
+        /// <summary>旧版布局：时间 80 / 消息 / 优先级 50（保留给老签名重载与既有调用方）</summary>
+        public static AlarmListLayout Legacy { get; } = new(
+            true, true, false, false, false, 80, 50, 90, 120, 90, false);
+
+        /// <summary>按可见列构建网格；隐藏列宽 0 且不加子元素（避免子元素溢出到相邻列）。</summary>
+        public Grid CreateColumns()
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AlarmHistoryAccentWidth) });
+            grid.ColumnDefinitions.Add(Column(ShowTime, TimeWidth));
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 消息
+            grid.ColumnDefinitions.Add(Column(ShowPriority, PriorityWidth));
+            grid.ColumnDefinitions.Add(Column(ShowCategory, CategoryWidth));
+            grid.ColumnDefinitions.Add(Column(ShowState, StateWidth));
+            grid.ColumnDefinitions.Add(Column(ShowOperator, OperatorWidth));
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 行内按钮
+            return grid;
+
+            static ColumnDefinition Column(bool visible, double width)
+                => new() { Width = visible ? new GridLength(Math.Max(width, 20)) : new GridLength(0) };
+        }
+    }
+
+    /// <summary>把控件属性折算成列/交互配置（设计模式与运行端共用一份口径）。</summary>
+    public static AlarmListLayout ResolveAlarmLayout(AlarmDisplayWidget w) => new(
+        w.ShowTimeColumn, w.ShowPriorityColumn, w.ShowCategoryColumn, w.ShowStateColumn, w.ShowOperatorColumn,
+        w.TimeColumnWidth, w.PriorityColumnWidth, w.CategoryColumnWidth, w.StateColumnWidth, w.OperatorColumnWidth,
+        w.BlinkUnacked);
+
+    /// <summary>
+    /// 构建单条报警行（列配置驱动；设计模式与运行时共用，保证"所见即所得"）。
+    /// </summary>
+    /// <param name="ackAction">不为 null 时在行末追加「确认」按钮</param>
+    /// <param name="jumpAction">不为 null 时在行末追加「跳转」按钮</param>
+    /// <param name="displayColor">报警项自定义显示颜色（null=按优先级四档着色；已确认行灰显优先）</param>
+    /// <param name="ackText">行内确认按钮文案（调用方本地化）</param>
+    /// <param name="jumpText">行内跳转按钮文案（调用方本地化）</param>
+    public static FrameworkElement BuildAlarmRow(AlarmRowData data, AlarmListLayout layout, double fontSize,
+        bool isAcked = false, Action? ackAction = null, Action? jumpAction = null, ColorArgb? displayColor = null,
+        string ackText = "确认", string jumpText = "跳转")
+    {
+        // 状态驱动的配色：已确认降饱和（与历史报警同规则）
+        var stateBrush = data.State switch
+        {
+            AlarmHistoryStateKind.Acked => AlarmHistoryAckedState,
+            AlarmHistoryStateKind.Cleared => AlarmHistoryClearedState,
+            _ => AlarmHistoryActiveState,
+        };
+        var accentBrush = displayColor.HasValue
+            ? new SolidColorBrush(ToMediaColor(displayColor.Value))
+            : PriorityBrush(data.Priority);
+        var rowBrush = isAcked
+            ? AlarmHistorySecondaryText
+            : displayColor.HasValue ? new SolidColorBrush(ToMediaColor(displayColor.Value)) : PriorityBrush(data.Priority);
+        var timeBrush = isAcked ? AlarmHistorySecondaryText : AlarmHistoryPrimaryText;
+
+        var grid = layout.CreateColumns();
+        grid.Margin = new Thickness(0, 0, 4, 0);
+        grid.Tag = "AlarmRow";
+
+        var accent = new Border { Background = accentBrush, VerticalAlignment = VerticalAlignment.Stretch };
+        Grid.SetColumn(accent, 0);
+        grid.Children.Add(accent);
+
+        if (layout.ShowTime)
+            grid.Children.Add(AlarmCell(data.TimeText, 1, fontSize, timeBrush, TextAlignment.Left));
+        grid.Children.Add(AlarmCell(data.Message, 2, fontSize, rowBrush, TextAlignment.Left, tag: "AlarmRowMessage"));
+        if (layout.ShowPriority)
+            grid.Children.Add(AlarmCell(data.Priority.ToString(), 3, fontSize, rowBrush, TextAlignment.Right));
+        if (layout.ShowCategory)
+            grid.Children.Add(AlarmCell(data.Category ?? "", 4, fontSize, AlarmHistorySecondaryText, TextAlignment.Left));
+        if (layout.ShowState)
+            grid.Children.Add(AlarmCell(data.StateText, 5, fontSize, stateBrush, TextAlignment.Left));
+        if (layout.ShowOperator)
+            grid.Children.Add(AlarmCell(data.Operator ?? "", 6, fontSize, AlarmHistorySecondaryText, TextAlignment.Left));
+
+        if (ackAction != null || jumpAction != null)
+        {
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (jumpAction != null)
+                actions.Children.Add(RowActionButton(jumpText, fontSize, jumpAction));
+            if (ackAction != null)
+                actions.Children.Add(RowActionButton(ackText, fontSize, ackAction));
+
+            Grid.SetColumn(actions, 7);
+            grid.Children.Add(actions);
+        }
+
+        return grid;
+    }
+
+    /// <summary>行内动作按钮：命中区 ≥28px（触屏可点，旧版 6px 内边距太难点中）。</summary>
+    private static System.Windows.Controls.Button RowActionButton(string text, double fontSize, Action action)
+    {
+        var button = new System.Windows.Controls.Button
+        {
+            Content = text,
+            FontSize = Math.Max(fontSize - 2, 10),
+            Height = 28,
+            MinWidth = 52,
+            Padding = new Thickness(10, 0, 10, 0),
+            Margin = new Thickness(4, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    private static TextBlock AlarmCell(string text, int column, double fontSize, Brush foreground,
+        TextAlignment align, string? tag = null)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = fontSize,
+            Foreground = foreground,
+            TextAlignment = align,
+            Margin = new Thickness(6, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Tag = tag,
+        };
+        if (align == TextAlignment.Right) tb.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(tb, column);
+        return tb;
+    }
+
+    /// <summary>
+    /// 构建单条报警列式行（旧签名：时间 / 消息 / 优先级 + 可选确认按钮）。
+    /// </summary>
+    /// <remarks>保留给既有调用方与单测；内部走列配置驱动的新实现，保证两条路径的行结构一致。</remarks>
+    public static FrameworkElement BuildAlarmRow(string time, string message, int priority, double fontSize,
+        bool isAcked = false, Action? ackAction = null, ColorArgb? displayColor = null)
+        => BuildAlarmRow(
+            new AlarmRowData(time, message, priority, null,
+                isAcked ? AlarmHistoryStateKind.Acked : AlarmHistoryStateKind.Active,
+                isAcked ? "已确认" : "活动", null),
+            AlarmListLayout.Legacy, fontSize, isAcked, ackAction, null, displayColor);
+
+    /// <summary>
+    /// 报警列表——表头（列标题 + 未确认计数 + 批量确认按钮）+ ListBox + 空态。
+    /// </summary>
+    /// <remarks>
+    /// 运行端按 Tag 定位：<c>AlarmList</c>（列表）/ <c>AlarmEmpty</c>（空态）/ <c>AlarmCount</c>（计数）/
+    /// <c>AlarmAckAll</c>（全部确认）/ <c>AlarmAckSelected</c>（确认选中）。
+    /// </remarks>
+    internal FrameworkElement RenderAlarmDisplay(AlarmDisplayWidget w, bool designMode)
+    {
+        var layout = ResolveAlarmLayout(w);
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                        // 工具条
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                        // 表头
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });  // 列表
+
+        // 工具条：未确认计数 + 批量确认按钮。
+        // **独立一行**而不是浮在表头上：实测（运行端截图）浮层会与「状态」列标题重叠——
+        // 计数文本长度随数据变化，浮层方案必然在某个宽度下撞车。
+        var toolbarHost = new Border
+        {
+            Tag = "AlarmToolbar",
+            Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x50, 0x50, 0x50)),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(6, 2, 6, 2),
+            Visibility = w.ShowBulkAckButtons || w.ShowHeader ? Visibility.Visible : Visibility.Collapsed,
+        };
+        var toolbarRow = new DockPanel { LastChildFill = false };
+        toolbarRow.Children.Add(new TextBlock
+        {
+            Tag = "AlarmCount",
+            Text = designMode ? $"{T("@lang:alarm_unacked")} 2 / {T("@lang:alarm_total")} 3" : "",
+            FontSize = w.FontSize,
+            Foreground = AlarmHistorySecondaryText,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var toolbarButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        DockPanel.SetDock(toolbarButtons, Dock.Right);
+        if (w.ShowBulkAckButtons)
+        {
+            toolbarButtons.Children.Add(HeaderActionButton(T("@lang:alarm_ack_selected"), "AlarmAckSelected", w, primary: false));
+            toolbarButtons.Children.Add(HeaderActionButton(T("@lang:alarm_ack_all"), "AlarmAckAll", w, primary: true));
+        }
+        toolbarRow.Children.Add(toolbarButtons);
+        toolbarHost.Child = toolbarRow;
+        Grid.SetRow(toolbarHost, 0);
+        grid.Children.Add(toolbarHost);
+
+        // 表头：仅列标题（与数据行列宽严格对齐，且与「历史报警」表同宽）
+        var headerColumns = layout.CreateColumns();
+        if (layout.ShowTime)
+            headerColumns.Children.Add(AlarmHeaderCell(T("@lang:alarm_time"), 1, w));
+        headerColumns.Children.Add(AlarmHeaderCell(T("@lang:alarm_message"), 2, w));
+        if (layout.ShowPriority)
+            headerColumns.Children.Add(AlarmHeaderCell(T("@lang:alarm_priority"), 3, w, TextAlignment.Right));
+        if (layout.ShowCategory)
+            headerColumns.Children.Add(AlarmHeaderCell(T("@lang:alarm_category"), 4, w));
+        if (layout.ShowState)
+            headerColumns.Children.Add(AlarmHeaderCell(T("@lang:alarm_state"), 5, w));
+        if (layout.ShowOperator)
+            headerColumns.Children.Add(AlarmHeaderCell(T("@lang:alarm_operator"), 6, w));
+
+        var headerPanel = new Grid();
+        headerPanel.Children.Add(headerColumns);
+
+        var header = new Border
+        {
+            Tag = "AlarmHeader",
             Background = new SolidColorBrush(Color.FromArgb(200, 40, 40, 40)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(80, 80, 80)),
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(4, 2, 4, 2),
-            Visibility = w.ShowHeader ? Visibility.Visible : Visibility.Collapsed
+            Padding = new Thickness(0, 2, 0, 2),
+            Visibility = w.ShowHeader ? Visibility.Visible : Visibility.Collapsed,
+            Child = headerPanel,
         };
-        var headerPanel = new DockPanel();
-        headerPanel.Children.Add(new TextBlock { Text = T("@lang:alarm_time"), Foreground = Brushes.LightGray, Width = 80, FontSize = w.FontSize });
-        headerPanel.Children.Add(new TextBlock { Text = T("@lang:alarm_message"), Foreground = Brushes.LightGray, FontSize = w.FontSize });
-        headerPanel.Children.Add(new TextBlock { Text = T("@lang:alarm_priority"), Foreground = Brushes.LightGray, Width = 50, FontSize = w.FontSize,
-            HorizontalAlignment = HorizontalAlignment.Right });
-        header.Child = headerPanel;
-        Grid.SetRow(header, 0);
+        Grid.SetRow(header, 1);
         grid.Children.Add(header);
 
-        // 报警列表：透明底继承外层 Grid 的 BackgroundColor（原硬编码 Brushes.Black 会盖住背景）
+        // 列表区：ListBox + 空态提示叠放
+        var listHost = new Grid();
         var listBox = new System.Windows.Controls.ListBox
         {
-            Background = Brushes.Transparent,
+            Background = Brushes.Transparent,   // 透明底继承外层 BackgroundColor
             BorderThickness = new Thickness(0),
-            Tag = "AlarmList"
+            Tag = "AlarmList",
+            AlternationCount = 2,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
-        Grid.SetRow(listBox, 1);
-        grid.Children.Add(listBox);
+        var itemStyle = new Style(typeof(System.Windows.Controls.ListBoxItem));
+        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        itemStyle.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+        if (w.RowHeight > 0)
+            itemStyle.Setters.Add(new Setter(FrameworkElement.HeightProperty, w.RowHeight));
+        var alternate = new Trigger { Property = ItemsControl.AlternationIndexProperty, Value = 1 };
+        alternate.Setters.Add(new Setter(Control.BackgroundProperty, AlarmHistoryZebraBackground));
+        itemStyle.Triggers.Add(alternate);
+        listBox.ItemContainerStyle = itemStyle;
+        listHost.Children.Add(listBox);
+
+        listHost.Children.Add(new TextBlock
+        {
+            Tag = "AlarmEmpty",
+            Text = T("@lang:alarm_empty"),
+            FontSize = w.FontSize,
+            Foreground = AlarmHistorySecondaryText,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        });
+        Grid.SetRow(listHost, 2);
+        grid.Children.Add(listHost);
 
         // 设计模式：填充示例数据（与运行时 BuildAlarmRow 共用，保证列式结构一致）
         if (designMode)
         {
-            listBox.Items.Add(BuildAlarmRow("14:30:00", T("@lang:alarm_demo_1"), 5, w.FontSize));
-            listBox.Items.Add(BuildAlarmRow("14:31:00", T("@lang:alarm_demo_2"), 3, w.FontSize));
-            listBox.Items.Add(BuildAlarmRow("14:32:00", T("@lang:alarm_demo_3"), 1, w.FontSize));
+            var now = DateTime.Now;
+            listBox.Items.Add(BuildAlarmRow(
+                new AlarmRowData(AlarmTimeText.Format(now, w.TimeFormat), T("@lang:alarm_demo_1"), 5, "温度",
+                    AlarmHistoryStateKind.Active, T("@lang:history_state_active"), null),
+                layout, w.FontSize, displayColor: null));
+            listBox.Items.Add(BuildAlarmRow(
+                new AlarmRowData(AlarmTimeText.Format(now, w.TimeFormat), T("@lang:alarm_demo_2"), 3, "压力",
+                    AlarmHistoryStateKind.Cleared, T("@lang:history_state_cleared"), null),
+                layout, w.FontSize));
+            listBox.Items.Add(BuildAlarmRow(
+                new AlarmRowData(AlarmTimeText.Format(now, w.TimeFormat), T("@lang:alarm_demo_3"), 1, "通讯",
+                    AlarmHistoryStateKind.Acked, T("@lang:history_state_acked"), "admin"),
+                layout, w.FontSize, isAcked: true));
         }
 
         return SafeDesign(grid, designMode);
     }
 
-    /// <summary>状态图片——根据值切换图片源</summary>
+    private TextBlock AlarmHeaderCell(string text, int column, AlarmDisplayWidget w, TextAlignment align = TextAlignment.Left)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = w.FontSize,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AlarmHistorySecondaryText,
+            TextAlignment = align,
+            Margin = new Thickness(6, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        if (align == TextAlignment.Right) tb.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(tb, column);
+        return tb;
+    }
+
+    private static System.Windows.Controls.Button HeaderActionButton(string text, string tag, AlarmDisplayWidget w, bool primary)
+    {
+        var button = new System.Windows.Controls.Button
+        {
+            Tag = tag,
+            Content = text,
+            FontSize = Math.Max(w.FontSize - 1, 10),
+            Height = 26,
+            MinWidth = 76,
+            Padding = new Thickness(8, 0, 8, 0),
+            Margin = new Thickness(4, 0, 0, 0),
+            BorderThickness = primary ? new Thickness(0) : new Thickness(1),
+            Foreground = primary ? Brushes.White : AlarmHistoryPrimaryText,
+            Background = primary
+                ? new SolidColorBrush(Color.FromRgb(0x21, 0x96, 0xF3))
+                : new SolidColorBrush(Color.FromRgb(0x30, 0x30, 0x30)),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        return button;
+    }
+
+    /// <summary>状态图片——根据值切换图片源；Icon 模式与 Image 控件保持一致（此时不看状态映射）</summary>
     internal FrameworkElement RenderStateImage(StateImageWidget w)
     {
+        // 状态图片继承 Image，属性面板同样可切到「字体图标」模式：复用同一图标渲染路径
+        if (w.SourceType == ImageSourceType.Icon)
+        {
+            var icon = RenderIconElement(w);
+            if (icon != null) return icon;
+        }
+
         var img = new System.Windows.Controls.Image { Stretch = StretchMap(w.Stretch) };
         if (w.States.Count > 0)
         {
@@ -1783,56 +2837,16 @@ public sealed class ScreenRenderer : IScreenRenderer
         }, designMode);
     }
 
-    /// <summary>饼图——Path 多段弧形扇区</summary>
-    internal FrameworkElement RenderPieChart(PieChartWidget w)
-    {
-        if (w.Slices.Count == 0)
-            return new Border { Background = Brushes.WhiteSmoke, Child = new TextBlock { Text = T("@lang:pie_chart"), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center } };
-
-        var colors = new[] {
-            new ColorArgb(255, 33, 150, 243), new ColorArgb(255, 255, 152, 0), new ColorArgb(255, 76, 175, 80),
-            new ColorArgb(255, 244, 67, 54), new ColorArgb(255, 156, 39, 176), new ColorArgb(255, 0, 188, 212),
-            new ColorArgb(255, 255, 235, 59), new ColorArgb(255, 121, 85, 72) };
-        var cx = w.Width / 2;
-        var cy = w.Height / 2;
-        var r = Math.Min(cx, cy) - 4;
-
-        var panel = new Grid();
-        double angle = 0;
-        for (int i = 0; i < w.Slices.Count; i++)
-        {
-            double sweep = 360.0 / w.Slices.Count; // 均分
-            var path = CreateArcSegment(cx, cy, r, angle, sweep);
-            path.Fill = new SolidColorBrush(ToMediaColor(colors[i % colors.Length]));
-            path.Stroke = Brushes.White;
-            path.StrokeThickness = 1;
-            panel.Children.Add(path);
-            angle += sweep;
-        }
-
-        return new Viewbox { Child = panel };
-    }
-
-    private static Path CreateArcSegment(double cx, double cy, double r, double startAngle, double sweep)
-    {
-        var startRad = startAngle * Math.PI / 180;
-        var sweepRad = sweep * Math.PI / 180;
-
-        var x1 = cx + r * Math.Cos(startRad);
-        var y1 = cy + r * Math.Sin(startRad);
-        var x2 = cx + r * Math.Cos(startRad + sweepRad);
-        var y2 = cy + r * Math.Sin(startRad + sweepRad);
-
-        var isLarge = sweep > 180;
-
-        var fig = new PathFigure { StartPoint = new Point(x1, y1), IsClosed = true };
-        fig.Segments.Add(new LineSegment(new Point(cx, cy), true));
-        fig.Segments.Add(new ArcSegment(new Point(x2, y2), new Size(r, r), 0, isLarge, SweepDirection.Clockwise, true));
-
-        var geom = new PathGeometry();
-        geom.Figures.Add(fig);
-        return new Path { Data = geom };
-    }
+    /// <summary>
+    /// 饼图——纯 WPF 自绘（装配见 <see cref="PieChart"/>）。
+    /// </summary>
+    /// <remarks>
+    /// 原实现把扇区**等分**、完全不读变量值（数值大小毫无体现），且用 Viewbox 缩放固定尺寸的几何，
+    /// 重画时尺寸与模型对不上；改为按实时值算占比的自绘实现（扇区/标注/图例都在
+    /// <see cref="PiePlot"/> 的 <c>OnRender</c> 里，天然可被截图与预览捕获）。
+    /// </remarks>
+    internal FrameworkElement RenderPieChart(PieChartWidget w, bool designMode = false)
+        => PieChart.Create(w, designMode);
 
     /// <summary>事件列表——ListBox 事件日志</summary>
     /// <summary>事件级别 → 前景刷子映射（设计模式与运行时共用）</summary>
@@ -1911,42 +2925,15 @@ public sealed class ScreenRenderer : IScreenRenderer
         return listBox;
     }
 
-    /// <summary>历史趋势——LiveCharts2 时间轴 + 游标读数</summary>
-    internal FrameworkElement RenderHistoricalTrend(HistoricalTrendWidget w)
-    {
-        var chart = new LiveChartsCore.SkiaSharpView.WPF.CartesianChart
-        {
-            Series = new LiveChartsCore.ISeries[w.TagNames.Count],
-            XAxes = new[]
-            {
-                new LiveChartsCore.SkiaSharpView.Axis
-                {
-                    Labeler = val => new DateTime((long)val).ToString("MM-dd HH:mm"),
-                    MinLimit = w.From.Ticks,
-                    MaxLimit = w.To.Ticks,
-                    Name = "时间"
-                }
-            },
-            YAxes = new[]
-            {
-                new LiveChartsCore.SkiaSharpView.Axis
-                {
-                    Name = "值",
-                    MinLimit = w.AutoScale ? null : 0,
-                    MaxLimit = w.AutoScale ? null : 100
-                }
-            },
-            TooltipPosition = LiveChartsCore.Measure.TooltipPosition.Top
-        };
-
-        return new Border
-        {
-            Background = Brushes.White,
-            BorderBrush = Brushes.LightGray,
-            BorderThickness = new Thickness(1),
-            Child = chart
-        };
-    }
+    /// <summary>
+    /// 历史趋势——纯 WPF 自绘（装配见 <see cref="HistoryChart"/>）。
+    /// </summary>
+    /// <remarks>
+    /// 原实现用 LiveCharts2 只搭了个空坐标轴（Series 全是 null），既画不出历史曲线，也在任何
+    /// <c>RenderTargetBitmap</c> 截图/预览里不可见（见 <see cref="TrendPlot"/> 的说明）。
+    /// </remarks>
+    internal FrameworkElement RenderHistoricalTrend(HistoricalTrendWidget w, bool designMode = false)
+        => HistoryChart.Create(w, designMode);
 
     // ─── 表格控件 ───
 
@@ -2349,19 +3336,51 @@ public sealed class ScreenRenderer : IScreenRenderer
         };
     }
 
-    /// <summary>按格式化后的文本重绘 LED 七段数码管（清空面板并重建）。运行时由 TagCache 驱动调用。</summary>
+    /// <summary>
+    /// 按格式化后的文本更新 LED 七段数码管。运行时由 TagCache 驱动调用。
+    /// 逐位复用：位数不变时只重画内容确实变化的位，全都没变则直接返回——
+    /// 原先每个刷新周期都清空全部子元素重建，白耗 CPU 与 GC。
+    /// </summary>
     public static void PopulateLedPanel(StackPanel panel, string text, double segmentRatio, Brush onBrush, Brush offBrush)
     {
+        if (text.Length == panel.Children.Count)
+        {
+            bool anyChanged = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!string.Equals(GetLedCellChar(panel.Children[i]), text[i].ToString(), StringComparison.Ordinal))
+                {
+                    anyChanged = true;
+                    break;
+                }
+            }
+            if (!anyChanged) return;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (string.Equals(GetLedCellChar(panel.Children[i]), text[i].ToString(), StringComparison.Ordinal))
+                    continue; // 该位没变，保留原视觉元素
+                panel.Children[i] = CreateLedCell(text[i], segmentRatio, onBrush, offBrush);
+            }
+            return;
+        }
+
         panel.Children.Clear();
         foreach (var ch in text)
-        {
-            if (ch == '.')
-            {
-                panel.Children.Add(DrawLedSegment(false, false, onBrush, offBrush)); // 小数点占位
-                continue;
-            }
-            panel.Children.Add(DrawLedDigit(ch, segmentRatio, onBrush, offBrush));
-        }
+            panel.Children.Add(CreateLedCell(ch, segmentRatio, onBrush, offBrush));
+    }
+
+    /// <summary>读取某个 LED 位上记录的字符（未标记则返回 null）</summary>
+    private static string? GetLedCellChar(UIElement element) => (element as FrameworkElement)?.Tag as string;
+
+    /// <summary>创建一个 LED 位（数字或小数点占位），并记录其字符供逐位复用判断</summary>
+    private static FrameworkElement CreateLedCell(char ch, double segmentRatio, Brush onBrush, Brush offBrush)
+    {
+        var cell = ch == '.'
+            ? DrawLedSegment(false, false, onBrush, offBrush) // 小数点占位
+            : DrawLedDigit(ch, segmentRatio, onBrush, offBrush);
+        cell.Tag = ch.ToString();
+        return cell;
     }
 
     public static string FormatLedText(double value, int digits, int decimals)
@@ -2492,183 +3511,556 @@ public sealed class ScreenRenderer : IScreenRenderer
 
     // ─── 工业设备类渲染 ───
 
-    /// <summary>管道——横/竖管道 + 流动动画（运行时绑定变量控制）。</summary>
-    internal FrameworkElement RenderPipe(PipeWidget w, bool designMode)
-    {
-        var thickness = w.PipeThickness > 0 ? w.PipeThickness : Math.Min(w.Width, w.Height) * 0.4;
-        var grid = new Grid();
-
-        var pipe = new Border
-        {
-            Background = new SolidColorBrush(ToMediaColor(w.PipeColor)),
-            CornerRadius = new CornerRadius(thickness / 2),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Margin = w.Direction == PipeDirection.Horizontal
-                ? new Thickness(0, (w.Height - thickness) / 2, 0, (w.Height - thickness) / 2)
-                : new Thickness((w.Width - thickness) / 2, 0, (w.Width - thickness) / 2, 0)
-        };
-        grid.Children.Add(pipe);
-
-        // 流动指示（设计态静态显示箭头/圆点，运行时由 TagCache 驱动动画）
-        if (w.Flowing)
-        {
-            var flow = new Border
-            {
-                Background = new SolidColorBrush(ToMediaColor(w.FlowColor)),
-                CornerRadius = new CornerRadius(thickness / 2),
-                Margin = pipe.Margin,
-                Opacity = 0.7,
-                Tag = "PipeFlow"
-            };
-            grid.Children.Add(flow);
-        }
-
-        return SafeDesign(grid, designMode);
-    }
-
-    /// <summary>阀门——开/关状态（圆阀体 + 可旋转手柄）。</summary>
-    internal FrameworkElement RenderValve(ValveWidget w, bool designMode)
-    {
-        var size = Math.Min(w.Width, w.Height);
-        var grid = new Grid();
-
-        // 阀体（菱形/圆）
-        var body = new Ellipse
-        {
-            Fill = new SolidColorBrush(ToMediaColor(w.BodyColor)),
-            Stroke = new SolidColorBrush(ToMediaColor(w.HandleColor)),
-            StrokeThickness = 3,
-            Width = size * 0.6,
-            Height = size * 0.6,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        grid.Children.Add(body);
-
-        // 状态指示环
-        var stateColor = w.IsOpen ? ToMediaColor(w.OpenColor) : ToMediaColor(w.ClosedColor);
-        grid.Children.Add(new Ellipse
-        {
-            Stroke = new SolidColorBrush(stateColor),
-            StrokeThickness = 4,
-            Width = size * 0.75,
-            Height = size * 0.75,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Tag = "ValveStateRing"
-        });
-
-        // 手柄（水平横杆，关闭时竖置表示）
-        var handle = new Border
-        {
-            Background = new SolidColorBrush(ToMediaColor(w.HandleColor)),
-            Width = size * 0.5,
-            Height = size * 0.12,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new CornerRadius(size * 0.06),
-            RenderTransform = new RotateTransform(w.IsOpen ? 0 : 90),
-            Tag = "ValveHandle"
-        };
-        grid.Children.Add(handle);
-
-        return SafeDesign(grid, designMode);
-    }
-
-    /// <summary>鼓风机——圆形机体 + 扇叶旋转动画（运行时绑定变量启停）。</summary>
+    /// <summary>鼓风机——蜗壳（三层同心圈）+ 切向出口（可换向）+ 机座 + 叶轮旋转动画。</summary>
     internal FrameworkElement RenderBlower(BlowerWidget w, bool designMode)
     {
-        var size = Math.Min(w.Width, w.Height);
-        var grid = new Grid();
+        var width = Math.Max(w.Width, 40);
+        var height = Math.Max(w.Height, 40);
+        // 有文字时给底部留位（否则机座与文字同色叠加，文字等于看不见）
+        var m = Math.Min(width, height) * (w.ShowText && !string.IsNullOrEmpty(w.Text) ? 0.86 : 1.0);
+        var cx = width / 2;
+        var cy = m / 2;
 
-        // 机体外环
-        grid.Children.Add(new Ellipse
+        var bodyBrush = new SolidColorBrush(ToMediaColor(w.BodyColor));
+        var metalBrush = new SolidColorBrush(ToMediaColor(w.BladeColor));
+        var innerBrush = new SolidColorBrush(Color.FromArgb(255, 245, 245, 245));
+
+        var canvas = new Canvas { Width = width, Height = height };
+        var ductW = m * 0.29;                            // 出口管宽
+        var ductLen = m * 0.49;
+
+        // 出口管 + 法兰（切向出口：位于中心偏一侧，与参考库一致）
+        var (duct, flange) = w.OutletDirection switch
         {
-            Fill = new SolidColorBrush(ToMediaColor(w.BodyColor)),
-            Width = size,
-            Height = size,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+            OutletDirection.Down => (
+                new Rect(cx + m * 0.06, cy, ductW, ductLen),
+                new Rect(cx + m * 0.06 - m * 0.02, cy + ductLen - m * 0.04, ductW + m * 0.05, m * 0.03)),
+            OutletDirection.Left => (
+                new Rect(cx - ductLen, cy - m * 0.35, ductLen, ductW),
+                new Rect(cx - ductLen - m * 0.02, cy - m * 0.35 - m * 0.02, m * 0.03, ductW + m * 0.05)),
+            OutletDirection.Right => (
+                new Rect(cx, cy - m * 0.35, ductLen, ductW),
+                new Rect(cx + ductLen - m * 0.01, cy - m * 0.35 - m * 0.02, m * 0.03, ductW + m * 0.05)),
+            _ => (
+                new Rect(cx + m * 0.06, cy - ductLen, ductW, ductLen),
+                new Rect(cx + m * 0.06 - m * 0.02, cy - ductLen - m * 0.01, ductW + m * 0.05, m * 0.03)),
+        };
+        canvas.Children.Add(new Rectangle { Width = duct.Width, Height = duct.Height, Fill = metalBrush, RadiusX = m * 0.01, RadiusY = m * 0.01 });
+        Canvas.SetLeft(canvas.Children[^1], duct.X);
+        Canvas.SetTop(canvas.Children[^1], duct.Y);
+        canvas.Children.Add(new Rectangle { Width = flange.Width, Height = flange.Height, Fill = metalBrush });
+        Canvas.SetLeft(canvas.Children[^1], flange.X);
+        Canvas.SetTop(canvas.Children[^1], flange.Y);
 
-        // 扇叶
+        // 机座（出口朝下时省略，与参考库一致：下方被出口管占用）
+        if (w.OutletDirection != OutletDirection.Down)
+        {
+            var stand = new Rectangle { Width = m * 0.5, Height = m * 0.49, Fill = metalBrush, RadiusX = m * 0.02, RadiusY = m * 0.02 };
+            Canvas.SetLeft(stand, cx - m * 0.25);
+            Canvas.SetTop(stand, cy);
+            canvas.Children.Add(stand);
+
+            var baseBar = new Rectangle { Width = m * 0.6, Height = m * 0.03, Fill = metalBrush };
+            Canvas.SetLeft(baseBar, cx - m * 0.3);
+            Canvas.SetTop(baseBar, cy + m * 0.46);
+            canvas.Children.Add(baseBar);
+        }
+
+        // 蜗壳：外圈（机体色）→ 中间圈（金属色描边）→ 内圈（浅色）
+        foreach (var (d, fill, stroke) in new[]
+        {
+            (m * 0.70, bodyBrush, (Brush)metalBrush),
+            (m * 0.56, innerBrush, metalBrush),
+            (m * 0.42, bodyBrush, metalBrush),
+        })
+        {
+            var ring = new Ellipse { Width = d, Height = d, Fill = fill, Stroke = stroke, StrokeThickness = Math.Max(1, m * 0.012) };
+            Canvas.SetLeft(ring, cx - d / 2);
+            Canvas.SetTop(ring, cy - d / 2);
+            canvas.Children.Add(ring);
+        }
+
+        // 叶轮（绕轮毂均布，运行时整体旋转）
+        var panelD = m * 0.38;
+        var bladeW = panelD * 0.26;
+        var bladeH = panelD * 0.46;
         var bladePanel = new Canvas
         {
-            Width = size * 0.7,
-            Height = size * 0.7,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
+            Width = panelD,
+            Height = panelD,
+            RenderTransform = new RotateTransform(0, panelD / 2, panelD / 2),
             Tag = "BlowerBlades"
         };
-        var bladeBrush = new SolidColorBrush(ToMediaColor(w.BladeColor));
+        var bladeBrush = metalBrush;
         var count = Math.Max(2, w.BladeCount);
         for (int i = 0; i < count; i++)
         {
-            var angle = 360.0 * i / count;
             var blade = new Ellipse
             {
+                Width = bladeW,
+                Height = bladeH,
                 Fill = bladeBrush,
-                Width = size * 0.18,
-                Height = size * 0.3,
-                RenderTransform = new RotateTransform(angle, size * 0.18, size * 0.15)
+                RenderTransform = new RotateTransform(360.0 * i / count, bladeW / 2, bladeH)
             };
-            Canvas.SetLeft(blade, size * 0.26);
-            Canvas.SetTop(blade, size * 0.2);
+            Canvas.SetLeft(blade, panelD / 2 - bladeW / 2);
+            Canvas.SetTop(blade, panelD / 2 - bladeH);
             bladePanel.Children.Add(blade);
         }
-        grid.Children.Add(bladePanel);
+        Canvas.SetLeft(bladePanel, cx - panelD / 2);
+        Canvas.SetTop(bladePanel, cy - panelD / 2);
+        canvas.Children.Add(bladePanel);
 
-        // 中心轴
-        grid.Children.Add(new Ellipse
+        // 轮毂
+        var hub = new Ellipse { Width = m * 0.16, Height = m * 0.16, Fill = innerBrush, Stroke = metalBrush, StrokeThickness = Math.Max(1, m * 0.01) };
+        Canvas.SetLeft(hub, cx - m * 0.08);
+        Canvas.SetTop(hub, cy - m * 0.08);
+        canvas.Children.Add(hub);
+
+        var root = new Grid();
+        root.Children.Add(canvas);
+
+        if (w.ShowText && !string.IsNullOrEmpty(w.Text))
         {
-            Fill = bladeBrush,
-            Width = size * 0.15,
-            Height = size * 0.15,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+            root.Children.Add(new TextBlock
+            {
+                Text = w.Text,
+                Foreground = metalBrush,
+                FontSize = Math.Max(10, m * 0.1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false,
+                Tag = "BlowerText"
+            });
+        }
 
-        return SafeDesign(grid, designMode);
+        return SafeDesign(root, designMode);
     }
 
-    /// <summary>传送带——皮带 + 滚轮，运行时绑定变量控制运动。</summary>
+    /// <summary>
+    /// 传送带——皮带环（内外双轮廓 + 半透明带面）+ 端部轮（空心圈 + 粗斜十字）+ 沿环路滚动的带筋。
+    /// 观感对齐 HslControls 传送带：带是"有厚度的环"，静止只见双轮廓，运行时带筋沿整条环路滚动。
+    /// </summary>
     internal FrameworkElement RenderConveyor(ConveyorWidget w, bool designMode)
     {
-        var grid = new Grid();
-        var beltColor = new SolidColorBrush(ToMediaColor(w.BeltColor));
-        var rollerColor = new SolidColorBrush(ToMediaColor(w.RollerColor));
+        var width = Math.Max(w.Width, 40);
+        var height = Math.Max(w.Height, 24);
 
-        // 皮带（上下两条平行线框）
-        grid.Children.Add(new Border
+        var beltColor = ToMediaColor(w.BeltColor);
+        var beltBrush = new SolidColorBrush(beltColor);
+        var bandBrush = new SolidColorBrush(Color.FromArgb(120, beltColor.R, beltColor.G, beltColor.B));
+        var markBrush = new SolidColorBrush(ToMediaColor(w.RollerColor));
+
+        const double BandRatio = 0.22;                        // 带厚 = 0.22 × 轮半径（薄带，接近参考库观感）
+        var margin = Math.Max(2, height * 0.06);
+        var wheelR = Math.Max(4, (height / 2 - margin) / (1 + BandRatio));
+        var bandT = wheelR * BandRatio;
+        var rimR = wheelR + bandT;                            // 带外缘半径
+        var outline = Math.Max(1.2, wheelR * 0.085);
+
+        // 两端轮心：水平同高；上/下坡对角布置后整体按坡向旋转
+        // 端距按"带外缘"留边（rimR），否则带环会溢出控件边界被裁
+        Point a, b;
+        switch (w.Style)
         {
-            BorderBrush = beltColor,
-            BorderThickness = new Thickness(0, 6, 0, 6),
-            Height = w.Height * 0.6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(w.Width * 0.08, 0, w.Width * 0.08, 0),
+            case ConveyorStyle.Upslope:
+                a = new Point(margin + rimR, height - margin - rimR);
+                b = new Point(width - margin - rimR, margin + rimR);
+                break;
+            case ConveyorStyle.Downslope:
+                a = new Point(margin + rimR, margin + rimR);
+                b = new Point(width - margin - rimR, height - margin - rimR);
+                break;
+            default:
+                a = new Point(margin + rimR, height / 2);
+                b = new Point(width - margin - rimR, height / 2);
+                break;
+        }
+
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var len = Math.Max(1, Math.Sqrt(dx * dx + dy * dy));
+        var angle = Math.Atan2(dy, dx) * 180 / Math.PI;
+
+        // 局部坐标：长度 = 轮心距 + 两个带外缘半径，高度 = 带外缘直径
+        var groupW = len + rimR * 2;
+        var groupH = rimR * 2;
+        var cy = groupH / 2;
+        var cxL = rimR;                       // 左轮心（内/外轮廓与轮共用，保证带厚在端部也均匀）
+        var cxR = groupW - rimR;              // 右轮心
+        var group = new Canvas
+        {
+            Width = groupW,
+            Height = groupH,
+            RenderTransform = new RotateTransform(angle, groupW / 2, groupH / 2)
+        };
+
+        // 带面：外轮廓 + 内轮廓（偶奇填充 = 有厚度的环）；两条轮廓共用轮心，端部才是同心圆弧
+        var band = new PathGeometry { FillRule = FillRule.EvenOdd };
+        band.Figures.Add(CapsuleFigure(cxL, cxR, cy, rimR));
+        band.Figures.Add(CapsuleFigure(cxL, cxR, cy, wheelR));
+        group.Children.Add(new Path
+        {
+            Data = band,
+            Fill = bandBrush,
+            Stroke = beltBrush,
+            StrokeThickness = outline,
             Tag = "ConveyorBelt"
         });
 
-        // 滚轮
-        var count = Math.Max(2, w.RollerCount);
-        var rollerPanel = new Canvas { Tag = "ConveyorRollers" };
-        for (int i = 0; i < count; i++)
+        // 带筋（流动）：沿带面中线的粗虚线，筋与筋之间露出带面；运行时滚动 StrokeDashOffset
+        group.Children.Add(new Path
         {
-            var x = w.Width * 0.1 + (w.Width * 0.8) * i / (count - 1);
-            var roller = new Ellipse
-            {
-                Fill = rollerColor,
-                Width = w.Height * 0.25,
-                Height = w.Height * 0.25,
-            };
-            Canvas.SetLeft(roller, x - w.Height * 0.125);
-            Canvas.SetTop(roller, w.Height * 0.375);
-            rollerPanel.Children.Add(roller);
-        }
-        grid.Children.Add(rollerPanel);
+            Data = new PathGeometry(new[] { CapsuleFigure(cxL, cxR, cy, wheelR + bandT / 2) }),
+            Stroke = markBrush,
+            StrokeThickness = bandT * 0.95,
+            StrokeDashArray = new DoubleCollection { 1.0, 1.9 },   // 段短、间隔约为段长的两倍
+            StrokeStartLineCap = PenLineCap.Flat,
+            StrokeEndLineCap = PenLineCap.Flat,
+            Tag = "ConveyorBeltDash"
+        });
 
-        return SafeDesign(grid, designMode);
+        // 端部轮：可见轮圈 + 小斜十字（轮圈落在带环内沿上，与皮带同心）
+        AddPulley(group, cxL, cy, wheelR, markBrush, "ConveyorPulleyL");
+        AddPulley(group, cxR, cy, wheelR, markBrush, "ConveyorPulleyR");
+
+        var canvas = new Canvas { Width = width, Height = height };
+        Canvas.SetLeft(group, (a.X + b.X) / 2 - groupW / 2);
+        Canvas.SetTop(group, (a.Y + b.Y) / 2 - groupH / 2);
+        canvas.Children.Add(group);
+
+        var root = new Grid();
+        root.Children.Add(canvas);
+
+        // 中央文字（画在带面中间；用强调色保证在半透明带面上可读）
+        if (w.ShowText && !string.IsNullOrEmpty(w.Text))
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = w.Text,
+                Foreground = markBrush,
+                FontSize = Math.Max(10, wheelR * 0.5),
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                Tag = "ConveyorText"
+            });
+        }
+
+        return SafeDesign(root, designMode);
+    }
+
+    /// <summary>
+    /// 胶囊环的一条闭合路径：上下两条切线（跨两端轮心）+ 端部两个半圆（半径 = radius，圆心固定在两端轮心）。
+    /// 内外轮廓共用轮心，端部才是同心圆弧——带厚沿整条环均匀。
+    /// </summary>
+    private static PathFigure CapsuleFigure(double leftCx, double rightCx, double cy, double radius)
+    {
+        var figure = new PathFigure { StartPoint = new Point(leftCx, cy - radius), IsClosed = true, IsFilled = false };
+        figure.Segments.Add(new LineSegment(new Point(rightCx, cy - radius), true));
+        figure.Segments.Add(new ArcSegment(new Point(rightCx, cy + radius), new Size(radius, radius), 0, false, SweepDirection.Clockwise, true));
+        figure.Segments.Add(new LineSegment(new Point(leftCx, cy + radius), true));
+        figure.Segments.Add(new ArcSegment(new Point(leftCx, cy - radius), new Size(radius, radius), 0, false, SweepDirection.Clockwise, true));
+        return figure;
+    }
+
+    /// <summary>
+    /// 切换开关——带质感外沿的表盘 + 铺满直径的闸刀（含状态色手柄）+ 表盘外侧的两态文字。
+    /// 参照旋钮选择开关：指针/闸刀指向当前位，位置标签固定在盘外（断开在左、合上在右），两态相差 2×TiltAngle。
+    /// 渲染为 Button 以承载点击切换（运行时给 Button 挂 Click 写回绑定变量）。
+    /// </summary>
+    internal FrameworkElement RenderKnifeSwitch(KnifeSwitchWidget w, bool designMode)
+    {
+        var width = Math.Max(w.Width, 40);
+        var height = Math.Max(w.Height, 40);
+        var min = Math.Min(width, height);
+
+        var plateColor = ToMediaColor(w.PlateColor);
+        var knobColor = ToMediaColor(w.LeverColor);
+        var stateColor = ToMediaColor(w.IsOn ? w.OnColor : w.OffColor);
+
+        var d = min * 0.62;
+        var r = d / 2;
+        var cx = width / 2;
+        var cy = height / 2;
+
+        var canvas = new Canvas { Width = width, Height = height };
+
+        // ① 表盘外沿：金属倒角——上亮下暗的竖向渐变 + 深色外描边 + 顶缘一道高光弧
+        var bezel = new Ellipse
+        {
+            Width = d,
+            Height = d,
+            Fill = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop(Shade(plateColor, 75), 0),
+                    new GradientStop(Shade(plateColor, 15), 0.42),
+                    new GradientStop(Shade(plateColor, -70), 1)
+                }
+            },
+            Stroke = new SolidColorBrush(Shade(plateColor, -110)),
+            StrokeThickness = Math.Max(1.5, r * 0.05)
+        };
+        Canvas.SetLeft(bezel, cx - r);
+        Canvas.SetTop(bezel, cy - r);
+        canvas.Children.Add(bezel);
+        canvas.Children.Add(HighlightArc(cx, cy, r * 0.93, 205, 335, Color.FromArgb(170, 255, 255, 255), Math.Max(1.5, r * 0.07)));
+
+        // ② 内凹暗缝：盘面与表盘之间的阴影圈
+        var gapD = d * 0.86;
+        var gap = new Ellipse
+        {
+            Width = gapD,
+            Height = gapD,
+            Stroke = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)),
+            StrokeThickness = Math.Max(1.5, r * 0.07)
+        };
+        Canvas.SetLeft(gap, cx - gapD / 2);
+        Canvas.SetTop(gap, cy - gapD / 2);
+        canvas.Children.Add(gap);
+
+        // ③ 旋钮盘面：玻璃感——径向渐变（高光点偏左上）+ 上缘反光弧
+        var faceD = d * 0.78;
+        var face = new Ellipse
+        {
+            Width = faceD,
+            Height = faceD,
+            Fill = new RadialGradientBrush
+            {
+                Center = new Point(0.5, 0.5),
+                GradientOrigin = new Point(0.36, 0.3),
+                RadiusX = 0.78,
+                RadiusY = 0.78,
+                GradientStops =
+                {
+                    new GradientStop(Shade(knobColor, 80), 0),
+                    new GradientStop(Shade(knobColor, 20), 0.45),
+                    new GradientStop(Shade(knobColor, -12), 1)
+                }
+            },
+            Stroke = new SolidColorBrush(Shade(knobColor, -30)),
+            StrokeThickness = 1
+        };
+        Canvas.SetLeft(face, cx - faceD / 2);
+        Canvas.SetTop(face, cy - faceD / 2);
+        canvas.Children.Add(face);
+        canvas.Children.Add(HighlightArc(cx, cy, faceD / 2 * 0.88, 210, 330, Color.FromArgb(90, 255, 255, 255), Math.Max(1.2, r * 0.06)));
+
+        // ④ 闸刀：铺满盘面直径的尖头刀身（上亮下暗给厚度）+ 状态色手柄，运行时整体按当前位旋转
+        // （旋转中心用 RotateTransform 的 CenterX/CenterY，不要再叠加 RenderTransformOrigin）
+        var bladeLen = faceD * 1.0;
+        var bladeW = Math.Max(7, r * 0.36);
+        var blade = new Canvas
+        {
+            Width = bladeLen,
+            Height = bladeW,
+            RenderTransform = new RotateTransform(w.LeverAngle(w.IsOn), bladeLen / 2, bladeW / 2),
+            Tag = "KnifePointer"
+        };
+        var bladeBrush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop(Shade(knobColor, 190), 0),
+                new GradientStop(Shade(knobColor, 120), 0.5),
+                new GradientStop(Shade(knobColor, 70), 1)
+            }
+        };
+        var body = new Border
+        {
+            Width = bladeLen - bladeW * 0.75,
+            Height = bladeW,
+            Background = bladeBrush,
+            CornerRadius = new CornerRadius(bladeW / 2)
+        };
+        Canvas.SetLeft(body, 0);
+        Canvas.SetTop(body, 0);
+        blade.Children.Add(body);
+
+        // 尖端：指向当前位的箭头
+        blade.Children.Add(new Polygon
+        {
+            Points = new PointCollection
+            {
+                new Point(bladeLen - bladeW * 1.15, 0),
+                new Point(bladeLen, bladeW / 2),
+                new Point(bladeLen - bladeW * 1.15, bladeW),
+                new Point(bladeLen - bladeW * 0.45, bladeW / 2)
+            },
+            Fill = bladeBrush
+        });
+
+        var gripW = bladeLen * 0.18;
+        var gripH = bladeW * 0.6;
+        var grip = new Border
+        {
+            Width = gripW,
+            Height = gripH,
+            Background = new SolidColorBrush(stateColor),
+            CornerRadius = new CornerRadius(gripH / 2),
+            Tag = "KnifeGrip"
+        };
+        Canvas.SetLeft(grip, bladeLen * 0.62);
+        Canvas.SetTop(grip, (bladeW - gripH) / 2);
+        blade.Children.Add(grip);
+
+        Canvas.SetLeft(blade, cx - bladeLen / 2);
+        Canvas.SetTop(blade, cy - bladeW / 2);
+        canvas.Children.Add(blade);
+
+        // ⑤ 中心螺钉：压在闸刀之上（同时遮住刀身中缝）
+        var screwD = r * 0.26;
+        var screw = new Ellipse
+        {
+            Width = screwD,
+            Height = screwD,
+            Fill = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop(Shade(plateColor, 95), 0),
+                    new GradientStop(Shade(plateColor, -55), 1)
+                }
+            },
+            Stroke = new SolidColorBrush(Shade(plateColor, -100)),
+            StrokeThickness = 1
+        };
+        Canvas.SetLeft(screw, cx - screwD / 2);
+        Canvas.SetTop(screw, cy - screwD / 2);
+        canvas.Children.Add(screw);
+
+        // 两侧状态文字放在表盘**外面**（断开在左、合上在右），水平显示，激活亮/非激活暗
+        if (w.ShowText)
+        {
+            AddDialLabel(canvas, "KnifeTextOff", w.OffText, !w.IsOn, w.LeverAngle(false), w.OffColor, stateColor, cx, cy, r, min);
+            AddDialLabel(canvas, "KnifeTextOn", w.OnText, w.IsOn, w.LeverAngle(true), w.OnColor, stateColor, cx, cy, r, min);
+        }
+
+        var root = new Grid();
+        root.Children.Add(canvas);
+
+        // 用 Button 承载点击（运行时给 Button 挂 Click），但必须压掉主题的隐式 Button 样式——
+        // 否则圆盘周围会露出主题底色/圆角边框/聚焦蓝框。本地 Style + 只含 ContentPresenter 的模板 = 纯内容。
+        var button = new System.Windows.Controls.Button
+        {
+            Content = root,
+            Focusable = false,
+            IsTabStop = false,
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+        button.Style = new Style(typeof(System.Windows.Controls.Button))
+        {
+            Setters =
+            {
+                new Setter(Control.BackgroundProperty, Brushes.Transparent),
+                new Setter(Control.BorderThicknessProperty, new Thickness(0)),
+                new Setter(Control.PaddingProperty, new Thickness(0)),
+                new Setter(
+                    Control.TemplateProperty,
+                    new ControlTemplate(typeof(System.Windows.Controls.Button))
+                    {
+                        VisualTree = new FrameworkElementFactory(typeof(ContentPresenter))
+                    })
+            }
+        };
+
+        return SafeDesign(button, designMode);
+    }
+
+    /// <summary>颜色明暗微调（正数变亮、负数变暗），用于表盘外沿/盘面的层次。</summary>
+    private static Color Shade(Color c, int delta) => Color.FromArgb(
+        c.A,
+        (byte)Math.Clamp(c.R + delta, 0, 255),
+        (byte)Math.Clamp(c.G + delta, 0, 255),
+        (byte)Math.Clamp(c.B + delta, 0, 255));
+
+    /// <summary>表盘上的一道高光弧（startDeg→endDeg，顺时针；WPF 里 0°=右、90°=下，正上方是 270°）。</summary>
+    private static Path HighlightArc(double cx, double cy, double radius, double startDeg, double endDeg, Color color, double thickness)
+    {
+        Point P(double deg) => new(
+            cx + radius * Math.Cos(deg * Math.PI / 180),
+            cy + radius * Math.Sin(deg * Math.PI / 180));
+
+        var figure = new PathFigure { StartPoint = P(startDeg), IsClosed = false, IsFilled = false };
+        figure.Segments.Add(new ArcSegment(
+            P(endDeg), new Size(radius, radius), 0, Math.Abs(endDeg - startDeg) > 180, SweepDirection.Clockwise, true));
+
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return new Path
+        {
+            Data = geometry,
+            Stroke = new SolidColorBrush(color),
+            StrokeThickness = thickness,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+    }
+
+    /// <summary>表盘外的状态文字：位于闸刀指向的一侧，水平显示；激活态用状态色并加粗，非激活态灰。</summary>
+    private static void AddDialLabel(
+        Canvas canvas, string tag, string text, bool active, double angleDeg,
+        ColorArgb ownColor, Color otherStateColor, double cx, double cy, double r, double min)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+
+        var labelW = min * 0.28;
+        var rad = angleDeg * Math.PI / 180;
+        var label = new TextBlock
+        {
+            Text = text,
+            Foreground = active
+                ? new SolidColorBrush(ToMediaColor(ownColor))
+                : new SolidColorBrush(Color.FromArgb(255, 158, 158, 158)),
+            FontSize = Math.Max(9, min * 0.12),
+            FontWeight = active ? FontWeights.Bold : FontWeights.Normal,
+            TextAlignment = TextAlignment.Center,
+            Width = labelW,
+            Tag = tag
+        };
+        Canvas.SetLeft(label, cx + Math.Cos(rad) * (r + min * 0.16) - labelW / 2);
+        Canvas.SetTop(label, cy + Math.Sin(rad) * (r + min * 0.16) - min * 0.11);
+        canvas.Children.Add(label);
+    }
+
+    /// <summary>端部轮：可见轮圈 + 小斜十字（旋转中心在轮心，运行时按线速度驱动）。</summary>
+    private static void AddPulley(Canvas parent, double cx, double cy, double r, Brush accent, string tag)
+    {
+        var pulley = new Canvas
+        {
+            Width = r * 2,
+            Height = r * 2,
+            // 旋转中心走 RotateTransform 的 CenterX/CenterY；不要再设 RenderTransformOrigin（双重定心会甩偏）
+            RenderTransform = new RotateTransform(0, r, r),
+            Tag = tag
+        };
+
+        pulley.Children.Add(new Ellipse
+        {
+            Width = r * 2,
+            Height = r * 2,
+            Fill = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
+            Stroke = accent,
+            StrokeThickness = Math.Max(1.2, r * 0.1)
+        });
+
+        // 斜十字：收在轮圈内（臂长取半径的 0.42 倍），转动时肉眼可辨又不喧宾夺主
+        var d = r * 0.42;
+        var cross = Math.Max(1.3, r * 0.12);
+        pulley.Children.Add(new Line { X1 = r - d, Y1 = r - d, X2 = r + d, Y2 = r + d, Stroke = accent, StrokeThickness = cross });
+        pulley.Children.Add(new Line { X1 = r - d, Y1 = r + d, X2 = r + d, Y2 = r - d, Stroke = accent, StrokeThickness = cross });
+
+        Canvas.SetLeft(pulley, cx - r);
+        Canvas.SetTop(pulley, cy - r);
+        parent.Children.Add(pulley);
     }
 
     /// <summary>瓶子/液罐——液位填充显示（数值绑定）。</summary>
@@ -2699,19 +4091,25 @@ public sealed class ScreenRenderer : IScreenRenderer
         };
         grid.Children.Add(liquid);
 
-        // 数值文本
+        // 数值文本：垫一层半透明底，空罐（白底白字）时也读得出来
         if (w.ShowText)
         {
-            grid.Children.Add(new TextBlock
+            grid.Children.Add(new Border
             {
-                Text = w.Value.ToString("F0"),
-                Foreground = Brushes.White,
-                FontSize = 14,
-                FontWeight = FontWeights.Bold,
+                Background = new SolidColorBrush(Color.FromArgb(0x66, 0, 0, 0)),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(4, 0, 4, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false,
-                Tag = "BottleText"
+                Child = new TextBlock
+                {
+                    Text = w.Value.ToString("F0"),
+                    Foreground = Brushes.White,
+                    FontSize = 14,
+                    FontWeight = FontWeights.Bold,
+                    Tag = "BottleText"
+                }
             });
         }
 

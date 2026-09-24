@@ -49,13 +49,13 @@ Windows 触摸屏 PC 上运行的类 EasyBuilder Pro HMI 软件，含两个共�
 | 项目 | TFM | 主要依赖 | 职责 |
 |---|---|---|---|
 | **Hmi.Core** | `net8.0` | **无** | 领域模型、契约、几何原语、枚举、序列化、i18n、地址解析、`RawValue` |
-| **Hmi.Controls** | `net8.0-windows10.0.19041` | LiveChartsCore.SkiaSharpView.WPF 2.0.5 | 51 种控件数据类 + `IScreenRenderer`/`ScreenRenderer` + `WidgetRegistry` + 属性面板 |
+| **Hmi.Controls** | `net8.0-windows10.0.19041` | —（图表为纯 WPF 自绘，无图形库依赖） | 51 种控件数据类 + `IScreenRenderer`/`ScreenRenderer` + `WidgetRegistry` + 属性面板 |
 | **Hmi.Drivers** | `net8.0-windows` | HslCommunication 12.9.2、NLog 6.1.3 | `SimDriver`、`HmiPlcFactory`、`HslDeviceDriver`、`ModbusProDriver`、SHModbusPro（数据池 + TCP Server + Client） |
 | **Hmi.Engine** | `net8.0-windows` | NLog 6.1.3 | `PollEngine`/`ScanGroup`/`TagCache`/`DeviceManager`/`AlarmEvaluator`/`AlarmService`/`TrendBuffer`/`RecipeManager`/`AuthService`/`LocalizationService`/`KioskLockService`/`SimSceneManager`/`PerformanceMonitor`/`ProjectChecker`/`NLogConfig` |
 | **Hmi.Storage** | `net8.0` | SqlSugarCore 5.1.4.216、Microsoft.Data.Sqlite 10.0.9 | `ProjectService`（双模式持久化 + schemaVersion 迁移）、`SqlSugarRecordRepository`、`RecipeRepository`、`RecentProjectRepository`、`ExcelExportService` |
 | **Hmi.Scripting** | `net8.0-windows10.0.19041` | Microsoft.CodeAnalysis.CSharp.Scripting 4.11.0（+Features/Workspaces）、AvalonEdit 6.3.0.90、System.Reactive 6.0.1 | C# 脚本编译/执行/调度、脚本编辑器控件 |
 | **Hmi.Agent** | `net8.0` | **无** | AI 自然语言生成控件：`PromptBuilder` + `WidgetSchemaExporter` + `LlmAgentService`（OpenAI 兼容 Chat Completions） |
-| **Hmi.Studio** | `net8.0-windows10.0.19041` | Prism.Wpf/Prism.DryIoc 9.0.537、CommunityToolkit.Mvvm 8.4.0、Dirkster.AvalonDock 4.72.1(+Themes.VS2013)、AvalonEdit、LiveCharts2、NLog | 设计器应用（WinExe） |
+| **Hmi.Studio** | `net8.0-windows10.0.19041` | Prism.Wpf/Prism.DryIoc 9.0.537、CommunityToolkit.Mvvm 8.4.0、Dirkster.AvalonDock 4.72.1(+Themes.VS2013)、AvalonEdit、NLog | 设计器应用（WinExe） |
 | **Hmi.Runtime** | `net8.0-windows10.0.19041` | Prism.Wpf/Prism.DryIoc 9.0.537、NLog | 运行时应用（WinExe） |
 | **Hmi.Plugins.Sample** | `net8.0-windows10.0.19041` | Prism.Wpf、CommunityToolkit.Mvvm | 示例插件：演示第三方控件注册（`OutputCounterWidget`） |
 | **Hmi.Tests** | `net8.0-windows10.0.19041` | xunit 2.5.3、Microsoft.NET.Test.Sdk 17.8.0、coverlet.collector 6.0.0、Microsoft.Windows.Compatibility 10.0.9 | xUnit 测试（32 个测试文件，486 用例） |
@@ -98,7 +98,7 @@ Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
 
 `Id / Name / ScreenNumber / Width / Height / BackgroundColor / Widgets / MinSecurityLevel / Transition / TransitionMs`。
 
-**分层窗口引用**（所有窗口平等，靠引用决定运行时层级）：`BottomScreenId`、`TopScreenId`、`ShowOverlay`、`OverlayColor`；工程级降级值在 `RuntimeSettings.DefaultBottomScreenId / DefaultTopScreenId`。
+**分层窗口引用**（所有窗口平等，靠引用决定运行时层级）：`BottomScreenId`、`TopScreenId`、`ShowOverlay`、`OverlayColor`。引用**只认画面自身**（无工程级默认兜底，见 `ScreenLayerResolver`）。
 
 工具方法 `Screen.GetAllReferencedTagNames(screens)`：收集全部控件引用的变量名/地址（按 `DataSource` 路由，含多值 `TagNames`、`Slices`、`Bindings`，并递归 `GroupContainer` 子控件）——按需轮询的输入。
 
@@ -129,8 +129,8 @@ Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
 | `RecipeGroup` | 配方组（仓储 `IRecipeRepository`） |
 | `User` | PBKDF2+Salt `PasswordHash`；`SecurityLevel`（0 匿名 / 1 操作员 / 5 工程师 / 10 管理员）；`Permission` 位标志：`ViewScreen/EditScreen/WriteTag/AckAlarm/ManageRecipe/SystemConfig/ExitKiosk` |
 | `ScriptDef` | 脚本定义（触发类型见 §9） |
-| `DeviceConfig` | `PlcType / Host / Port / TimeoutMs / RetryCount / Options / SiemensSeries` |
-| `RuntimeSettings` | Kiosk/自启/密码退出/隐藏光标/屏保/会话超时/日志与数据目录；分层窗口降级值；**`AddressMergeGap`(5)**、**`WriteSuppressWindowMs`(300)**、`ModbusPro`、`AgentSettings` |
+| `DeviceConfig` | `PlcType / Host / Port / TimeoutMs / Options / SiemensSeries`（`TimeoutMs` 同时作为连接/接收超时，也是断线发现延迟的主要项；原 `RetryCount` 已移除——从未被驱动读取） |
+| `RuntimeSettings` | Kiosk/自启/密码退出/隐藏光标/屏保/会话超时/日志与数据目录；分层窗口降级值；**`AddressMergeGap`(5)**、**`WriteSuppressWindowMs`(300)**、**`SampleRetentionDays`(30)**、`ModbusPro`、`AgentSettings` |
 | `ModbusProSettings` | 本机 Modbus 内存区：`Enabled`（仅控制是否监听端口供外部主站访问，内存区恒启用）、`Port`(502)、`Station`(1) |
 | `AgentSettings` | `Endpoint`(默认 `https://token.sensenova.cn/v1`)、`ApiKey`、`Model`(默认 `sensenova-6.7-flash-lite`)、`AvailableModels`(`sensenova-6.7-flash-lite,deepseek-v4-flash`)、`ApiPath`(`/chat/completions`)、`Temperature`(0.7)、`MaxTokens`(4096)、`MaxHistoryRounds`(10)、`UseStrictJsonMode`(false) |
 
@@ -184,8 +184,25 @@ readonly record struct DriverCapabilities(bool SupportsBatchRead = true, int Max
 
 | 参数 | 默认 | 作用 |
 |---|---|---|
-| `AddressMergeGap` | 5 words | 同设备同寄存器类型、地址间隔 ≤ 此值的 `TagRef` 自动合并为块读（对齐威纶通 EBPro 的"PLC 地址整段间隔"），0 = 禁用 |
+| `AddressMergeGap` | 5 words | 同设备同寄存器类型、地址间隔 ≤ 此值的 `TagRef` 自动合并为块读（对齐威纶通 EBPro 的"PLC 地址整段间隔"），0 = 禁用。**取值须 ≥ 实际地址跳距**，否则开了合并等于没开（2026-09-22 真机实测：跳距 4 字的变量集在 gap=1 下完全不合并；连续 1000 变量、gap≥1 时每轮读取 165 ms → 3.8 ms） |
 | `WriteSuppressWindowMs` | 300 ms | 写入后在此窗口内抑制轮询读回值写入缓存，避免 PLC 未处理完时旧值回冲 UI；`TagCache.SetWithSuppress` |
+
+### 5.6 历史采样与降采样（历史趋势的数据底座）
+
+| 项 | 取值 | 说明 |
+|---|---|---|
+| 落盘周期 | 5 s / 批 | `TrendBuffer.FlushLoopAsync` 差量批量写 `SampleRecord`（失败整批重试，游标只在成功后推进） |
+| 保留期 | `RuntimeSettings.SampleRetentionDays` = 30（≤0 = 不清理） | 运行端**启动时**执行一次 `DeleteSamplesBeforeAsync`，只删采样表，不动报警历史与事件日志 |
+| 降采样 | SQL 侧按时间桶取 min/max（`QuerySamplesDownsampledAsync`） | 桶数 = `maxPoints/2`，每桶最多回 2 点；`maxPoints` 由控件宽度推导（120..2000），保证返回行数受控且保住毛刺形态 |
+| 时间口径 | 采样表存 Unix 秒、控件属性用本地 `DateTime` | 换算统一走 `Hmi.Core.UnixTime`（`Unspecified` 按本地解释），曲线整体偏一个时区差的缺陷由单测钉住 |
+| 刷新节奏 | 窗口 ≤1 h 每秒复查、更长每 5 s；纯历史区间（结束时间在过去）查一次即停 | 运行端 tick 内只套用缓存样本，查库在 `Task.Run` 里跑（Microsoft.Data.Sqlite 的异步 API 实际同步执行，不能在 UI 线程上等） |
+
+**实测（2026-09-23，MCPAuto 工程 / SQLite 无 `(Tag,Ts)` 索引）**：单变量、1 小时窗口（约 1000 行）**22 ms**；
+12 天窗口（**28.8 万行**）**约 0.5 s**，返回点数 670（`maxPoints=800`）与 170（`maxPoints=200`）——
+**耗时由"匹配行数"决定，与返回点数无关**（返回行数始终受 `maxPoints` 约束）。
+保留期清理在 28.9 万行表上启动时约 290 ms（`DELETE ... WHERE Ts < cutoff` 为全表扫描）。
+需要更快的长跨度查询时再加 `(Tag, Ts)` 复合索引或改成按天分表；当前口径下 12 天/0.5 s 仍在可接受范围。
+
 
 ---
 
@@ -200,7 +217,7 @@ PLC/硬件 → HslDeviceDriver.ReadBatchAsync(TagRef[])
       → TagCache.Update(key, TagValue)   // INotifyPropertyChanged，WPF 绑定自动刷新
         → Channel<BatchUpdate> 发布
           ├→ AlarmEvaluator（条件评估 → 触发/清除 → AlarmService → SqlSugar 持久化）
-          └→ TrendBuffer（环形缓冲 → LiveCharts2 实时曲线 / SampleGroup 落库）
+          └→ TrendBuffer（环形缓冲 → 纯 WPF 自绘实时曲线 / 每 5 秒批量落盘，供历史趋势回看）
 ```
 
 - **`PollEngine`**：按「设备 + 扫描类」分组成 `ScanGroup`，每组独立 `PeriodicTimer` 循环，组间互不阻塞。
@@ -279,7 +296,7 @@ return schema.RenderFactory(this, widget, designMode);
 **其他机制**：
 - Undo/Redo：`IUndoableCommand` + `UndoRedoManager`，批量操作用 `GroupUndoCommand`。
 - 保存前校验：直接地址控件未选目标设备时日志 + 状态栏警告（穿透 `GroupContainer` 深遍历），不阻断。
-- 占位控件：8 种"功能开发中"控件被 `DevWipTypes` 拦截并提示。
+- 占位控件：5 种"功能开发中"控件被 `DevWipTypes` 拦截并提示（声音播放器 / 视频播放器 / 网页浏览器 / 用户登录 / 配方调用）。
 
 ---
 
@@ -316,7 +333,7 @@ return schema.RenderFactory(this, widget, designMode);
 
 ## 11. 持久化（Hmi.Storage）
 
-- **双模式**：开发期 = 文件夹多 JSON（Git 可 diff）；分发期 = `.hproj`（整体 `ZipFile` 打包，当前**无加密**，加密方案见 TODO §5）。
+- **双模式**：开发期 = 文件夹多 JSON（Git 可 diff）；分发期 = `.hproj`（整体 `ZipFile` 打包，当前**无加密**；AES-256-GCM + PBKDF2 方案已评估，2026-09-22 决定不实施）。
 - `schemaVersion` 迁移管道，保证新旧工程兼容。
 - `SqlSugarRecordRepository`（SQLite）落库报警历史、采样记录、事件/审计日志；换 SQL Server/MySQL 仅改连接配置。
 - `ExcelExportService`：变量表等导出。
@@ -359,10 +376,10 @@ dotnet build Hmi.Studio/Hmi.Studio.csproj                  # 单项目构建
 | 项 | 状态 |
 |---|---|
 | 控件渲染/注册插件化 | ✅ 已完成（`插件控件开发指南.md`） |
-| 工程加密（AES-256-GCM + PBKDF2） | 未做（TODO §5 / F09） |
-| 性能压测（5000 变量基线） | 未做（F16） |
+| 工程加密（AES-256-GCM + PBKDF2） | 已决定不做（2026-09-22）；工程文件按机密资料自行保管 |
+| 性能压测（5000 变量基线） | ✅ 已完成（2026-09-22）：首轮填充 260 ms / 稳态 175.4 ms / 28,507 点·秒⁻¹（`Hmi.Tests/PerformanceBaselineTests`） |
 | OPC UA / MQTT | 未做（F17） |
-| CI 门禁（零警告 + 覆盖率门槛） | 未做（F14）；`Hmi.Tests/SimDriverTests.cs` 仍有阻塞式 Task 调用（F12） |
+| CI 门禁（零警告 + 覆盖率门槛） | ✅ 已完成（2026-09-22，F12/F13/F14）：全解决方案告警 0，行覆盖率门槛 48% |
 | 控件属性面板 Width/Height 默认值 | 硬编码 100/40，与各控件自定义初始尺寸不一致 |
-| Image 控件 Icon 模式字体渲染 | 异常待排查（TODO §7） |
+| Image 控件 Icon 模式字体渲染 | ✅ 已修复（2026-09-23）：`FontAwesomeFonts` 统一加载入口 + 28 条回归用例 |
 | SHModbusPro 端口被占用 | 仅降级无弹窗提示 |

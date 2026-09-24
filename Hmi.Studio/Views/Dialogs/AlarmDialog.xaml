@@ -102,6 +102,15 @@
                                 </Style>
                             </DataGridTextColumn.ElementStyle>
                         </DataGridTextColumn>
+                        <!-- 类别：历史报警控件按类别过滤/显示的依据（留空则归入"无类别"） -->
+                        <DataGridTextColumn Header="类别" Binding="{Binding Group, UpdateSourceTrigger=LostFocus}" Width="90">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="ToolTip" Value="报警类别，供「历史报警」控件按类别过滤"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
                         <DataGridTemplateColumn Header="数据来源" Width="80">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>

@@ -63,22 +63,23 @@ public partial class MainWindow
         System.Diagnostics.Debug.WriteLine($"Navigated to screen: {target.Name}");
     }
 
-    /// <summary>解析中层画面对应的底层/上层引用（含三级降级链）</summary>
+    /// <summary>
+    /// 解析中层画面对应的底层/上层引用（只看这张画面自己配的引用，没配就没有该层）。
+    /// </summary>
+    /// <remarks>
+    /// 解析口径统一在 <see cref="ScreenLayerResolver"/>：DesignStudio 画布、离线出图、静态检查共用一份，
+    /// 避免"设计看得到、运行看不到"这类只有肉眼看图才能发现的偏差。诊断走日志而不是 Debug.WriteLine——
+    /// 现场只装运行端，Debug 输出没人看得到。
+    /// </remarks>
     private void ResolveLayers(Screen mainScreen)
     {
         if (_project == null) return;
 
-        // 底层：自身引用 → RuntimeSettings 降级 → null
-        var bottomId = mainScreen.BottomScreenId ?? _project.Runtime.DefaultBottomScreenId;
-        _currentBottomScreen = _project.FindScreen(bottomId);
-        if (bottomId != null && _currentBottomScreen == null)
-            System.Diagnostics.Debug.WriteLine($"[WARN] BottomScreenId '{bottomId}' not found, layer disabled");
+        _currentBottomScreen = ScreenLayerResolver.Resolve(_project, mainScreen, ScreenLayerKind.Bottom, out var bottomIssue);
+        _currentTopScreen = ScreenLayerResolver.Resolve(_project, mainScreen, ScreenLayerKind.Top, out var topIssue);
 
-        // 上层：自身引用 → RuntimeSettings 降级 → null
-        var topId = mainScreen.TopScreenId ?? _project.Runtime.DefaultTopScreenId;
-        _currentTopScreen = _project.FindScreen(topId);
-        if (topId != null && _currentTopScreen == null)
-            System.Diagnostics.Debug.WriteLine($"[WARN] TopScreenId '{topId}' not found, layer disabled");
+        if (bottomIssue != null) Logger.Warn("[Layer] {Message}", bottomIssue.Message);
+        if (topIssue != null) Logger.Warn("[Layer] {Message}", topIssue.Message);
     }
 
     /// <summary>动态弹出上层画面（如报警弹窗）+ 按需重建扫描组</summary>

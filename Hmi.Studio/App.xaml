@@ -6,11 +6,11 @@
     <prism:PrismApplication.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Font Awesome 7 图标字体 -->
+                <!-- Font Awesome 7 图标字体（族名取自 OTF name 表实测值；C# 侧请用 Hmi.Controls.FontAwesomeFonts，勿再手写 pack URI） -->
                 <ResourceDictionary>
                     <FontFamily x:Key="FASolid">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Solid-900.otf#Font Awesome 7 Free Solid</FontFamily>
-                    <FontFamily x:Key="FARegular">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Regular-400.otf#Font Awesome 7 Free Regular</FontFamily>
-                    <FontFamily x:Key="FABrands">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Brands-Regular-400.otf#Font Awesome 7 Brands Regular</FontFamily>
+                    <FontFamily x:Key="FARegular">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Free-Regular-400.otf#Font Awesome 7 Free</FontFamily>
+                    <FontFamily x:Key="FABrands">pack://application:,,,/Hmi.Controls;component/assets/fonts/Font Awesome 7 Brands-Regular-400.otf#Font Awesome 7 Brands</FontFamily>
                 </ResourceDictionary>
 
                 <!-- 共享控件样式（TextBox/Button/ComboBox/TabItem/DataGrid/ScrollBar/Slider 等，Studio 与 Runtime 共用） -->

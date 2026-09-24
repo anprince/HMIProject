@@ -96,7 +96,9 @@
             </Grid>
         </Grid>
 
-        <!-- 底栏 -->
+        <!-- 底栏：左侧为配置期负载提示（仅提示，不改变运行时行为），右侧为按钮 -->
+        <TextBlock x:Name="LoadHintText" Grid.Row="2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                   Margin="0,8,12,0" MaxWidth="620" TextWrapping="Wrap" FontSize="11" Foreground="Gray"/>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
             <Button Content="确定" Width="70" Click="Ok_Click" Margin="0,0,8,0" IsDefault="True"/>
             <Button Content="取消" Width="70" Click="Cancel_Click" IsCancel="True"/>

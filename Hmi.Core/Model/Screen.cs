@@ -89,6 +89,17 @@ public sealed class Screen
                 }
             }
 
+            // 3.5 子类 Bars（如柱状图 BarGraphWidget 的 List<BarItem>，始终为变量模式）
+            var barsProp = w.GetType().GetProperty("Bars", BindingFlags.Public | BindingFlags.Instance);
+            if (barsProp?.GetValue(w) is IEnumerable<object> bars)
+            {
+                foreach (var bar in bars)
+                {
+                    var tn = bar?.GetType().GetProperty("TagName")?.GetValue(bar) as string;
+                    if (!string.IsNullOrEmpty(tn)) names.Add(tn);
+                }
+            }
+
             // 4. Bindings 列表（始终为变量模式）
             foreach (var b in w.Bindings)
             {
@@ -100,6 +111,50 @@ public sealed class Screen
             var childrenProp = w.GetType().GetProperty("Children", BindingFlags.Public | BindingFlags.Instance);
             if (childrenProp?.GetValue(w) is IEnumerable<Widget> children)
                 CollectFromWidgets(children, names);
+        }
+    }
+
+    /// <summary>
+    /// 收集画面列表中所有**多值绑定**控件的变量名（即 <c>TagNames</c>，如趋势控件），
+    /// 供趋势缓冲 <c>Configure</c> 使用。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="GetAllReferencedTagNames"/> 的区别是刻意**不**收敛值绑定与直接地址：
+    /// 趋势缓冲按变量分配环形缓冲（容量 3600 点时每个约 57KB），无关变量不该占用，
+    /// 而字符串类、快照类变量进缓冲也没有意义。
+    /// 与既有采集一样用反射读属性——Hmi.Core 不能引用 Hmi.Controls，控件类型在更上层。
+    /// </remarks>
+    public static HashSet<string> GetTrendTagNames(IEnumerable<Screen> screens)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var screen in screens)
+        {
+            if (screen == null) continue;
+            CollectMultiValueTagNames(screen.Widgets, names);
+        }
+
+        return names;
+    }
+
+    private static void CollectMultiValueTagNames(IEnumerable<Widget> widgets, HashSet<string> names)
+    {
+        foreach (var w in widgets)
+        {
+            if (w == null) continue;
+
+            // TagNames（RealtimeTrendWidget / HistoricalTrendWidget）
+            var tagNamesProp = w.GetType().GetProperty("TagNames", BindingFlags.Public | BindingFlags.Instance);
+            if (tagNamesProp?.GetValue(w) is IEnumerable<string> tagNamesList)
+            {
+                foreach (var tn in tagNamesList)
+                    if (!string.IsNullOrEmpty(tn)) names.Add(tn);
+            }
+
+            // 递归处理 GroupContainerWidget 的子控件
+            var childrenProp = w.GetType().GetProperty("Children", BindingFlags.Public | BindingFlags.Instance);
+            if (childrenProp?.GetValue(w) is IEnumerable<Widget> children)
+                CollectMultiValueTagNames(children, names);
         }
     }
 }

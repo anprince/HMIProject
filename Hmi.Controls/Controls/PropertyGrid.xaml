@@ -152,6 +152,31 @@
                 KeyDown="OnEditorKeyDown"/>
         </DataTemplate>
 
+        <!-- DateTime editor：标准格式文本 + 日历按钮（历史趋势的起止时间） -->
+        <Style x:Key="DateTimeButtonStyle" TargetType="Button" BasedOn="{StaticResource BrowseButtonStyle}">
+            <Setter Property="Content" Value="&#xf133;"/>
+            <Setter Property="ToolTip" Value="选择日期时间..."/>
+        </Style>
+
+        <DataTemplate x:Key="DateTimeEditor">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0"
+                         Text="{Binding DateTimeText, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}"
+                         Style="{StaticResource PropertyEditorTextBox}"
+                         Margin="4,3" VerticalAlignment="Stretch"
+                         ToolTip="{Binding Description}"
+                         KeyDown="OnEditorKeyDown"/>
+                <Button Grid.Column="1"
+                        Style="{StaticResource DateTimeButtonStyle}"
+                        Margin="0,3,4,3"
+                        Click="OnDateTimePickerButtonClick"/>
+            </Grid>
+        </DataTemplate>
+
         <DataTemplate x:Key="EnumEditor">
             <ComboBox ItemsSource="{Binding EnumValues}"
                       SelectedItem="{Binding Value, ValidatesOnExceptions=True}"
@@ -169,12 +194,26 @@
         </DataTemplate>
 
         <DataTemplate x:Key="IconGlyphComboEditor">
+            <!-- 每项：字形预览（用该项的预览字体，保证画得出来）+ 图标名 + 可用字体样式徽标（S/R/B，· 表示该样式无此字形） -->
             <ComboBox ItemsSource="{Binding EditorParams}"
                       SelectedValue="{Binding Value, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
-                      SelectedValuePath="Glyph" DisplayMemberPath="Name"
+                      SelectedValuePath="Glyph"
                       IsEditable="False"
                       Margin="4,3" VerticalAlignment="Stretch"
-                      ToolTip="{Binding Description}"/>
+                      ToolTip="{Binding Description}">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding Glyph}" FontFamily="{Binding PreviewFont}"
+                                       FontSize="13" Width="18" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding Name}" Margin="4,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding StylesBadge}" FontSize="10" Opacity="0.55"
+                                       VerticalAlignment="Center"
+                                       ToolTip="可用字体样式：S=Solid / R=Regular / B=Brands，· 表示该样式下没有此图标"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
         </DataTemplate>
 
         <DataTemplate x:Key="BoolEditor">

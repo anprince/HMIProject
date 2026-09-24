@@ -109,7 +109,8 @@
                             Foreground="{DynamicResource ThemePrimaryText}"
                             BorderThickness="0"
                             Click="PerfBtn_Click" ToolTip="性能监控" Margin="0,0,2,0">
-                        <TextBlock Text="&#xf473;" FontFamily="{DynamicResource FASolid}" FontSize="11"/>
+                        <!-- chart-simple 的码点为 U+E473（旧 U+F473 不在 FA7 免费字体中，会显示成豆腐块） -->
+                        <TextBlock Text="&#xe473;" FontFamily="{DynamicResource FASolid}" FontSize="11"/>
                     </Button>
                     <Button x:Name="LogBtn" FontFamily="{DynamicResource FASolid}"
                             Width="24" Height="20" FontSize="11"

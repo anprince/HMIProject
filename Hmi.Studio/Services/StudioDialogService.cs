@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using Hmi.Automation;
 using Hmi.Core;
 using Hmi.Engine;
 using Hmi.Storage;
@@ -29,9 +30,9 @@ public class StudioDialogService : IStudioDialogService
             (int)dlg.Resolution.Width, (int)dlg.Resolution.Height);
     }
 
-    public List<TagGroup>? ShowVariablesDialog(List<TagGroup> currentGroups, List<DeviceConfig> devices)
+    public List<TagGroup>? ShowVariablesDialog(List<TagGroup> currentGroups, List<DeviceConfig> devices, int addressMergeGap)
     {
-        var dlg = new VariablesDialog(currentGroups, devices, _messageDialogService)
+        var dlg = new VariablesDialog(currentGroups, devices, _messageDialogService, addressMergeGap)
         {
             Owner = Application.Current.MainWindow
         };
@@ -49,7 +50,7 @@ public class StudioDialogService : IStudioDialogService
         return dlg.GetResult();
     }
 
-    public (List<Screen>? screens, string? startScreenId) ShowScreensDialog(
+    public ScreensDialogResult? ShowScreensDialog(
         List<Screen> currentScreens, string? startScreenId, SizeD defaultResolution)
     {
         var dlg = new ScreensDialog(currentScreens, startScreenId, _messageDialogService)
@@ -57,8 +58,8 @@ public class StudioDialogService : IStudioDialogService
             Owner = Application.Current.MainWindow,
             DefaultResolution = defaultResolution
         };
-        if (dlg.ShowDialog() != true) return (null, null);
-        return (dlg.GetResult(), dlg.StartScreenId);
+        if (dlg.ShowDialog() != true) return null;
+        return new ScreensDialogResult(dlg.GetResult(), dlg.StartScreenId);
     }
 
     public List<ScriptDef>? ShowScriptDialog(List<ScriptDef> currentScripts,
@@ -167,5 +168,22 @@ public class StudioDialogService : IStudioDialogService
         };
         if (dlg.ShowDialog() != true) return null;
         return dlg.GetResult();
+    }
+
+    public void ShowAutomationSettingsDialog()
+    {
+        // 运行状态直接从连接信息文件读（进程退出时会删除，故存在且进程存活即代表在跑），
+        // 这样无需把 StudioAutomationHost 注入到对话框服务里。
+        // 只看 studio 那份：本设置页描述的是 Studio 自己的端点，不该显示运行端的状态。
+        var running = AutomationTokenFile.ReadAlive()
+            .FirstOrDefault(dto => AutomationRoles.Normalize(dto.Role) == AutomationRoles.Studio);
+
+        var dlg = new AutomationSettingsDialog(
+            AutomationSettingsStore.LoadForStartup(AutomationRoles.Studio),
+            running?.Url)
+        {
+            Owner = Application.Current.MainWindow
+        };
+        dlg.ShowDialog();
     }
 }

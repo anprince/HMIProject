@@ -85,35 +85,45 @@ public class AlarmDisplayTests
 
     // ─── BuildAlarmRow 列式结构 ───
 
+    /// <summary>旧签名（时间/消息/优先级 + 确认按钮）走列配置驱动的新实现，列结构见下。</summary>
     [Fact]
-    public void BuildAlarmRow_HasThreeColumnStructure()
+    public void BuildAlarmRow_LegacySignature_KeepsThreeVisibleColumns()
     {
         StaRun(() =>
         {
-            // 时间80 / 消息 / 优先级50 三列 + DockPanel
-            var row = (DockPanel)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12);
-            Assert.Equal(3, row.Children.Count); // 无确认按钮时 = 时间/消息/优先级
-            // 时间列固定 80
-            var timeTb = (TextBlock)row.Children[0];
-            Assert.Equal(80, timeTb.Width);
+            var row = (Grid)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12);
+
+            // 色条 + 时间 + 消息 + 优先级 + 类别 + 状态 + 操作员 + 行内按钮
+            Assert.Equal(8, row.ColumnDefinitions.Count);
+            Assert.Equal(80, row.ColumnDefinitions[1].Width.Value);   // 旧布局：时间列 80
+            Assert.Equal(50, row.ColumnDefinitions[3].Width.Value);   // 旧布局：优先级列 50
+            // 旧布局不显示类别/状态/操作员（列宽 0 且不加子元素）
+            Assert.Equal(0, row.ColumnDefinitions[4].Width.Value);
+            Assert.Equal(0, row.ColumnDefinitions[5].Width.Value);
+            Assert.Equal(0, row.ColumnDefinitions[6].Width.Value);
+            Assert.DoesNotContain(row.Children.OfType<TextBlock>(), t => Grid.GetColumn(t) is 4 or 5 or 6);
+
+            var timeTb = row.Children.OfType<TextBlock>().Single(t => Grid.GetColumn(t) == 1);
             Assert.Equal("14:30:00", timeTb.Text);
-            // 优先级列固定 50
-            var prioTb = (TextBlock)row.Children[2];
-            Assert.Equal(50, prioTb.Width);
+            var prioTb = row.Children.OfType<TextBlock>().Single(t => Grid.GetColumn(t) == 3);
             Assert.Equal("8", prioTb.Text);
         });
     }
+
+    private static ScreenRenderer.AlarmRowData Row(string message = "高温报警", int priority = 8,
+        AlarmHistoryStateKind state = AlarmHistoryStateKind.Active, string? category = null, string? op = null)
+        => new("14:30:00", message, priority, category, state, "活动", op);
 
     [Fact]
     public void BuildAlarmRow_AckButton_AddedWhenActionProvided()
     {
         StaRun(() =>
         {
-            int ackCalls = 0;
-            var row = (DockPanel)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, ackAction: () => ackCalls++);
-            // 有确认按钮 = 时间/消息/优先级 + 确认按钮
-            Assert.Equal(4, row.Children.Count);
-            var ackBtn = Assert.IsType<Button>(row.Children[3]);
+            var ackCalls = 0;
+            var row = (Grid)ScreenRenderer.BuildAlarmRow(Row(), ScreenRenderer.AlarmListLayout.Legacy, 12, false, ackAction: () => ackCalls++);
+
+            var actions = row.Children.OfType<StackPanel>().Single(p => Grid.GetColumn(p) == 7);
+            var ackBtn = Assert.IsType<Button>(actions.Children[0]);
             Assert.Equal("确认", ackBtn.Content);
             ackBtn.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(1, ackCalls);
@@ -121,12 +131,57 @@ public class AlarmDisplayTests
     }
 
     [Fact]
-    public void BuildAlarmRow_Acked_DisablesAckButton()
+    public void BuildAlarmRow_JumpButton_UsesSuppliedLocalizedText()
     {
         StaRun(() =>
         {
-            var row = (DockPanel)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, isAcked: true);
-            Assert.Equal(3, row.Children.Count); // 已确认报警不加确认按钮
+            var jumpCalls = 0;
+            var row = (Grid)ScreenRenderer.BuildAlarmRow(Row(), ScreenRenderer.AlarmListLayout.Legacy, 12, false,
+                jumpAction: () => jumpCalls++, jumpText: "跳转");
+
+            var actions = row.Children.OfType<StackPanel>().Single(p => Grid.GetColumn(p) == 7);
+            var jumpBtn = Assert.IsType<Button>(actions.Children[0]);
+            Assert.Equal("跳转", jumpBtn.Content);
+            jumpBtn.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(1, jumpCalls);
+        });
+    }
+
+    [Fact]
+    public void BuildAlarmRow_Acked_NoAckButton()
+    {
+        StaRun(() =>
+        {
+            // 已确认行没有确认动作 → 不生成行内按钮列内容
+            var row = (Grid)ScreenRenderer.BuildAlarmRow(Row(state: AlarmHistoryStateKind.Acked), ScreenRenderer.AlarmListLayout.Legacy, 12, isAcked: true);
+            Assert.DoesNotContain(row.Children.OfType<StackPanel>(), p => Grid.GetColumn(p) == 7);
+        });
+    }
+
+    /// <summary>列配置驱动：开启的列才有子元素，且列宽来自控件属性（与历史报警共用同一套列宽语义）。</summary>
+    [Fact]
+    public void BuildAlarmRow_FullLayout_RendersAllConfiguredColumns()
+    {
+        StaRun(() =>
+        {
+            var layout = new ScreenRenderer.AlarmListLayout(
+                ShowTime: true, ShowPriority: true, ShowCategory: true, ShowState: true, ShowOperator: true,
+                TimeWidth: 140, PriorityWidth: 60, CategoryWidth: 90, StateWidth: 120, OperatorWidth: 90,
+                HighlightUnacked: true);
+
+            var row = (Grid)ScreenRenderer.BuildAlarmRow(
+                Row(category: "温度", state: AlarmHistoryStateKind.Acked, op: "admin"), layout, 13, isAcked: true);
+
+            Assert.Equal(140, row.ColumnDefinitions[1].Width.Value);
+            Assert.Equal(60, row.ColumnDefinitions[3].Width.Value);
+            Assert.Equal(90, row.ColumnDefinitions[4].Width.Value);
+            Assert.Equal(120, row.ColumnDefinitions[5].Width.Value);
+            Assert.Equal(90, row.ColumnDefinitions[6].Width.Value);
+
+            var texts = row.Children.OfType<TextBlock>().ToDictionary(t => Grid.GetColumn(t), t => t.Text);
+            Assert.Equal("温度", texts[4]);
+            Assert.Equal("活动", texts[5]);
+            Assert.Equal("admin", texts[6]);
         });
     }
 
@@ -225,20 +280,22 @@ public class AlarmDisplayTests
         Assert.Equal(custom, backCustom!.DisplayColor);
     }
 
+    /// <summary>行内消息文本（列 2）；列配置驱动后，行的第 2 列固定是消息。</summary>
+    private static TextBlock MessageOf(Grid row)
+        => row.Children.OfType<TextBlock>().Single(t => Grid.GetColumn(t) == 2);
+
     [Fact]
     public void BuildAlarmRow_DisplayColor_OverridesPriorityColor()
     {
         StaRun(() =>
         {
             var custom = new ColorArgb(255, 33, 150, 243); // 蓝色
-            var row = (DockPanel)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, displayColor: custom);
-            var msgTb = (TextBlock)row.Children[1];
-            var prioTb = (TextBlock)row.Children[2];
-            var msgBrush = (SolidColorBrush)msgTb.Foreground;
-            var prioBrush = (SolidColorBrush)prioTb.Foreground;
-            Assert.Equal((byte)33, msgBrush.Color.R);
-            Assert.Equal((byte)150, msgBrush.Color.G);
-            Assert.Equal((byte)243, msgBrush.Color.B);
+            var row = (Grid)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, displayColor: custom);
+            var msgBrush = (SolidColorBrush)MessageOf(row).Foreground;
+            var prioBrush = (SolidColorBrush)row.Children.OfType<TextBlock>()
+                .Single(t => Grid.GetColumn(t) == 3).Foreground;
+
+            Assert.Equal(new Color { A = 255, R = 33, G = 150, B = 243 }, msgBrush.Color);
             Assert.Equal(msgBrush.Color, prioBrush.Color);
         });
     }
@@ -249,26 +306,24 @@ public class AlarmDisplayTests
         StaRun(() =>
         {
             // 未配置自定义色（null）→ 按优先级（≥8 = 红）
-            var row = (DockPanel)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, displayColor: null);
-            var msgTb = (TextBlock)row.Children[1];
-            var brush = (SolidColorBrush)msgTb.Foreground;
-            Assert.Equal((byte)255, brush.Color.R);
-            Assert.Equal((byte)0, brush.Color.G);
-            Assert.Equal((byte)0, brush.Color.B);
+            var row = (Grid)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, displayColor: null);
+            var brush = (SolidColorBrush)MessageOf(row).Foreground;
+
+            Assert.Equal(Colors.Red, brush.Color);
         });
     }
 
     [Fact]
-    public void BuildAlarmRow_Acked_GrayOverridesDisplayColor()
+    public void BuildAlarmRow_Acked_DimsMessageAndIgnoresDisplayColor()
     {
         StaRun(() =>
         {
             var custom = new ColorArgb(255, 33, 150, 243);
-            var row = (DockPanel)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, isAcked: true, displayColor: custom);
-            var msgTb = (TextBlock)row.Children[1];
-            var brush = (SolidColorBrush)msgTb.Foreground;
-            // 已确认报警灰显优先，忽略自定义色
-            Assert.Equal(Brushes.Gray.Color, brush.Color);
+            var row = (Grid)ScreenRenderer.BuildAlarmRow("14:30:00", "高温报警", 8, 12, isAcked: true, displayColor: custom);
+            var brush = (SolidColorBrush)MessageOf(row).Foreground;
+
+            // 已确认报警降饱和优先，忽略自定义色（与历史报警同一取值）
+            Assert.Equal(Color.FromRgb(0x9E, 0x9E, 0x9E), brush.Color);
         });
     }
 }

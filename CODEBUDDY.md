@@ -48,9 +48,10 @@ This is a **WPF-based HMI/SCADA monitoring software** (similar to EasyBuilder Pr
 ```
 Hmi.Core  (net8.0, zero deps — domain models + contracts)
   ↑
-  ├── Hmi.Controls  (net8.0-windows10.0.19041, WPF + LiveCharts2 — renders Widget → FrameworkElement)
+  ├── Hmi.Controls  (net8.0-windows10.0.19041, WPF — renders Widget → FrameworkElement; charts are hand-drawn, no charting package)
   ├── Hmi.Drivers   (net8.0-windows, HslCommunication + NLog — SimDriver + real PLC drivers: 7 brands)
   ├── Hmi.Engine    (net8.0-windows, NLog — polling engine, tag cache, alarms, trends)
+  │     └── also references: Hmi.Drivers (仅 SimSceneManager 用 SimDriver 做离线仿真)
   ├── Hmi.Storage   (net8.0, SqlSugarCore + Microsoft.Data.Sqlite — project save/load, data recording)
   ├── Hmi.Scripting (net8.0-windows10.0.19041, Roslyn + AvalonEdit — C# scripting)
   ├── Hmi.Agent     (net8.0, zero deps — AI natural-language widget generation)
@@ -64,11 +65,11 @@ Hmi.Studio   (net8.0-windows10.0.19041 WinExe, Prism.Wpf + AvalonDock — design
   → depends on: Agent, Core, Controls, Engine, Scripting, Storage
 ```
 
-Key point: `Hmi.Runtime` and `Hmi.Studio` do NOT directly reference the PLC drivers. Drivers are loaded via DI based on the project's device configuration; the engine only programs against `IDeviceDriver`. The real PLC drivers (`HmiPlcFactory` + `HslDeviceDriver`) live inside `Hmi.Drivers` alongside the `SimDriver`.
+Key point: `Hmi.Studio` does not reference the PLC drivers at all. `Hmi.Runtime` and `Hmi.Engine` do reference `Hmi.Drivers`, but only at the composition root or for simulation: `Hmi.Runtime/App.xaml.cs` registers the interface implementations (`IDeviceDriverFactory` → `Hmi.Drivers.DefaultDriverFactory`, `IShModbusProService` → `Hmi.Drivers.ShModbusProService`), while all business code depends solely on `Hmi.Core` contracts (`IDeviceDriver`); `Hmi.Engine` touches concrete drivers only through `SimSceneManager` (offline simulation). Real PLC drivers (`HmiPlcFactory` + `HslDeviceDriver`) live inside `Hmi.Drivers` alongside the `SimDriver`.
 
 ### Layer-by-Layer Breakdown
 
-#### Hmi.Core — Domain Model & Contracts (24 files)
+#### Hmi.Core — Domain Model & Contracts (~48 files)
 
 The foundation. **Must never add external dependencies.** Contains:
 
@@ -79,36 +80,37 @@ The foundation. **Must never add external dependencies.** Contains:
 - **Data Contracts**: `IDataRecordRepository` — repository interface for alarm history, sample records, and audit logs.
 - **I18n**: `ResourceManager` — JSON key-value multi-language with concurrent access support.
 
-#### Hmi.Engine — Runtime Engine (6 files)
+#### Hmi.Engine — Runtime Engine (~18 files)
 
-The "brain" of the runtime. Runs on `net8.0` with only NLog as an external dependency. Key components:
+The "brain" of the runtime. Runs on `net8.0-windows` with NLog as an external dependency, and references `Hmi.Drivers` **only** for the offline simulation scene manager (`SimSceneManager` → `SimDriver`) — all polling logic programs against `Hmi.Core`'s `IDeviceDriver`. Key components:
 
 - **`PollEngine`**: Groups tags by device + scan class into `ScanGroup` instances. Each group gets an independent `PeriodicTimer` loop. Results flow into `TagCache` (which implements `INotifyPropertyChanged` for WPF binding) and are published through a `System.Threading.Channels<BatchUpdate>` pipeline — this producer/consumer model feeds trend buffers and alarm evaluators without coupling.
 - **`TagCache`**: In-memory store mapping tag name → current value. Updates trigger property change notifications. The cache is the single source of truth during a runtime session.
 - **`DeviceManager`**: DI-managed factory. `GetOrCreate(DeviceConfig)` returns a cached `IDeviceDriver` instance. Handles connection lifecycle and reconnection state machine.
 - **`ScanGroup`**: A data class grouping tags that share the same device and scan rate, with the list of `TagRef` for batch reads.
 - **`AlarmEvaluator`**: Subscribes to the `BatchUpdate` channel, evaluates alarm conditions (comparison operators against thresholds), pushes triggered alarms to a real-time queue and persists them via `IDataRecordRepository`.
-- **`TrendBuffer`**: Circular buffer for in-memory real-time trend data. Feeds LiveCharts2 series for real-time curve display.
+- **`TrendBuffer`**: Circular buffer for in-memory real-time trend data. Feeds the hand-drawn WPF chart (`TrendPlot`) for real-time display, and is flushed to SQLite every 5 s as the source of the historical chart.
 
-#### Hmi.Drivers — SimDriver + Real PLC Drivers (3 files)
+#### Hmi.Drivers — SimDriver + Real PLC Drivers (~10 files)
 
 - **`SimDriver`** (offline simulation): Implements `IDeviceDriver`. Has an internal value repository with five configurable behaviors per tag: Fixed, RandomWalk, Increment, Toggle, Sine. Supports cross-tag linked evaluation (e.g., Tag C = Tag A + Tag B). Used for development, demos, and unit testing — no PLC required.
 - **`HmiPlcFactory`**: Static factory. `Create(PlcType, config)` returns `IReadWriteNet` from HslCommunication. Adding a new PLC brand requires only: (1) add enum entry, (2) add a `switch` case in the factory. No changes needed in engine or UI layers.
 - **`HslDeviceDriver`**: Adapter wrapping `IReadWriteNet` → `IDeviceDriver`. Translates `DataType` enums to typed HslCommunication read/write calls. Each read/write is wrapped in try/catch with quality bits set on failure — a failed tag does not crash the batch. Supported PLC types: XinJE (XD/XDH/XDE), Inovance (H3U/H5U via Modbus TCP), Mitsubishi FX3U (A1E), FX5U (MC), Panasonic (Mewtocol), Siemens S7-1200/1500, Modbus TCP.
 
-#### Hmi.Storage — Persistence (3 files)
+#### Hmi.Storage — Persistence (~8 files)
 
 - **`IProjectService` / `ProjectService`**: Dual-mode save/load. Development mode: project saved as a folder of JSON files (Git-diffable). Distribution mode: zipped into a single `.hproj` file. Supports `schemaVersion` migration pipeline for forward/backward compatibility.
 - **`SqlSugarRecordRepository`** (implements `IDataRecordRepository`): CRUD for structured data via SqlSugar ORM on SQLite. Handles alarm history, trend samples, event/audit logs. Swapping to SQL Server or MySQL requires only a connection string change.
 
-#### Hmi.Controls — Rendering Engine (4 files)
+#### Hmi.Controls — Rendering Engine (~36 files)
 
 - **`IScreenRenderer`**: Interface with `Render(Widget, designMode)` → WPF `FrameworkElement`. Both Studio and Runtime consume this.
 - **`WidgetRegistry`**: Maps widget type strings (e.g., "Button", "Lamp") to `WidgetSchema` (property definitions + default bindings) and a renderer factory. The Studio property panel and Runtime renderer both query this registry.
 - **`ScreenRenderer`**: Produces the full screen visual tree from a `Screen` model using `WidgetRegistry`. In design mode, wraps each widget in selection/scale adorners.
-- **`WidgetTypes`**: Defines the widget type constants and their schemas. Uses LiveCharts2 (`LiveChartsCore.SkiaSharpView.Wpf`) for trend curve controls.
+- **`WidgetTypes`**: Defines the widget type constants and their schemas. Trend and pie charts are hand-drawn WPF (`TrendPlot` / `PiePlot`) — no charting package is referenced anywhere in the solution.
+- **`FontAwesomeFonts`**: The **single entry point** for the bundled Font Awesome 7 fonts — used by the font-icon mode of Image/StateImage and by the toolbox glyphs. Do **not** build a `FontFamily` from a pack-URI string with the single-argument constructor: WPF treats the whole string as an *installed* family name, resolves nothing and silently falls back to Arial, so PUA codepoints come out as blank boxes. Use the two-argument form (`new FontFamily(new Uri(FolderUri), "./<file>.otf#<family>")`, which this class implements) and ask `HasGlyph`/`FirstStyleWith` before picking a style. The `IconGlyph` table is guarded by tests: every constant must exist in at least one bundled font, and every widget's toolbox `IconKey` must resolve in Solid.
 
-#### Hmi.Studio — Designer Application (3 files + XAML)
+#### Hmi.Studio — Designer Application (~73 files + XAML)
 
 The editor app. WPF with **Prism.Wpf + Prism.DryIoc** for MVVM infrastructure. Key characteristics:
 
@@ -118,7 +120,7 @@ The editor app. WPF with **Prism.Wpf + Prism.DryIoc** for MVVM infrastructure. K
 - **Undo/Redo**: Command pattern with an operation stack on the widget tree.
 - **Future modules**: All features register as `IModule` via `ModuleCatalog`, even built-in ones — this allows hot-plugging of driver packs, widget packs, or industry-specific plugin modules later.
 
-#### Hmi.Runtime — Kiosk Application (3 files + XAML)
+#### Hmi.Runtime — Kiosk Application (~28 files + XAML)
 
 The full-screen touch runtime. WPF with Prism. Loads a project → connects drivers via DI → starts the polling engine → renders screens through `IScreenRenderer`. Key features:
 
@@ -127,7 +129,7 @@ The full-screen touch runtime. WPF with Prism. Loads a project → connects driv
 - **Screen navigation**: Widget-level navigation buttons trigger screen switches. Prism Navigation is NOT used for screen transitions — this is custom widget-driven navigation.
 - **Reconnection overlay**: When a device goes offline, a semi-transparent "communication interrupted" overlay appears; automatic background reconnection.
 
-#### Hmi.Tests — Test Suite (6 files)
+#### Hmi.Tests — Test Suite (~34 files)
 
 xUnit tests organized by layer:
 
@@ -153,7 +155,7 @@ PLC/Hardware
           → WPF Binding on screen widgets (automatic UI refresh)
           → BatchUpdate published to Channel
             → AlarmEvaluator (check conditions → trigger/ack → SqlSugar persistence)
-            → TrendBuffer (append sample → LiveCharts2 series update)
+            → TrendBuffer (append sample → hand-drawn TrendPlot update; flushed to SQLite for the historical chart)
 ```
 
 Write path is simpler: WPF widget click → ViewModel command → `DeviceManager.WriteAsync(address, value, type)` → `HslDeviceDriver.WriteAsync` → PLC hardware. Write failures set quality to `Bad` and do not crash the UI.
@@ -167,7 +169,7 @@ Write path is simpler: WPF widget click → ViewModel command → `DeviceManager
 | PLC Communication | HslCommunication v12.9.2 | `net8.0-windows` (Hmi.Drivers) |
 | Logging | NLog v6.1.3 (file by date/level, optional DB target) | `net8.0` |
 | ORM | SqlSugarCore v5.1.4 + Microsoft.Data.Sqlite | `net8.0` |
-| Charts/Trends | LiveCharts2 (LiveChartsCore.SkiaSharpView.Wpf) | `net8.0-windows10.0.19041` |
+| Charts/Trends | Hand-drawn WPF (`TrendPlot` / `PiePlot` / `HistoryChart`) — no package | `net8.0-windows10.0.19041` |
 | Studio Docking | Dirkster.AvalonDock v4.72.1 | `net8.0-windows10.0.19041` |
 | Testing | xUnit v2.5.3 + coverlet | `net8.0` |
 | DI Container | Prism.DryIoc (wraps DryIoc) | via Prism |
@@ -182,9 +184,43 @@ Current status (verified 2026-09-02): **M0–M3 are substantially complete**, M4
 - **M1** (MVP): Engine, HSL drivers (7 PLC brands), Studio canvas/drag/property panel, Runtime rendering — done, ~51 controls registered (plan said 20/42).
 - **M2** (Data): Alarms, trends, data recording, recipes — done.
 - **M3** (Experience): User permissions, multi-language, offline simulation UI (`SimSceneDialog`), Kiosk deployment (`KioskLockService`) — done.
-- **M4** (Polish): Excel export and in-app help done; **5000-tag performance baseline not yet done**.
+- **M4** (Polish): Excel export, in-app help, and the **5000-tag performance baseline** are done.
+  Baseline (2026-09-22, `Hmi.Tests/PerformanceBaselineTests`, SimDriver in-memory): first cycle fills 5001 tags in 260 ms;
+  steady state 175.4 ms per 200 ms scan cycle, 28,507 points/s, `TagCache.Snapshot()` 1.2 ms, 9 MB managed memory.
+  Real PLCs will need block-read merging (`MergeGap`) for this tag count since the in-memory baseline already uses ~88% of the scan period.
+- **Block-read merging** (fixed and measured against a real 信捷 internal-protocol endpoint on 127.0.0.1:502, 2026-09-22):
+  - Correctness fixes that landed with it: `ExpandResults` decodes by **word offset** (it used to assume tight packing, so any
+    address gap — e.g. the default `AddressMergeGap = 5` — returned *another register's value*); block length now covers
+    multi-word members (Int32/Double); bit areas (X/Y/M) are merged separately and read via `ReadBool`; single-member
+    "blocks" keep their own type instead of becoming `Raw`.
+  - Protocol limits live in `Hmi.Core/PlcProtocolLimits.cs` (single source shared by driver + advisor): 信捷 120 words /
+    1920 bits / 10000-address boundary; Modbus & Inovance 120 registers; others fall back to `MaxBatchSize` (not protocol-verified).
+  - Measured benefit, 1000 contiguous D tags: driver read time per cycle **165 ms → ~4 ms**, protocol requests **1000 → 9**.
+    `MergeGap` must be ≥ the real address stride (stride 4 needs gap ≥ 5) or nothing merges.
+  - `Hmi.Engine/ScanBudgetAdvisor` estimates requests/cycle-cost per device × scan class and drives the Studio variable-table
+    hint (config-time only; runtime behaviour unchanged).
+  - Real-machine tool: **`Hmi.PlcBench`** — deliberately *not* in `Hmi.slnx` (it references the local `ShLib.dll` for its
+    self-hosted `XinjieServer`). Modes: `probe`, `matrix`, `reliability`, `write-latency`; see its `--help`.
+    `reliability` injects an outage (stop the self-hosted server, or a local TCP gate for external endpoints) and asserts
+    failure isolation: writes return `false` (no exception), the first non-Good quality is `CommError`, `IsConnected` flips,
+    and reconnection completes automatically after the line returns. `write-latency` compares write latency under read load
+    vs idle and prints HSL lock-wait counters.
+  - **Failure / recovery timing** (measured 2026-09-22):
+    - Outage detection (line cut → first `CommError`) ≈ **`DeviceConfig.TimeoutMs` + 1.1 s** (3000 ms → 4.1 s;
+      1000 ms → 2.1 s). `HmiPlcFactory` uses `TimeoutMs` for both connect and receive timeout; the driver also
+      aborts the rest of a batch as `CommError` once a frame fails after ≥0.5 s (a bad address on a healthy link fails
+      in milliseconds, so it can't trigger this). Socket-reset style outages (TCP gate) surface in ~0.5 s.
+    - `MaxBatchFailures = 1` — one fully-failed batch declares the link down; reads then take the "not connected"
+      fast path (≈0 ms) until `DeviceManager` reconnects.
+    - Reconnect backoff 1/2/4/8 s, capped at **10 s** (`DeviceManager.MaxReconnectBackoffMs`); worst-case recovery after
+      the line returns ≈ the current backoff.
+    - Write latency under read load is *not* a scheduling problem: on the real endpoint max write latency was **0.20×** a
+      read cycle with P95 identical to idle — no write-priority gate needed (HSL serializes frames fairly).
+  - **Quality semantics**: a read that was sent but produced no usable data (down / timeout / no response / bad response)
+    → `CommError`; a request never sent (unsupported data type, …) → `Bad`. During an outage the quality is `CommError`
+    from the first failing frame (it used to drift `Bad → CommError` as the connected flag flipped).
 
-Remaining work is tracked in `TODO.md` (§6 roadmap, items F01–F27; e.g. F16 performance = M4-1).
+Remaining work is tracked in `TODO.md` (§5 roadmap, items F01–F27; closed items are listed in that file's header).
 Extending the control library via plugins is documented in `插件控件开发指南.md`.
 
 ### Adding New Features

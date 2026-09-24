@@ -118,34 +118,49 @@ public class M1_IntegrationTests
         var sim = new SimDriver("Sim1");
         await sim.ConnectAsync();
         sim.Register("Motor_Run", 0, new FixedBehavior(0)); // PLC 值为 0
+        sim.Register("Heartbeat", 1, new FixedBehavior(1)); // 未被抑制的伴随变量：作为"轮询跑过"的证据
 
         var dm = new DeviceManager();
         dm.Register(sim);
         var cache = new TagCache();
         var engine = new PollEngine(dm, cache);
         engine.MergeGap = 0;
+
+        // 订阅通道替代固定延时：固定延时在高负载下可能跑到抑制窗口之外，导致偶发失败
+        var polls = engine.Subscribe();
+
         engine.Configure(new[]
         {
             new ScanGroup
             {
                 DeviceId = "Sim1", PeriodMs = 50,
-                RefList = { new TagRef("Motor_Run", "M_Run", DataType.Int16) }
+                RefList =
+                {
+                    new TagRef("Motor_Run", "M_Run", DataType.Int16),
+                    new TagRef("Heartbeat", "M_Beat", DataType.Int16)
+                }
             }
         });
         engine.Start();
 
-        // 模拟写入：乐观更新 + 抑制窗口 300ms
-        cache.SetWithSuppress("Motor_Run", 1, TimeSpan.FromMilliseconds(300));
+        // 模拟写入：乐观更新 + 抑制窗口（窗口取得足够宽——窗口过期后的恢复行为
+        // 由 WriteSuppression_ExpiresAndResumesNormalPolling 单独覆盖）
+        cache.SetWithSuppress("Motor_Run", 1, TimeSpan.FromSeconds(5));
 
-        // 等待两轮轮询完成
-        await Task.Delay(150);
+        // 等待两轮轮询真正完成：被抑制的 Motor_Run 不会发布更新，每轮的 Heartbeat 会
+        for (int i = 0; i < 2; i++)
+        {
+            var readTask = polls.ReadAsync().AsTask();
+            var completed = await Task.WhenAny(readTask, Task.Delay(5000));
+            Assert.True(completed == readTask, "等待轮询完成超时（5s）");
+        }
 
         // 断言：抑制窗口内，缓存值应保持乐观写入的 1，不被轮询读回的 0 覆盖
         var cached = cache.Get("Motor_Run");
+        engine.Stop();
+
         Assert.Equal(Quality.Good, cached.Quality);
         Assert.Equal(1, Convert.ToInt32(cached.Raw));
-
-        engine.Stop();
     }
 
     [Fact]

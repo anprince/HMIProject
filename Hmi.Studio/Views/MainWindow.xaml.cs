@@ -57,11 +57,15 @@ public partial class MainWindow : Window
                 // 插件已注册，动态生成"窗口"下拉里的插件面板菜单入口
                 BuildPluginMenuItems();
             }), System.Windows.Threading.DispatcherPriority.Loaded);
-            // 弹出方案列表
-            Dispatcher.BeginInvoke(new Action(() =>
+            // 弹出方案列表（命令行已指定工程时不弹：它是模态窗，无人值守启动下会一直挡在
+            // 界面前等人点，与自动化/联机调试场景冲突）
+            if (!App.HasStartupProjectPath)
             {
-                _vm.OpenSolutionListCommand.Execute(null);
-            }), System.Windows.Threading.DispatcherPriority.Loaded);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _vm.OpenSolutionListCommand.Execute(null);
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            }
         };
 
         // 用 PreviewKeyDown（隧道事件）而非 KeyDown（冒泡）：确保在子控件

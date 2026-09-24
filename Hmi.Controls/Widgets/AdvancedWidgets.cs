@@ -148,8 +148,41 @@ public sealed class LiquidLevelWidget : DataBoundWidget, IHasBorder
 
 public sealed class PieChartWidget : Widget
 {
-    [Category("数据"), DisplayName("扇区映射"), Description("扇区（标签-PLC变量名）映射列表")]
-    public List<(string Label, string TagName)> Slices { get; set; } = new();
+    [Category("数据"), DisplayName("扇区"), Description("扇区列表：每项可绑一个变量取实时值，不绑变量则用静态值（属性面板里点右侧按钮编辑）")]
+    public List<PieSlice> Slices { get; set; } = new();
+
+    [Category("外观"), DisplayName("显示百分比"), Description("在扇区上标注占比与数值")]
+    public bool ShowPercent { get; set; } = true;
+
+    [Category("外观"), DisplayName("显示图例"), Description("在右侧显示「颜色 + 标签 + 数值」的图例")]
+    public bool ShowLegend { get; set; } = true;
+
+    [Category("行为"), DisplayName("按值排序"), Description("按数值从大到小排列扇区（小扇区不再被挤在一起）")]
+    public bool SortByValue { get; set; } = true;
+}
+
+/// <summary>
+/// 饼图的一个扇区：绑变量取实时值，或（不绑变量时）使用静态值。
+/// </summary>
+/// <remarks>
+/// 属性名 <see cref="TagName"/> 是对外的兼容锚点：<c>Screen.GetAllReferencedTagNames</c> 用反射按这个名字
+/// 采集变量引用（供变量校验与可见变量解析用）。早期用 <c>(string Label, string TagName)</c> 元组时，
+/// 元组的元素是**字段** Item1/Item2 而不是属性，反射按 "TagName" 取不到任何东西，
+/// 饼图的变量因此从未进入引用清单——改成显式类型后这条路径才真正生效。
+/// </remarks>
+public sealed class PieSlice
+{
+    [Category("数据"), DisplayName("标签"), Description("图例与扇区上显示的名称")]
+    public string Label { get; set; } = "";
+
+    [Category("数据"), DisplayName("变量"), Description("绑定的PLC变量名（写法与其它控件一致，通常是「分组.变量名」）；留空则用静态值")]
+    public string TagName { get; set; } = "";
+
+    [Category("数据"), DisplayName("静态值"), Description("不绑变量时使用的固定数值")]
+    public double Value { get; set; }
+
+    [Category("外观"), DisplayName("颜色"), Description("扇区颜色（#RRGGBB / #AARRGGBB）；留空则用内置调色板")]
+    public ColorArgb? Color { get; set; }
 }
 
 // ---- 报警与事件 ----
@@ -201,6 +234,73 @@ public sealed class AlarmDisplayWidget : Widget, IHasBorder, IHasFont
     [Category("数据"), DisplayName("最低优先级"), Description("报警最低优先级（null=全部）"),
      WidgetEditor("Numeric")]
     public int? MinPriority { get; set; }
+
+    // ─── 列显隐与列宽（与历史报警共用同一套列语义，两张表并排像同一个控件族）───
+
+    [Category("列"), DisplayName("时间列"), Description("是否显示时间列")]
+    public bool ShowTimeColumn { get; set; } = true;
+    [Category("列"), DisplayName("优先级列"), Description("是否显示优先级列")]
+    public bool ShowPriorityColumn { get; set; } = true;
+    [Category("列"), DisplayName("类别列"), Description("是否显示报警类别列（默认关：多数工程未填类别）")]
+    public bool ShowCategoryColumn { get; set; }
+    [Category("列"), DisplayName("状态列"), Description("是否显示状态列（活动/已清除/已确认）")]
+    public bool ShowStateColumn { get; set; } = true;
+    [Category("列"), DisplayName("操作员列"), Description("是否显示操作员列（确认人；默认关）")]
+    public bool ShowOperatorColumn { get; set; }
+
+    [Category("列"), DisplayName("时间列宽"), Description("时间列宽度（像素）"), WidgetEditor("Numeric", Min = 40, Max = 400)]
+    public double TimeColumnWidth { get; set; } = 140;
+    [Category("列"), DisplayName("优先级列宽"), Description("优先级列宽度（像素）"), WidgetEditor("Numeric", Min = 20, Max = 200)]
+    public double PriorityColumnWidth { get; set; } = 60;
+    [Category("列"), DisplayName("类别列宽"), Description("类别列宽度（像素）"), WidgetEditor("Numeric", Min = 20, Max = 300)]
+    public double CategoryColumnWidth { get; set; } = 90;
+    [Category("列"), DisplayName("状态列宽"), Description("状态列宽度（像素）"), WidgetEditor("Numeric", Min = 20, Max = 300)]
+    public double StateColumnWidth { get; set; } = 120;
+    [Category("列"), DisplayName("操作员列宽"), Description("操作员列宽度（像素）"), WidgetEditor("Numeric", Min = 20, Max = 300)]
+    public double OperatorColumnWidth { get; set; } = 90;
+
+    [Category("列"), DisplayName("时间格式"), Description("时间列显示格式")]
+    public AlarmTimeFormat TimeFormat { get; set; } = AlarmTimeFormat.HHmmss;
+
+    // ─── 过滤 / 排序 / 条数 ───
+
+    [Category("数据"), DisplayName("类别过滤"), Description("只显示该类别（报警定义的类别字段）；空=全部类别")]
+    public string CategoryFilter { get; set; } = "";
+
+    [Category("数据"), DisplayName("排序字段"), Description("排序依据")]
+    public AlarmSortField SortBy { get; set; } = AlarmSortField.Priority;
+
+    [Category("数据"), DisplayName("降序"), Description("排序方向：勾选=降序（优先级高的在前 / 时间新的在前）")]
+    public bool SortDescending { get; set; } = true;
+
+    [Category("数据"), DisplayName("最多显示"), Description("最多显示条数（0=不限）"), WidgetEditor("Numeric", Min = 0, Max = 500)]
+    public int MaxRows { get; set; }
+
+    [Category("行为"), DisplayName("自动滚到最新"), Description("列表刷新后自动滚到最新一条（排序为时间降序时有意义）")]
+    public bool AutoScrollToNewest { get; set; }
+
+    // ─── 处置（A 组）───
+
+    [Category("行为"), DisplayName("行内确认按钮"), Description("每行显示「确认」按钮")]
+    public bool ShowAckButtons { get; set; } = true;
+
+    [Category("行为"), DisplayName("批量确认按钮"), Description("表头显示「确认选中」「全部确认」按钮")]
+    public bool ShowBulkAckButtons { get; set; } = true;
+
+    [Category("行为"), DisplayName("未确认闪烁"), Description("未确认的行整行闪烁（默认关，避免干扰）")]
+    public bool BlinkUnacked { get; set; }
+
+    // ─── 行点击（C 组）───
+
+    [Category("行为"), DisplayName("行点击动作"), Description("单击行的行为：选中 / 跳转画面")]
+    public AlarmRowClickAction RowClickAction { get; set; } = AlarmRowClickAction.Select;
+
+    [Category("行为"), DisplayName("跳转目标画面"), Description("行点击动作=跳转时的目标画面"),
+     WidgetEditor("ScreenSelector")]
+    public string TargetScreenId { get; set; } = "";
+
+    [Category("行为"), DisplayName("行内跳转按钮"), Description("每行显示「跳转」按钮（不改变行点击行为）")]
+    public bool ShowJumpButton { get; set; }
 }
 
 public sealed class AlarmBarWidget : Widget, IHasFont, IHasBorder
@@ -241,6 +341,147 @@ public sealed class AlarmBarWidget : Widget, IHasFont, IHasBorder
 
     [Category("行为"), DisplayName("闪烁"), Description("是否闪烁")]
     public bool Blink { get; set; } = true;
+
+    [Category("行为"), DisplayName("显示形态"),
+     Description("静态=最高优先级一条；横向滚动=消息右到左循环滚动；多条轮播=按优先级轮播前 N 条")]
+    public AlarmBarScrollMode ScrollMode { get; set; } = AlarmBarScrollMode.Static;
+
+    [Category("行为"), DisplayName("轮播条数"), Description("多条轮播时轮播的报警条数"),
+     WidgetEditor("Numeric", Min = 1, Max = 20)]
+    public int DisplayCount { get; set; } = 3;
+
+    [Category("行为"), DisplayName("滚动速度"), Description("横向滚动速度（像素/秒）"),
+     WidgetEditor("Numeric", Min = 1, Max = 600)]
+    public double ScrollSpeed { get; set; } = 60;
+
+    [Category("行为"), DisplayName("轮播间隔"), Description("多条轮播时每条停留时长（毫秒）"),
+     WidgetEditor("Numeric", Min = 500, Max = 60000)]
+    public int CarouselIntervalMs { get; set; } = 3000;
+
+    [Category("行为"), DisplayName("目标画面"), Description("点击报警条跳转的画面（空=不跳转）"),
+     WidgetEditor("ScreenSelector")]
+    public string TargetScreenId { get; set; } = "";
+}
+
+/// <summary>报警条显示形态</summary>
+public enum AlarmBarScrollMode
+{
+    /// <summary>静态：只显示最高优先级一条 + 剩余计数（默认，与旧版行为一致）</summary>
+    Static = 0,
+
+    /// <summary>横向滚动：整条消息从右到左循环滚动，右侧固定显示剩余计数</summary>
+    Scroll = 1,
+
+    /// <summary>多条轮播：按优先级降序轮播前 N 条，文本前缀 i/N</summary>
+    Carousel = 2,
+}
+
+/// <summary>「历史报警」控件的默认时间范围</summary>
+public enum AlarmHistoryRange
+{
+    Today = 0,
+    Last24Hours = 1,
+    Last7Days = 2,
+    Last30Days = 3,
+    All = 4,
+    Custom = 5,
+}
+
+/// <summary>「历史报警」的确认状态过滤</summary>
+public enum AlarmHistoryAckFilter
+{
+    All = 0,
+    Acked = 1,
+    Unacked = 2,
+}
+
+/// <summary>历史报警行的状态（由 AlarmRecord 的清除/确认时间推导；驱动状态文案配色）</summary>
+public enum AlarmHistoryStateKind
+{
+    /// <summary>活动（未清除、未确认）</summary>
+    Active = 0,
+
+    /// <summary>已清除但未确认</summary>
+    Cleared = 1,
+
+    /// <summary>已确认（确认动作也意味着这条报警已被处理）</summary>
+    Acked = 2,
+}
+
+/// <summary>
+/// 历史报警——从运行端 SQLite 历史库回看报警记录（时间范围/类别/优先级/确认状态过滤 + 分页 + CSV 导出）。
+/// 控件本身不访问数据库：运行时由装配层查询并填充列表，设计模式填示例行（与报警列表同一套"所见即所得"约定）。
+/// </summary>
+public sealed class AlarmHistoryWidget : Widget, IHasBorder, IHasFont
+{
+    public AlarmHistoryWidget()
+    {
+        BackgroundColor = new ColorArgb(255, 20, 20, 20);
+        BorderBrush = new ColorArgb(255, 80, 80, 80);
+        BorderThickness = 1;
+        BorderRadius = 0;
+        FontFamily = null;
+        FontWeight = WidgetFontWeight.Normal;
+        FontStyle = WidgetFontStyle.Normal;
+        TextAlignment = WidgetTextAlignment.Left;
+        VerticalAlignment = WidgetVerticalAlignment.Center;
+    }
+
+    // ─── 外观（IHasBorder / IHasFont）───
+
+    [Category("外观"), Description("控件背景色")]
+    public ColorArgb? BackgroundColor { get; set; }
+    [Category("外观"), Description("边框颜色")]
+    public ColorArgb? BorderBrush { get; set; }
+    [Category("外观"), Description("边框宽度")]
+    public double BorderThickness { get; set; }
+    [Category("外观"), Description("圆角半径")]
+    public double BorderRadius { get; set; }
+
+    [Category("外观"), Description("字体名称")]
+    public string? FontFamily { get; set; }
+    [Category("外观"), Description("字体粗细")]
+    public WidgetFontWeight FontWeight { get; set; }
+    [Category("外观"), Description("字体样式")]
+    public WidgetFontStyle FontStyle { get; set; }
+    [Category("外观"), Description("水平文本对齐")]
+    public WidgetTextAlignment TextAlignment { get; set; }
+    [Category("外观"), Description("垂直对齐")]
+    public WidgetVerticalAlignment VerticalAlignment { get; set; }
+
+    [Category("外观"), DisplayName("字号"), Description("表格字号"), WidgetEditor("Numeric", Min = 6, Max = 200)]
+    public double FontSize { get; set; } = 12;
+
+    [Category("外观"), DisplayName("行高"), Description("数据行高度（像素）"), WidgetEditor("Numeric", Min = 20, Max = 200)]
+    public double RowHeight { get; set; } = 40;
+
+    [Category("外观"), DisplayName("显示表头"), Description("是否显示列头（时间/消息/优先级/状态/操作员）")]
+    public bool ShowHeader { get; set; } = true;
+
+    // ─── 数据与交互 ───
+
+    [Category("数据"), DisplayName("默认时间范围"),
+     Description("打开画面时的时间范围（自定义=运行时由起止日期选择器决定）")]
+    public AlarmHistoryRange DefaultRange { get; set; } = AlarmHistoryRange.Today;
+
+    [Category("数据"), DisplayName("类别过滤"), Description("报警类别（报警定义的类别字段）；空=全部类别")]
+    public string CategoryFilter { get; set; } = "";
+
+    [Category("数据"), DisplayName("最低优先级"), Description("报警最低优先级（null=全部）"),
+     WidgetEditor("Numeric")]
+    public int? MinPriority { get; set; }
+
+    [Category("数据"), DisplayName("确认状态"), Description("确认状态过滤（全部/仅已确认/仅未确认）")]
+    public AlarmHistoryAckFilter AckFilter { get; set; } = AlarmHistoryAckFilter.All;
+
+    [Category("数据"), DisplayName("每页条数"), Description("分页大小（条/页）"), WidgetEditor("Numeric", Min = 5, Max = 500)]
+    public int PageSize { get; set; } = 20;
+
+    [Category("行为"), DisplayName("显示过滤栏"), Description("是否显示顶部过滤栏（时间范围/翻页/导出）")]
+    public bool ShowFilterBar { get; set; } = true;
+
+    [Category("行为"), DisplayName("显示导出"), Description("是否显示 CSV 导出按钮")]
+    public bool ShowExportButton { get; set; } = true;
 }
 
 public sealed class EventDisplayWidget : Widget, IHasBorder
@@ -295,6 +536,39 @@ public sealed class ScreenJumpWidget : Widget, IHasBorder
     public string TargetScreenId { get; set; } = "";
     [Category("内容"), DisplayName("按钮标签"), Description("按钮显示文本")]
     public string Label { get; set; } = ">>";
+
+    /// <summary>
+    /// 按钮字号。**默认 0 = 不设置**，沿用 WPF Button 的既有默认值——
+    /// 老画面（标题栏里的「IO 监控」「← 主画面」）外观因此完全不变；底部导航条这类新场景显式设 14。
+    /// </summary>
+    [Category("外观"), DisplayName("字号"), Description("按钮字号（0=沿用默认）"),
+     WidgetEditor("Numeric", Min = 0, Max = 72)]
+    public double FontSize { get; set; }
+
+    /// <summary>
+    /// 按钮文字颜色。默认深灰——与历史行为一致（此前硬编码浅蓝底 + 主题深色字）。
+    /// 放在深色标题条上做导航时显式设为白色。
+    /// </summary>
+    [Category("外观"), DisplayName("文字色"), Description("按钮文字颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb FontColor { get; set; } = new(255, 32, 32, 32);
+
+    // ─── 当前页高亮（底部导航条用：标出"你在这里"）───
+
+    /// <summary>当前画面等于目标画面时用高亮色显示（默认关闭，保证既有画面零变化）</summary>
+    [Category("行为"), DisplayName("当前页高亮"), Description("当前画面等于目标画面时用高亮色显示")]
+    public bool HighlightWhenActive { get; set; }
+
+    /// <summary>高亮底色（当前页）</summary>
+    [Category("行为"), DisplayName("高亮底色"), Description("当前页的高亮底色"), WidgetEditor("ColorPicker")]
+    public ColorArgb ActiveColor { get; set; } = new(255, 33, 150, 243);
+
+    /// <summary>非当前页底色（null=沿用背景色）</summary>
+    [Category("行为"), DisplayName("非高亮底色"), Description("非当前页的底色（空=沿用背景色）"), WidgetEditor("ColorPicker")]
+    public ColorArgb? InactiveColor { get; set; }
+
+    /// <summary>当前页文字色（null=沿用文字色）</summary>
+    [Category("行为"), DisplayName("高亮文字色"), Description("当前页的文字色（空=沿用文字色）"), WidgetEditor("ColorPicker")]
+    public ColorArgb? ActiveFontColor { get; set; }
 }
 
 public sealed class UserLoginWidget : Widget, IHasBorder

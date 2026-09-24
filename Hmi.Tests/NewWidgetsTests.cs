@@ -38,8 +38,6 @@ public class NewWidgetsTests
     [InlineData(nameof(WidgetType.Panel), typeof(PanelWidget))]
     [InlineData(nameof(WidgetType.Led), typeof(LedWidget))]
     [InlineData(nameof(WidgetType.Wave), typeof(WaveWidget))]
-    [InlineData(nameof(WidgetType.Pipe), typeof(PipeWidget))]
-    [InlineData(nameof(WidgetType.Valve), typeof(ValveWidget))]
     [InlineData(nameof(WidgetType.Blower), typeof(BlowerWidget))]
     [InlineData(nameof(WidgetType.Conveyor), typeof(ConveyorWidget))]
     [InlineData(nameof(WidgetType.Bottle), typeof(BottleWidget))]
@@ -93,17 +91,26 @@ public class NewWidgetsTests
     [Fact]
     public void IndustrialWidget_RoundTrip_PreservesState()
     {
-        var valve = RoundTrip(new ValveWidget { IsOpen = true, TagName = "IO.Valve" });
-        Assert.True(valve.IsOpen);
-        Assert.Equal("IO.Valve", valve.TagName);
+        var conveyor = RoundTrip(new ConveyorWidget { Style = ConveyorStyle.Upslope, Direction = ConveyorDirection.Reverse, ShowText = true, Text = "1# 皮带机" });
+        Assert.Equal(ConveyorStyle.Upslope, conveyor.Style);
+        Assert.Equal(ConveyorDirection.Reverse, conveyor.Direction);
+        Assert.True(conveyor.ShowText);
+        Assert.Equal("1# 皮带机", conveyor.Text);
 
-        var blower = RoundTrip(new BlowerWidget { Running = true, BladeCount = 8 });
+        var knife = RoundTrip(new KnifeSwitchWidget { IsOn = true, TagName = "IO.Auto", OnText = "合", OffText = "断", TiltAngle = 30, ShowText = true });
+        Assert.True(knife.IsOn);
+        Assert.Equal("IO.Auto", knife.TagName);
+        Assert.Equal("合", knife.OnText);
+        Assert.Equal("断", knife.OffText);
+        Assert.Equal(30, knife.TiltAngle);
+
+        var blower = RoundTrip(new BlowerWidget { Running = true, BladeCount = 8, OutletDirection = OutletDirection.Right, ShowText = true, Text = "引风机", SpeedScale = 0.2 });
         Assert.True(blower.Running);
         Assert.Equal(8, blower.BladeCount);
-
-        var pipe = RoundTrip(new PipeWidget { Direction = PipeDirection.Vertical, Flowing = true });
-        Assert.Equal(PipeDirection.Vertical, pipe.Direction);
-        Assert.True(pipe.Flowing);
+        Assert.Equal(OutletDirection.Right, blower.OutletDirection);
+        Assert.True(blower.ShowText);
+        Assert.Equal("引风机", blower.Text);
+        Assert.Equal(0.2, blower.SpeedScale);
     }
 
     [Fact]
@@ -279,20 +286,6 @@ public class NewWidgetsTests
             var fe = renderer.Render(w, designMode: false);
 
             Assert.NotNull(FindTagged<StackPanel>(fe, "LedPanel"));
-        });
-    }
-
-    [Fact]
-    public void Valve_Render_HasHandleAndStateRingTag()
-    {
-        StaRun(() =>
-        {
-            var renderer = new ScreenRenderer();
-            var w = new ValveWidget { IsOpen = false, Width = 80, Height = 80 };
-            var fe = renderer.Render(w, designMode: false);
-
-            Assert.NotNull(FindTagged<FrameworkElement>(fe, "ValveHandle"));
-            Assert.NotNull(FindTagged<Ellipse>(fe, "ValveStateRing"));
         });
     }
 
@@ -711,29 +704,137 @@ public class NewWidgetsTests
     }
 
     [Fact]
-    public void Pipe_Render_FlowingAddsPipeFlowTag()
-    {
-        StaRun(() =>
-        {
-            var renderer = new ScreenRenderer();
-            var w = new PipeWidget { Flowing = true, Width = 120, Height = 30, Direction = PipeDirection.Horizontal };
-            var fe = renderer.Render(w, designMode: false);
-
-            Assert.NotNull(FindTagged<FrameworkElement>(fe, "PipeFlow"));
-        });
-    }
-
-    [Fact]
     public void Conveyor_Render_HasBeltAndRollersTag()
     {
         StaRun(() =>
         {
             var renderer = new ScreenRenderer();
-            var w = new ConveyorWidget { RollerCount = 6, Width = 200, Height = 60 };
+            var w = new ConveyorWidget { Width = 200, Height = 60 };
             var fe = renderer.Render(w, designMode: false);
 
             Assert.NotNull(FindTagged<FrameworkElement>(fe, "ConveyorBelt"));
-            Assert.NotNull(FindTagged<Canvas>(fe, "ConveyorRollers"));
+            Assert.NotNull(FindTagged<Canvas>(fe, "ConveyorPulleyL"));
+            Assert.NotNull(FindTagged<Canvas>(fe, "ConveyorPulleyR"));
+        });
+    }
+
+    [Fact]
+    public void Conveyor_Render_HasPulleysDashAndText()
+    {
+        StaRun(() =>
+        {
+            var renderer = new ScreenRenderer();
+            var w = new ConveyorWidget
+            {
+                Style = ConveyorStyle.Upslope,
+                Direction = ConveyorDirection.Reverse,
+                ShowText = true,
+                Text = "1# 皮带机",
+                Width = 220,
+                Height = 60
+            };
+            var fe = renderer.Render(w, designMode: false);
+
+            // 端部滚筒（运行时按线速度转）+ 沿整条环路流动的带筋虚线
+            Assert.NotNull(FindTagged<Canvas>(fe, "ConveyorPulleyL"));
+            Assert.NotNull(FindTagged<Canvas>(fe, "ConveyorPulleyR"));
+            Assert.NotNull(FindTagged<System.Windows.Shapes.Path>(fe, "ConveyorBeltDash"));
+
+            var text = FindTagged<TextBlock>(fe, "ConveyorText");
+            Assert.NotNull(text);
+            Assert.Equal("1# 皮带机", text!.Text);
+        });
+    }
+
+    [Fact]
+    public void BarChart_Render_HasAxesGridBarsAndValues()
+    {
+        StaRun(() =>
+        {
+            var renderer = new ScreenRenderer();
+            var w = new BarGraphWidget
+            {
+                Width = 420,
+                Height = 240,
+                AutoScale = true,
+                ShowGrid = true,
+                ShowValue = true,
+                Bars =
+                {
+                    new BarItem { Label = "周一", Value = 1.5 },
+                    new BarItem { Label = "周二", Value = 2.8 },
+                    new BarItem { Label = "周三", Value = 12.4 },
+                }
+            };
+            var fe = renderer.Render(w, designMode: false);
+
+            for (int i = 0; i < w.Bars.Count; i++)
+            {
+                var bar = FindTagged<Border>(fe, $"Bar{i}");
+                Assert.NotNull(bar);
+                Assert.True(bar!.Height > 0, $"第 {i} 根柱子应有高度");   // 有值就要画出来
+                Assert.NotNull(FindTagged<TextBlock>(fe, $"BarValue{i}"));
+                Assert.NotNull(FindTagged<TextBlock>(fe, $"BarLabel{i}"));
+            }
+
+            Assert.NotNull(FindTagged<FrameworkElement>(fe, "BarGrid0"));   // 网格线
+            Assert.NotNull(FindTagged<TextBlock>(fe, "BarTick4"));           // Y 轴刻度
+        });
+    }
+
+    [Fact]
+    public void BarChart_AutoScale_RoundsToNiceTicks()
+    {
+        Assert.Equal(2000, BarChartGeometry.NiceCeil(1430), 3);   // 1430 → 2×10³
+        Assert.Equal(10000, BarChartGeometry.NiceCeil(10000), 3);
+        Assert.Equal(1, BarChartGeometry.NiceCeil(0.8), 3);
+        Assert.Equal(5, BarChartGeometry.NiceCeil(3.2), 3);
+
+        var w = new BarGraphWidget { Width = 400, Height = 200, AutoScale = true };
+        var g = BarChartGeometry.Compute(w, new[] { 1430d, 900d });
+        Assert.Equal(0, g.Lo, 3);
+        Assert.Equal(2000, g.Hi, 3);
+        Assert.True(g.PlotW > 0 && g.PlotH > 0);
+    }
+
+    [Fact]
+    public void BarChart_BarsTagsAreCollectedForScan()
+    {
+        // 扫描侧必须收集 Bars 里绑定的变量，否则运行时读不到值（图表永远停在设计期预览值）
+        var screen = new Hmi.Core.Screen
+        {
+            Widgets =
+            {
+                new BarGraphWidget
+                {
+                    Bars =
+                    {
+                        new BarItem { TagName = "数值.Speed" },
+                        new BarItem { TagName = "数值.Count" },
+                    }
+                }
+            }
+        };
+
+        var names = Hmi.Core.Screen.GetAllReferencedTagNames(new[] { screen });
+        Assert.Contains("数值.Speed", names);
+        Assert.Contains("数值.Count", names);
+    }
+
+    [Fact]
+    public void BarGraph_SingleBar_StillRendersTrackAndFill()
+    {
+        // 兼容旧用法：Bars 为空时仍是"轨道 + 填充条"，按 Min/Max 归一化
+        StaRun(() =>
+        {
+            var renderer = new ScreenRenderer();
+            var w = new BarGraphWidget { Width = 200, Height = 20, Min = 0, Max = 100, Value = 25 };
+            var fe = renderer.Render(w, designMode: false);
+
+            Assert.NotNull(FindTagged<Border>(fe, "BarTrack"));
+            var fill = FindTagged<Border>(fe, "BarFill");
+            Assert.NotNull(fill);
+            Assert.Equal(50, fill!.Width, 3);   // 25/100 × 200
         });
     }
 
@@ -748,6 +849,54 @@ public class NewWidgetsTests
 
             Assert.NotNull(FindTagged<Canvas>(fe, "BlowerBlades"));
         });
+    }
+
+    [Fact]
+    public void Blower_Render_OutletDirectionAndText()
+    {
+        StaRun(() =>
+        {
+            var renderer = new ScreenRenderer();
+            var w = new BlowerWidget { OutletDirection = OutletDirection.Right, ShowText = true, Text = "引风机", Width = 160, Height = 200 };
+            var fe = renderer.Render(w, designMode: false);
+
+            Assert.NotNull(FindTagged<Canvas>(fe, "BlowerBlades"));
+            var text = FindTagged<TextBlock>(fe, "BlowerText");
+            Assert.NotNull(text);
+            Assert.Equal("引风机", text!.Text);
+        });
+    }
+
+    [Fact]
+    public void KnifeSwitch_Render_HasDialPointerAndFixedLabels()
+    {
+        StaRun(() =>
+        {
+            var renderer = new ScreenRenderer();
+            var w = new KnifeSwitchWidget { IsOn = false, ShowText = true, OnText = "合上", OffText = "断开", Width = 120, Height = 120 };
+            var fe = renderer.Render(w, designMode: false);
+
+            // 渲染成 Button，运行时才挂得上点击切换
+            Assert.IsType<System.Windows.Controls.Button>(fe);
+            Assert.NotNull(FindTagged<FrameworkElement>(fe, "KnifePointer"));
+            Assert.NotNull(FindTagged<Border>(fe, "KnifeGrip"));
+
+            // 两态文字固定在盘面两侧，不随手柄移动
+            Assert.Equal("断开", FindTagged<TextBlock>(fe, "KnifeTextOff")!.Text);
+            Assert.Equal("合上", FindTagged<TextBlock>(fe, "KnifeTextOn")!.Text);
+        });
+    }
+
+    [Fact]
+    public void KnifeSwitch_LeverAngle_SwingsBetweenStates()
+    {
+        var w = new KnifeSwitchWidget { TiltAngle = 45 };
+        Assert.Equal(-45, w.LeverAngle(true));      // 合上：闸刀偏右
+        Assert.Equal(-135, w.LeverAngle(false));    // 断开：闸刀偏左（两态相差 90°）
+
+        w.TiltAngle = 30;
+        Assert.Equal(-30, w.LeverAngle(true));
+        Assert.Equal(-150, w.LeverAngle(false));
     }
 
     [Fact]

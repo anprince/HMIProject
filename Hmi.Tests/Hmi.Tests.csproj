@@ -32,6 +32,7 @@
     <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
     <ProjectReference Include="..\Hmi.Engine\Hmi.Engine.csproj" />
     <ProjectReference Include="..\Hmi.Drivers\Hmi.Drivers.csproj" />
+    <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />
   </ItemGroup>
 
 </Project>

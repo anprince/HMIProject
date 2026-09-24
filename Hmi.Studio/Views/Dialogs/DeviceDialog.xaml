@@ -45,7 +45,6 @@
                 <DataGridTextColumn Header="IP" Binding="{Binding Host, UpdateSourceTrigger=LostFocus}" Width="120"/>
                 <DataGridTextColumn Header="端口" Binding="{Binding Port, UpdateSourceTrigger=LostFocus}" Width="60"/>
                 <DataGridTextColumn Header="超时(ms)" Binding="{Binding TimeoutMs, UpdateSourceTrigger=LostFocus}" Width="80"/>
-                <DataGridTextColumn Header="重试" Binding="{Binding RetryCount, UpdateSourceTrigger=LostFocus}" Width="60"/>
             </DataGrid.Columns>
         </DataGrid>
 

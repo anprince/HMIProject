@@ -38,10 +38,61 @@ public sealed class BarGraphWidget : DataBoundWidget, IHasBorder
     public double Min { get; set; } = 0;
     [Category("数据"), DisplayName("最大值"), Description("最大值"), WidgetEditor("Numeric")]
     public double Max { get; set; } = 100;
+    [Category("数据"), DisplayName("当前值"), Description("设计期预览值（运行时由绑定变量覆盖）"), WidgetEditor("Numeric")]
+    public double Value { get; set; } = 0;
     [Category("外观"), DisplayName("填充色"), Description("填充颜色"), WidgetEditor("ColorPicker")]
     public ColorArgb FillColor { get; set; } = new(255, 33, 150, 243);
-    [Category("外观"), DisplayName("垂直"), Description("是否垂直显示")]
+    [Category("外观"), DisplayName("轨道色"), Description("未填充部分（轨道）颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb TrackColor { get; set; } = new(255, 232, 232, 232);
+    [Category("外观"), DisplayName("垂直"), Description("是否垂直显示（从下往上填充）；仅单柱模式生效")]
     public bool Vertical { get; set; } = false;
+
+    // ─── 图表模式（Bars 非空时启用：多柱 + 坐标轴 + 网格 + 柱顶数值）───
+
+    [Category("数据"), DisplayName("数据项"), Description("每根柱子的标签与绑定变量；为空时退化为单柱模式（用上面的绑定变量与最小值/最大值）")]
+    public List<BarItem> Bars { get; set; } = new();
+    [Category("数据"), DisplayName("自动量程"), Description("打开：Y 轴上限按数据最大值自动确定（单柱模式用 最大值）；关闭：用最小值/最大值")]
+    public bool AutoScale { get; set; } = true;
+
+    [Category("外观"), DisplayName("显示网格"), Description("是否绘制横向网格线与 Y 轴刻度数值")]
+    public bool ShowGrid { get; set; } = true;
+    [Category("外观"), DisplayName("显示数值"), Description("是否在柱顶显示数值")]
+    public bool ShowValue { get; set; } = true;
+    [Category("外观"), DisplayName("小数位"), Description("数值与刻度文本的小数位数"), WidgetEditor("Numeric", Min = 0, Max = 3)]
+    public int Decimals { get; set; } = 0;
+    [Category("外观"), DisplayName("坐标轴色"), Description("坐标轴颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb AxisColor { get; set; } = new(255, 138, 138, 138);
+    [Category("外观"), DisplayName("网格色"), Description("网格虚线颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb GridColor { get; set; } = new(255, 224, 224, 224);
+    [Category("外观"), DisplayName("文字色"), Description("标签与刻度文字颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb TextColor { get; set; } = new(255, 96, 96, 96);
+    [Category("外观"), DisplayName("柱宽比"), Description("柱子宽度占槽位的比例"), WidgetEditor("Numeric", Min = 0.2, Max = 1.0)]
+    public double BarWidthRatio { get; set; } = 0.6;
+
+    [Category("报警"), DisplayName("辅助线值"), Description("可选：画一条横向虚线标记（如 1000），留空不画"), WidgetEditor("Numeric")]
+    public double? MarkValue { get; set; }
+    [Category("报警"), DisplayName("辅助线色"), Description("辅助线颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb MarkColor { get; set; } = new(255, 255, 152, 0);
+
+    /// <summary>当前值相对 Min/Max 的填充比例（0~1）：单柱模式的渲染与运行时刷新共用，保证设计/运行一致。</summary>
+    public static double FillRatio(BarGraphWidget w, double value)
+    {
+        var span = Math.Max(w.Max - w.Min, double.Epsilon);
+        return Math.Clamp((value - w.Min) / span, 0, 1);
+    }
+}
+
+/// <summary>柱状图的一根柱子：柱下标签、绑定变量、可选颜色与设计期预览值。</summary>
+public sealed class BarItem
+{
+    [Description("柱下标签（如 周一 / 1# 机组）")]
+    public string Label { get; set; } = "";
+    [Description("绑定的PLC变量名（变量模式）")]
+    public string TagName { get; set; } = "";
+    [Description("柱子颜色；留空用控件的填充色")]
+    public ColorArgb? Color { get; set; }
+    [Description("设计期预览值（运行时由绑定变量覆盖）")]
+    public double Value { get; set; }
 }
 
 public sealed class ClockWidget : Widget, IHasFont
@@ -261,16 +312,32 @@ public sealed class RealtimeTrendWidget : Widget
     public double YMax { get; set; } = double.NaN;
 }
 
+/// <summary>
+/// 历史趋势控件：按**固定的起止时刻**从落盘的历史采样里取数绘制，适合班次回看与事件回放。
+/// </summary>
+/// <remarks>
+/// 数据来自运行端的采样落盘（每 5 秒一批），所以它只能看到"运行端当时采集过"的那段时间；
+/// 时间范围由属性面板的起止时间决定，运行时不会自动滚动（需要滚动请看实时曲线控件）。
+/// </remarks>
 public sealed class HistoricalTrendWidget : Widget
 {
-    [Category("数据"), DisplayName("变量列表"), Description("绑定的PLC变量名列表")]
+    [Category("数据"), DisplayName("变量列表"), Description("绑定的PLC变量名列表（写法与其它控件一致，通常是「分组.变量名」）")]
     public List<string> TagNames { get; set; } = new();
-    [Category("数据"), DisplayName("起始时间"), Description("起始时间")]
-    public DateTime From { get; set; }
-    [Category("数据"), DisplayName("结束时间"), Description("结束时间")]
-    public DateTime To { get; set; }
-    [Category("行为"), DisplayName("自动缩放"), Description("是否自动缩放Y轴")]
+
+    [Category("数据"), DisplayName("起始时间"), Description("历史时间段起点（本地时间，精确到秒）"), WidgetEditor("DateTime")]
+    public DateTime From { get; set; } = DateTime.Today;
+
+    [Category("数据"), DisplayName("结束时间"), Description("历史时间段终点（必须晚于起始时间）"), WidgetEditor("DateTime")]
+    public DateTime To { get; set; } = DateTime.Today.AddDays(1);
+
+    [Category("行为"), DisplayName("自动缩放"), Description("Y轴按数据自动适应；关闭时固定到下面填写的上下限（未填则 0~100）")]
     public bool AutoScale { get; set; } = true;
+
+    [Category("数据"), DisplayName("Y轴最小"), Description("Y轴下限；留空(NaN)表示按数据自适应"), WidgetEditor("Numeric")]
+    public double YMin { get; set; } = double.NaN;
+
+    [Category("数据"), DisplayName("Y轴最大"), Description("Y轴上限；留空(NaN)表示按数据自适应"), WidgetEditor("Numeric")]
+    public double YMax { get; set; } = double.NaN;
 }
 
 // ---- 数据显示扩展 ----

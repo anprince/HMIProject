@@ -260,13 +260,13 @@ public class ShModbusProTests
     }
 
     [Fact]
-    public void LocalDriver_Works_WithoutServer()
+    public async Task LocalDriver_Works_WithoutServer()
     {
         // 内存区间始终启用，仅注册本地驱动（不启动 Server）即可本机读写 —— 验证"不开端口也能用内存"场景
         using var pool = new ShModbusProDataPool();
         var driver = new ModbusProDriver(pool, driverId: "ModbusPro");
-        Assert.True(driver.WriteAsync("D0", (short)42, DataType.Int16).Result);
-        Assert.Equal((short)42, (short)driver.ReadAsync("D0", DataType.Int16).Result!);
+        Assert.True(await driver.WriteAsync("D0", (short)42, DataType.Int16));
+        Assert.Equal((short)42, (short)(await driver.ReadAsync("D0", DataType.Int16))!);
     }
 
     // ───────────── 持久化序列化 ─────────────

@@ -293,6 +293,7 @@
                             <MenuItem Header="模拟场景(_M)" Command="{Binding OpenSimSceneCommand}" Click="ClosePopup"/>
                             <MenuItem Header="MODBUS Pro 设置(_P)" Command="{Binding OpenModbusProSettingsCommand}" Click="ClosePopup"/>
                             <MenuItem Header="系统设置(_S)" Command="{Binding OpenSystemSettingsCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="自动化服务(MCP)(_T)" Command="{Binding OpenAutomationSettingsCommand}" Click="ClosePopup"/>
                             <Separator/>
                             <MenuItem Header="导入变量(_V)" Command="{Binding ImportTagsCommand}" Click="ClosePopup"/>
                             <MenuItem Header="导出变量(_X)" Command="{Binding ExportTagsCommand}" Click="ClosePopup"/>

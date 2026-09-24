@@ -545,6 +545,23 @@ public partial class PropertyGrid : UserControl, IPropertyGridOwner
             item.Value = args.SelectedTag;
     }
 
+    /// <summary>
+    /// 日期时间选择按钮点击 → 弹日历/时间窗（历史趋势的起止时间）。
+    /// </summary>
+    private void OnDateTimePickerButtonClick(object sender, RoutedEventArgs e)
+    {
+        // 标记为已处理，避免冒泡触发外层 OnBrowseButtonClick 又调起文件对话框
+        e.Handled = true;
+
+        if (sender is not Button btn) return;
+        if (btn.DataContext is not PropertyItem item) return;
+
+        var current = item.Value is DateTime dt ? dt : DateTime.Now;
+        var window = new DateTimePickerWindow(item.DisplayName, current) { Owner = Window.GetWindow(this) };
+        if (window.ShowDialog() == true)
+            item.Value = window.SelectedDateTime;
+    }
+
     private void OnEditorKeyDown(object sender, KeyEventArgs e)
     {
         if (sender is not TextBox tb) return;
@@ -911,8 +928,24 @@ internal static class VisualTreeExtensions
     }
 }
 
-/// <summary>Font Awesome 图标选择项（Name=图标名称, Glyph=Unicode 码点）</summary>
-public readonly record struct IconGlyphItem(string Name, string Glyph);
+/// <summary>Font Awesome 图标选择项（Name=图标名称, Glyph=Unicode 码点）。</summary>
+/// <remarks>
+/// 下拉框除名称外还展示：字形预览（用 <see cref="PreviewFont"/>，保证预览一定画得出来）
+/// 与可用样式徽标 <see cref="StylesBadge"/>（S=Solid / R=Regular / B=Brands，· 表示该样式无此字形）。
+/// 这样用户在选中之前就能看出「这个图标在当前字体样式下画不出来」，而不是选完对着一片空白猜。
+/// </remarks>
+public readonly record struct IconGlyphItem(string Name, string Glyph)
+{
+    /// <summary>预览用字体：取首个存在该字形的样式（三套都没有时退回 Solid，如实显示豆腐块）。</summary>
+    public FontFamily PreviewFont =>
+        FontAwesomeFonts.Get(FontAwesomeFonts.FirstStyleWith(Glyph) ?? FaFontStyle.Solid);
+
+    /// <summary>可用样式徽标：S/R/B，无该字形的样式显示为 ·。</summary>
+    public string StylesBadge =>
+        (FontAwesomeFonts.HasGlyph(FaFontStyle.Solid, Glyph) ? "S" : "·") +
+        (FontAwesomeFonts.HasGlyph(FaFontStyle.Regular, Glyph) ? "R" : "·") +
+        (FontAwesomeFonts.HasGlyph(FaFontStyle.Brands, Glyph) ? "B" : "·");
+}
 
 /// <summary>PropertyGrid 中单个属性项</summary>
 public class PropertyItem : INotifyPropertyChanged
@@ -1092,6 +1125,24 @@ public class PropertyItem : INotifyPropertyChanged
         IsEvenRow = idx % 2 == 0;
     }
 
+    /// <summary>
+    /// 图标字形与字体样式的一致性校正：新选的字形若在当前 <see cref="ImageWidget.IconFont"/> 中不存在，
+    /// 就把 IconFont 校正到首个可用样式，避免出现「选了图标却画不出」（渲染层另有同样的回退兜底，
+    /// 这里让模型也收敛到可渲染状态，用户能在属性面板上直接看到 IconFont 被改成了哪个样式）。
+    /// </summary>
+    private void NormalizeIconFontStyle(object? incomingValue)
+    {
+        if (Name != nameof(ImageWidget.IconGlyph)) return;
+        if (_targetObject is not ImageWidget image) return;
+        if (incomingValue is not string text) return;
+
+        var glyph = FontAwesomeFonts.Resolve(text);
+        if (glyph == null || FontAwesomeFonts.HasGlyph(image.IconFont, glyph)) return;
+
+        if (FontAwesomeFonts.FirstStyleWith(glyph) is { } usable)
+            image.IconFont = usable;
+    }
+
     public object? Value
     {
         get
@@ -1106,6 +1157,9 @@ public class PropertyItem : INotifyPropertyChanged
             var oldVal = _propertyInfo.GetValue(_targetObject);
             if (!Equals(oldVal, convertedValue))
             {
+                // 图标字形 → 字体样式联动校正（在写入前完成，保证宿主 Undo 管道与画布刷新拿到的是一致的模型）
+                NormalizeIconFontStyle(convertedValue);
+
                 if (_owner != null)
                 {
                     var args = new PropertyValueChangingEventArgs(Name, _propertyInfo, oldVal, convertedValue);
@@ -1114,7 +1168,34 @@ public class PropertyItem : INotifyPropertyChanged
                 }
                 _propertyInfo.SetValue(_targetObject, convertedValue);
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(DateTimeText));
             }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="DateTime"/> 属性在属性面板里的文本形态（<c>yyyy-MM-dd HH:mm:ss</c>）。
+    /// </summary>
+    /// <remarks>
+    /// 不直接绑 <see cref="Value"/> 的原因：Value 是 <c>object</c>，TextBox 会按当前文化显示成
+    /// <c>2026/9/23 0:00:00</c> 这类带歧义的写法，而历史趋势的起止时间需要"看到什么就是什么"
+    /// （跨天/跨班的边界时间差一分钟，查出来的曲线就是另一段）。
+    /// </remarks>
+    public string? DateTimeText
+    {
+        get => Value switch
+        {
+            DateTime dt => Hmi.Core.DateTimeText.ToText(dt),
+            null => null,
+            var v => v.ToString(),
+        };
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            var parsed = Hmi.Core.DateTimeText.Parse(value);
+            if (Value is DateTime current && current == parsed) return;
+            Value = parsed;
+            OnPropertyChanged();
         }
     }
 
@@ -1131,6 +1212,10 @@ public class PropertyItem : INotifyPropertyChanged
         // List<PointD> → Points 编辑器
         if (itemType == typeof(PointD))
             return (true, "Points");
+
+        // List<PieSlice> → PieSlices 编辑器（标签/变量/静态值/颜色）
+        if (itemType == typeof(PieSlice))
+            return (true, "PieSlices");
 
         // List<ValueTuple<...>> → 检测具体元组类型
         if (itemType.IsGenericType && itemType.GetGenericTypeDefinition().Name.StartsWith("ValueTuple"))
@@ -1183,6 +1268,7 @@ public class PropertyItem : INotifyPropertyChanged
             if (targetType == typeof(float)) return float.TryParse(str, out float fv) ? fv : throw new FormatException($"无法将 '{str}' 转换为数字");
             if (targetType == typeof(bool)) return bool.TryParse(str, out bool bv) ? bv : throw new FormatException($"无法将 '{str}' 转换为布尔值");
             if (targetType == typeof(PointD)) return PointD.TryParse(str, out var pv) ? pv : throw new FormatException($"无法将 '{str}' 转换为坐标（格式 x,y）");
+            if (targetType == typeof(DateTime)) return Hmi.Core.DateTimeText.Parse(str);
         }
 
         return Convert.ChangeType(value, targetType);
@@ -1196,6 +1282,7 @@ public class PropertyItem : INotifyPropertyChanged
     public void RefreshValue()
     {
         OnPropertyChanged(nameof(Value));
+        OnPropertyChanged(nameof(DateTimeText));
     }
 }
 
@@ -1266,6 +1353,7 @@ public sealed class PropertyEditorTemplateSelector : DataTemplateSelector
                 "TagPicker" => fe.FindResource("TagPickerEditor") as DataTemplate,
                 "CheckBox" => fe.FindResource("BoolEditor") as DataTemplate,
                 "Numeric" => fe.FindResource("DoubleEditor") as DataTemplate,
+                "DateTime" => fe.FindResource("DateTimeEditor") as DataTemplate,
                 _ => null
             };
             if (template != null) return template;
@@ -1300,6 +1388,7 @@ public sealed class PropertyEditorTemplateSelector : DataTemplateSelector
             "System.Double" or "System.Single" => fe.FindResource("DoubleEditor") as DataTemplate,
             "Hmi.Core.ColorArgb" => fe.FindResource("ColorEditor") as DataTemplate,
             "Hmi.Core.PointD" => fe.FindResource("PointEditor") as DataTemplate,
+            "System.DateTime" => fe.FindResource("DateTimeEditor") as DataTemplate,
             _ => fe.FindResource("FallbackEditor") as DataTemplate,
         };
     }

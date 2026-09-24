@@ -34,8 +34,13 @@ public partial class MainWindow
         //    变量模式下 cacheKey 是变量名，驱动需要的是 PLC 地址（如 D100），且需用变量表声明的 DataType，
         //    否则 ModbusPro 等驱动无法解析地址导致写入失败、或字节错位导致读回乱值。
         //    直接地址模式下 cacheKey 是 "deviceId|address" 复合 key，rawAddress 是驱动层的真实 PLC 地址。
+        //    复合 key 没带 rawAddress 时（MCP write_tag 就是这条）必须在这里拆出地址部分：
+        //    否则驱动收到 "dev1|M1" 解析不了，写失败被回滚——现象是"工具报已写入、PLC 没变"。
+        var barIdx = cacheKey.IndexOf('|');
+        var keyAddress = barIdx > 0 && barIdx < cacheKey.Length - 1 ? cacheKey[(barIdx + 1)..] : null;
+
         var writeAddress = rawAddress
-            ?? (_tagAddressMap.TryGetValue(cacheKey, out var resolvedAddress) ? resolvedAddress : cacheKey);
+            ?? (_tagAddressMap.TryGetValue(cacheKey, out var resolvedAddress) ? resolvedAddress : (keyAddress ?? cacheKey));
         if (_tagDataTypeMap.TryGetValue(cacheKey, out var resolvedType))
             dataType = resolvedType;
 
@@ -47,11 +52,12 @@ public partial class MainWindow
         object coerced = RawValue.Coerce(value, dataType) ?? value;
 
         // 1. 乐观更新缓存（UI 即时反馈）+ 启动写入抑制窗口
+        //    数据类型必须按解析后的 dataType 传入：固定 Int32 会让温度计/仪表盘等按类型取小数位的控件写入后跳变
         var suppressMs = _project?.Runtime.WriteSuppressWindowMs ?? 300;
         if (suppressMs > 0)
-            _cache.SetWithSuppress(cacheKey, coerced, TimeSpan.FromMilliseconds(suppressMs));
+            _cache.SetWithSuppress(cacheKey, coerced, TimeSpan.FromMilliseconds(suppressMs), dataType);
         else
-            _cache.Set(cacheKey, coerced);
+            _cache.Set(cacheKey, coerced, dataType);
 
         // 2. 本机内存设备归一化：绑定 ModbusPro 的变量永远走本地驱动，
         //    避免误命中同名/未连接的真实 HslDeviceDriver 触发同步网络阻塞。
@@ -72,18 +78,45 @@ public partial class MainWindow
                 {
                     Logger.Warn("[Write] 驱动未注册: sourceMode={SourceMode}, deviceId={DeviceId}, tag={Tag}, addr={Addr}, type={Type}, value={Value}",
                         sourceMode, deviceId, cacheKey, writeAddress, dataType, coerced);
+                    OnWriteFailed(cacheKey, "驱动未注册");
                     return;
                 }
                 Logger.Info("[Write] Begin: sourceMode={SourceMode}, deviceId={DeviceId}({DriverType}, connected={Connected}), tag={Tag}, addr={Addr}, type={Type}, value={Value}({ValueType})",
                     sourceMode, deviceId, driver.GetType().Name, driver.IsConnected, cacheKey, writeAddress, dataType, coerced, coerced.GetType().Name);
-                await driver.WriteAsync(writeAddress, coerced, dataType);
+                // IDeviceDriver.WriteAsync 的契约是"失败返回 false、不抛异常"，
+                // 返回值必须检查，否则写失败会被静默吞掉（界面显示已写入、PLC 实际没变）。
+                if (!await driver.WriteAsync(writeAddress, coerced, dataType))
+                {
+                    Logger.Warn("[Write] 驱动返回失败: sourceMode={SourceMode}, deviceId={DeviceId}, tag={Tag}, addr={Addr}, type={Type}, value={Value}",
+                        sourceMode, deviceId, cacheKey, writeAddress, dataType, coerced);
+                    OnWriteFailed(cacheKey, "驱动返回失败");
+                }
+                else
+                {
+                    // 写入成功：把新值注入更新通道，让报警评估 / 脚本 OnTagChange / 趋势看到操作员写入。
+                    // 此前人工写入只在缓存里，下游完全感知不到（写了不触发报警、不触发脚本）。
+                    _engine.PublishValue(new BatchUpdate(
+                        cacheKey, dataType, coerced, _cache.GetTransformed(cacheKey), Quality.Good, DateTime.UtcNow));
+                }
             }
             catch (Exception ex)
             {
                 Logger.Error(ex, "[Write] Failed: sourceMode={SourceMode}, deviceId={DeviceId}, tag={Tag}, addr={Addr}, type={Type}, value={Value}",
                     sourceMode, deviceId, cacheKey, writeAddress, dataType, coerced);
+                OnWriteFailed(cacheKey, "写入异常");
             }
         });
+    }
+
+    /// <summary>
+    /// 写入失败收尾：解除写入抑制（下一次轮询立刻把 PLC 真实值读回，不必等窗口自然过期），
+    /// 并在状态栏提示操作员——避免"乐观值显示已写入、实际未生效"。
+    /// </summary>
+    private void OnWriteFailed(string cacheKey, string reason)
+    {
+        _cache.ClearSuppress(cacheKey);
+        Logger.Warn("[Write] 回滚乐观值并解除抑制: tag={Tag}, reason={Reason}", cacheKey, reason);
+        Dispatcher.BeginInvoke(new Action(() => ShowStatus($"写入失败: {cacheKey}")));
     }
 
     /// <summary>按按钮绑定变量/地址写入一个 bool 值，写前清洗并后台下发。</summary>
@@ -171,6 +204,28 @@ public partial class MainWindow
                         jumpBtn.Click += (_, _) => this.NavigateTo(targetId);
                         break;
 
+                    case AlarmBarWidget abw when !string.IsNullOrEmpty(abw.TargetScreenId):
+                        // 点击报警条跳转到指定画面（未配置目标画面的报警条不接线，保持纯展示）
+                        actual.MouseLeftButtonUp += (_, _) => this.NavigateTo(abw.TargetScreenId);
+                        break;
+
+                    case KnifeSwitchWidget ks when actual is Button knifeBtn:
+                        knifeBtn.Click += (_, _) =>
+                        {
+                            var bindingKey = ks.GetBindingKey();
+                            if (!string.IsNullOrEmpty(bindingKey))
+                            {
+                                var deviceId = ResolveDeviceId(ks);
+                                var dataType = ks.DirectDataType ?? DataType.Bool;
+                                // 取反: 非0→0, 0→1（合上/断开）
+                                var currentVal = RawValue.ToInt(_cache.Get(bindingKey).Raw);
+                                var toggledVal = currentVal != 0 ? 0 : 1;
+                                var rawAddr = ks.DataSource == DataSourceType.DirectAddress ? ks.DirectAddress : null;
+                                PerformWrite(bindingKey, toggledVal, dataType, deviceId, rawAddr);
+                            }
+                        };
+                        break;
+
                     case ToggleSwitchWidget ts when actual is Button toggleBtn:
                         toggleBtn.Click += (_, _) =>
                         {
@@ -209,6 +264,7 @@ public partial class MainWindow
                     case DropdownSelectWidget ds when actual is ComboBox cb:
                         cb.SelectionChanged += (_, _) =>
                         {
+                            if (_updateGuard.IsSuppressed) return; // 轮询回填引发的变化，不是用户操作
                             var bindingKey = ds.GetBindingKey();
                             if (string.IsNullOrEmpty(bindingKey) || cb.SelectedIndex < 0) return;
                             var deviceId = ResolveDeviceId(ds);
@@ -221,25 +277,16 @@ public partial class MainWindow
                     case SliderWidget sw when actual is System.Windows.Controls.Slider sld:
                         sld.ValueChanged += (_, _) =>
                         {
+                            if (_updateGuard.IsSuppressed) return; // 轮询回填引发的变化，不是用户操作
                             var bindingKey = sw.GetBindingKey();
                             if (string.IsNullOrEmpty(bindingKey)) return;
 
-                            _pendingSliderBindingKey = bindingKey;
-                            _pendingSliderValue = sld.Value;
-                            _pendingSliderWidget = sw;
+                            _sliderDebouncer.Stage(bindingKey, sw, sld.Value);
 
                             if (_sliderDebounceTimer == null)
                             {
                                 _sliderDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-                                _sliderDebounceTimer.Tick += (_, _) =>
-                                {
-                                    _sliderDebounceTimer.Stop();
-                                    if (_pendingSliderWidget == null || string.IsNullOrEmpty(_pendingSliderBindingKey)) return;
-                                    var deviceId = ResolveDeviceId(_pendingSliderWidget);
-                                    var dataType = _pendingSliderWidget.DirectDataType ?? DataType.Double;
-                                    var rawAddr = _pendingSliderWidget.DataSource == DataSourceType.DirectAddress ? _pendingSliderWidget.DirectAddress : null;
-                                    PerformWrite(_pendingSliderBindingKey, _pendingSliderValue, dataType, deviceId, rawAddr);
-                                };
+                                _sliderDebounceTimer.Tick += (_, _) => FlushPendingSliderWrites();
                             }
                             else
                             {
@@ -271,32 +318,33 @@ public partial class MainWindow
                         break;
 
                     case AlarmDisplayWidget adw:
-                        // 注册双击确认报警事件
-                        if (actual is Grid grid)
                         {
-                            System.Windows.Controls.ListBox? listBox = null;
-                            foreach (var gridChild in grid.Children)
-                            {
-                                if (gridChild is System.Windows.Controls.ListBox lb && lb.Tag?.ToString() == "AlarmList")
-                                {
-                                    listBox = lb;
-                                    break;
-                                }
-                            }
+                            var alarmOperator = _auth.CurrentUser?.Username ?? "Operator";
+                            var listBox = ScreenRenderer.FindTaggedChild<System.Windows.Controls.ListBox>(actual, "AlarmList");
+
+                            // 双击行确认（历史行为，保留）
                             if (listBox != null)
                             {
                                 listBox.MouseDoubleClick += (_, _) =>
                                 {
                                     if (listBox.SelectedItem is System.Windows.Controls.ListBoxItem item
                                         && item.Tag is string alarmId)
-                                    {
-                                        var operatorName = _auth.CurrentUser?.Username ?? "Operator";
-                                        _alarmService.Ack(alarmId, operatorName);
-                                    }
+                                        _alarmService.Ack(alarmId, alarmOperator);
                                 };
                             }
+
+                            // 批量确认（新）：_alarmService.AckAll 早已实现，此前运行端没有任何入口
+                            if (ScreenRenderer.FindTaggedChild<System.Windows.Controls.Button>(actual, "AlarmAckAll") is { } ackAll)
+                                ackAll.Click += (_, _) => _alarmService.AckAll(alarmOperator);
+
+                            if (ScreenRenderer.FindTaggedChild<System.Windows.Controls.Button>(actual, "AlarmAckSelected") is { } ackSelected)
+                                ackSelected.Click += (_, _) =>
+                                {
+                                    if (listBox?.SelectedItem is System.Windows.Controls.ListBoxItem { Tag: string alarmId })
+                                        _alarmService.Ack(alarmId, alarmOperator);
+                                };
+                            break;
                         }
-                        break;
 
                     case ScreenKeyboardWidget skw:
                         // 捕获画布软键盘按键点击（按键 Tag=KeyboardKey，键值存 CommandParameter）
@@ -335,14 +383,27 @@ public partial class MainWindow
         PerformWrite(bindingKey, val, dataType, deviceId, rawAddr);
     }
 
-    // Slider 防抖
+    // 程序化回填防护：轮询值写进控件会同步触发 ValueChanged/SelectionChanged，
+    // 而这两个事件正是"用户操作 → 写 PLC"的入口，不抑制就会把刚读到的值反写回 PLC。
+    private readonly ProgrammaticUpdateGuard _updateGuard = new();
+
+    // Slider 防抖（按变量分别暂存：单槽共享会丢掉同一个防抖窗口内前一个滑块的写入）
+    private readonly SliderWriteDebouncer _sliderDebouncer = new();
+
     private DispatcherTimer? _sliderDebounceTimer;
 
-    private string? _pendingSliderBindingKey;
-
-    private double _pendingSliderValue;
-
-    private DataBoundWidget? _pendingSliderWidget;
+    /// <summary>防抖窗口结束：把本窗口内所有滑块的写入一次性下发。</summary>
+    private void FlushPendingSliderWrites()
+    {
+        _sliderDebounceTimer?.Stop();
+        foreach (var pending in _sliderDebouncer.TakeAll())
+        {
+            var deviceId = ResolveDeviceId(pending.Widget);
+            var dataType = pending.Widget.DirectDataType ?? DataType.Double;
+            var rawAddr = pending.Widget.DataSource == DataSourceType.DirectAddress ? pending.Widget.DirectAddress : null;
+            PerformWrite(pending.BindingKey, pending.Value, dataType, deviceId, rawAddr);
+        }
+    }
 
     // Tag名 → DeviceId 映射（用于按钮写入时查找目标设备）
     private Dictionary<string, string> _tagDeviceMap = new();

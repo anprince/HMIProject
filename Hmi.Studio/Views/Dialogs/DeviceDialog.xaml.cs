@@ -97,7 +97,8 @@ public partial class DeviceDialog : Window, INotifyPropertyChanged
             var reply = await ping.SendPingAsync(cfg.Host, cfg.TimeoutMs);
             if (reply.Status == System.Net.NetworkInformation.IPStatus.Success)
             {
-                TestResult = $"✓ 连接成功 ({reply.RoundtripTime}ms)";
+                // 仅 ICMP 连通性：不代表 PLC 协议可用（协议级验证见变量表"扫描负载"提示与运行端日志）
+                TestResult = $"✓ 网络可达 ({reply.RoundtripTime}ms)；仅 ICMP，未校验 PLC 协议";
                 TestResultColor = Brushes.Green;
             }
             else

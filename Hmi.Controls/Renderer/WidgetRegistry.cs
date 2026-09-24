@@ -184,15 +184,21 @@ public sealed class WidgetRegistry
         RegisterWidget<ImageWidget>(r, nameof(WidgetType.Image), "图片", "基础图元", "Image",
             static (rd, w, _) => rd.RenderImage((ImageWidget)w));
 
-        // 后处理：IconGlyph 设为图标名→Unicode 映射的下拉选择器
+        // 后处理：IconGlyph 设为图标名→Unicode 映射的下拉选择器（带字形预览与样式可用性徽标）。
+        // 状态图片继承 Image 且共用同一条图标渲染路径，故同样接线（否则它的 Icon 模式只能手打码点）。
         {
-            var imgSchema = r.GetSchema(nameof(WidgetType.Image))!;
-            var iconDef = imgSchema.Properties.FirstOrDefault(p => p.Name == nameof(ImageWidget.IconGlyph));
-            if (iconDef != null)
+            var iconItems = IconGlyph.GetAllIcons()
+                .Select(kv => new IconGlyphItem(kv.Key, kv.Value))
+                .ToArray();
+
+            foreach (var discriminator in new[] { nameof(WidgetType.Image), nameof(WidgetType.StateImage) })
             {
+                var schema = r.GetSchema(discriminator);
+                var iconDef = schema?.Properties.FirstOrDefault(p => p.Name == nameof(ImageWidget.IconGlyph));
+                if (iconDef == null) continue;
+
                 iconDef.Editor = "IconGlyphCombo";
-                var icons = IconGlyph.GetAllIcons();
-                iconDef.EditorParams = icons.Select(kv => new IconGlyphItem(kv.Key, kv.Value)).ToArray();
+                iconDef.EditorParams = iconItems;
             }
         }
         RegisterWidget<GroupContainerWidget>(r, nameof(WidgetType.GroupContainer), "组容器", "基础图元", "FolderOpen",
@@ -203,7 +209,7 @@ public sealed class WidgetRegistry
         // 基础图元-补充 (M2-6)
         RegisterWidget<PolylineWidget>(r, nameof(WidgetType.Polyline), "折线", "基础图元", "ChartLine",
             static (rd, w, _) => rd.RenderPolyline((PolylineWidget)w));
-        RegisterWidget<PolygonWidget>(r, nameof(WidgetType.Polygon), "多边形", "基础图元", "DrawPolygon",
+        RegisterWidget<PolygonWidget>(r, nameof(WidgetType.Polygon), "多边形", "基础图元", "Shapes",
             static (rd, w, _) => rd.RenderPolygon((PolygonWidget)w));
         RegisterWidget<ArcWidget>(r, nameof(WidgetType.Arc), "圆弧", "基础图元", "CircleOutline",
             static (rd, w, _) => rd.RenderArcCurve((ArcWidget)w));
@@ -260,9 +266,9 @@ public sealed class WidgetRegistry
 
         // ─── 图表类 (2) ───
         RegisterWidget<RealtimeTrendWidget>(r, nameof(WidgetType.RealtimeTrend), "实时曲线", "图表", "ChartLine",
-            static (rd, w, _) => rd.RenderRealtimeTrend((RealtimeTrendWidget)w));
+            static (rd, w, designMode) => rd.RenderRealtimeTrend((RealtimeTrendWidget)w, designMode));
         RegisterWidget<HistoricalTrendWidget>(r, nameof(WidgetType.HistoricalTrend), "历史曲线", "图表", "ChartArea",
-            static (rd, w, _) => rd.RenderHistoricalTrend((HistoricalTrendWidget)w));
+            static (rd, w, designMode) => rd.RenderHistoricalTrend((HistoricalTrendWidget)w, designMode));
 
         // ─── 系统 (8) ───
         RegisterWidget<ScreenJumpWidget>(r, nameof(WidgetType.ScreenJump), "画面跳转", "系统", "ArrowRight",
@@ -283,11 +289,13 @@ public sealed class WidgetRegistry
                 }, dm);
             });
         RegisterWidget<PieChartWidget>(r, nameof(WidgetType.PieChart), "饼图", "图表", "ChartPie",
-            static (rd, w, _) => rd.RenderPieChart((PieChartWidget)w));
+            static (rd, w, designMode) => rd.RenderPieChart((PieChartWidget)w, designMode));
         RegisterWidget<AlarmDisplayWidget>(r, nameof(WidgetType.AlarmDisplay), "报警列表", "系统", "ExclamationTriangle",
             static (rd, w, dm) => rd.RenderAlarmDisplay((AlarmDisplayWidget)w, dm));
         RegisterWidget<AlarmBarWidget>(r, nameof(WidgetType.AlarmBar), "报警条", "系统", "ExclamationCircle",
             static (rd, w, _) => rd.RenderAlarmBar((AlarmBarWidget)w));
+        RegisterWidget<AlarmHistoryWidget>(r, nameof(WidgetType.AlarmHistory), "历史报警", "系统", "History",
+            static (rd, w, dm) => rd.RenderAlarmHistory((AlarmHistoryWidget)w, dm));
         RegisterWidget<EventDisplayWidget>(r, nameof(WidgetType.EventDisplay), "事件列表", "系统", "List",
             static (rd, w, _) => rd.RenderEventDisplay((EventDisplayWidget)w));
 
@@ -346,10 +354,6 @@ public sealed class WidgetRegistry
             static (rd, w, _) => rd.RenderWave((WaveWidget)w));
 
         // ─── 工业设备类 (6) ───
-        RegisterWidget<PipeWidget>(r, nameof(WidgetType.Pipe), "管道", "工业设备", "Water",
-            static (rd, w, dm) => rd.RenderPipe((PipeWidget)w, dm));
-        RegisterWidget<ValveWidget>(r, nameof(WidgetType.Valve), "阀门", "工业设备", "FaucetDrip",
-            static (rd, w, dm) => rd.RenderValve((ValveWidget)w, dm));
         RegisterWidget<BlowerWidget>(r, nameof(WidgetType.Blower), "鼓风机", "工业设备", "Wind",
             static (rd, w, dm) => rd.RenderBlower((BlowerWidget)w, dm));
         RegisterWidget<ConveyorWidget>(r, nameof(WidgetType.Conveyor), "传送带", "工业设备", "RightLong",
@@ -358,6 +362,8 @@ public sealed class WidgetRegistry
             static (rd, w, _) => rd.RenderBottle((BottleWidget)w));
         RegisterWidget<ThermometerWidget>(r, nameof(WidgetType.Thermometer), "温度计", "工业设备", "ThermometerHalf",
             static (rd, w, _) => rd.RenderThermometer((ThermometerWidget)w));
+        RegisterWidget<KnifeSwitchWidget>(r, nameof(WidgetType.KnifeSwitch), "切换开关", "工业设备", "ToggleOn",
+            static (rd, w, dm) => rd.RenderKnifeSwitch((KnifeSwitchWidget)w, dm));
 
         return r;
     }

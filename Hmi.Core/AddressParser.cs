@@ -40,13 +40,17 @@ public static partial class AddressParser
     }
 
     /// <summary>
-    /// 判断地址是否为位区（X/Y/M 前缀）。ModbusPro 等驱动的位区仅 Bool 能正确读取，
+    /// 判断地址是否为位区（X/Y/M/B/S 前缀）。ModbusPro 等驱动的位区仅 Bool 能正确读取，
     /// 直接地址模式未声明类型时位区应默认 Bool，避免按 Int16 轮询读位区返回 Bad。
+    /// <para>
+    /// B/S 在汇川（B 区）、三菱（B 链接继电器 / S 步进继电器）、欧姆龙等品牌都是位元件；
+    /// 西门子按字节寻址写作 <c>DB1.DBB0</c>，被本方法解析为 <c>DBB</c> 前缀，不会误判。
+    /// </para>
     /// </summary>
     public static bool IsBitArea(string address)
     {
         if (!TryParse(address, out var registerType, out _))
             return false;
-        return registerType is "X" or "Y" or "M";
+        return registerType is "X" or "Y" or "M" or "B" or "S";
     }
 }

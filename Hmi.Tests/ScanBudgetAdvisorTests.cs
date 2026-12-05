@@ -158,8 +158,7 @@ public class ScanBudgetAdvisorTests
         var d2 = DenseTags(10, "D2", ScanClass.Normal);
         foreach (var t in d2)
         {
-            t.Name = "X" + t.Name;
-            t.Address = t.Address.Replace("D", "D"); // 保持 D 区地址
+            t.Name = "X" + t.Name; // 与 D1 的变量重名也会被分组区分，故这里只做可读性改名
             t.DeviceId = "D2";
         }
         tags.AddRange(d2);

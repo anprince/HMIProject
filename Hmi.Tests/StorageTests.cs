@@ -19,7 +19,7 @@ public class StorageTests
 
             var loaded = await service.LoadAsync(dir);
             Assert.Equal("TestProj", loaded.Name);
-            Assert.Equal(1, loaded.SchemaVersion);
+            Assert.Equal(Project.CurrentFormatVersion, loaded.SchemaVersion);
             Assert.Single(loaded.TagGroups);
             Assert.Single(loaded.AllTags);
             Assert.Single(loaded.Devices);
@@ -44,7 +44,7 @@ public class StorageTests
 
             var loaded = await service.LoadAsync(file);
             Assert.Equal("TestProj", loaded.Name);
-            Assert.Equal(1, loaded.SchemaVersion);
+            Assert.Equal(Project.CurrentFormatVersion, loaded.SchemaVersion);
         }
         finally
         {
@@ -151,7 +151,7 @@ public class StorageTests
         Assert.Equal(800, p.Screens[0].Height);
         Assert.Equal("Alarms", p.Screens[1].Name);
         Assert.Single(p.AllAlarms);
-        Assert.Equal(1, p.SchemaVersion); // current schema version
+        Assert.Equal(Project.CurrentFormatVersion, p.SchemaVersion); // current schema version
     }
 
     private static Project CreateSampleProject()

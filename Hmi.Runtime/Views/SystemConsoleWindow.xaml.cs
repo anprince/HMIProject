@@ -47,7 +47,7 @@ public partial class SystemConsoleWindow : Window
     private static readonly IReadOnlyList<PlcTypeItem> PlcTypes = new List<PlcTypeItem>
     {
         new() { Value = PlcType.XinJE,      Label = "信捷网口" },
-        new() { Value = PlcType.Inovance,   Label = "汇川网口(ModbusTCP)" },
+        new() { Value = PlcType.Inovance,   Label = "汇川网口" },
         new() { Value = PlcType.MelsecFx3u, Label = "三菱 FX3U (MC A-1E)" },
         new() { Value = PlcType.MelsecFx5u, Label = "三菱 FX5U (MC)" },
         new() { Value = PlcType.Panasonic,  Label = "松下 MEWTOCOL" },

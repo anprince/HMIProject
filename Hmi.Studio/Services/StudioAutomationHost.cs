@@ -51,7 +51,7 @@ public sealed class StudioAutomationHost
         }
 
         AutomationContext.Initialize(options);
-        AutomationTokenFile.DeleteLegacy();   // 旧版单文件已废弃，留着会把 agent 引到废弃路径
+        AutomationTokenFile.DeleteObsoleteFiles();   // 旧的单文件已废弃，留着会把 agent 引到废弃路径
         _host = AutomationMcpHost.Start(
             options.Port,
             options.Token,

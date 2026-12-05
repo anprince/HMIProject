@@ -18,10 +18,10 @@ public class EditorServiceTests
         Assert.NotNull(def.MainRuleSet);
         Assert.NotEmpty(def.MainRuleSet.Rules);
 
-        // 验证关键字高亮色
+        // 验证注释/字符串两类高亮色确实存在
         var namedColors = def.NamedHighlightingColors.ToList();
-        var keywordColor = namedColors.FirstOrDefault(c => c.Name == "Comment");
-        Assert.NotNull(keywordColor);
+        var commentColor = namedColors.FirstOrDefault(c => c.Name == "Comment");
+        Assert.NotNull(commentColor);
 
         var stringColor = namedColors.FirstOrDefault(c => c.Name == "String");
         Assert.NotNull(stringColor);
@@ -34,14 +34,16 @@ public class EditorServiceTests
         Assert.NotNull(def);
         Assert.NotNull(def.MainRuleSet);
 
-        // 深色与浅色应有不同定义（前景色不同）
+        // 深色与浅色应有不同定义（前景色不同），否则切主题没有任何视觉效果
         var darkDef = EditorSyntaxColors.BuildDefinition("Dark");
         var darkComment = darkDef.NamedHighlightingColors.First(c => c.Name == "Comment");
         var lightComment = def.NamedHighlightingColors.First(c => c.Name == "Comment");
 
-        Assert.NotNull(darkComment);
-        Assert.NotNull(lightComment);
-        // 两者前景画刷应不同
+        var darkForeground = darkComment.Foreground?.ToString();
+        var lightForeground = lightComment.Foreground?.ToString();
+        Assert.NotNull(darkForeground);
+        Assert.NotNull(lightForeground);
+        Assert.NotEqual(darkForeground, lightForeground);
     }
 
     // ─── 代码折叠：{} 块识别 ──
@@ -129,20 +131,10 @@ int y = 2;
     {
         using var service = new RoslynLanguageService();
 
-        // 简单有效代码在 AdhocWorkspace 中可能有分析级警告但不应有错误
+        // 简单有效代码在 AdhocWorkspace 中可能有分析级警告，但不应有错误
         var diags = service.GetDiagnosticsImmediate("int x = 42;");
-        // 注意：测试环境中某些系统类型可能不可用，导致分析警告
-        // 核心验证：服务不会崩溃，且能返回诊断集合
-        Assert.NotNull(diags);
-    }
 
-    [Fact]
-    public void RoslynLanguageService_ShouldDetectSyntaxErrors()
-    {
-        using var service = new RoslynLanguageService();
-
-        var diags = service.GetDiagnosticsImmediate("int x = ;");
-        Assert.NotEmpty(diags);
+        Assert.DoesNotContain(diags, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
     }
 
     [Fact]

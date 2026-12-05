@@ -25,4 +25,20 @@ public sealed class DeviceConfig
 
     /// <summary>B22: Siemens 系列型号，S1200=默认，S1500=1500 系列</summary>
     public string? SiemensSeries { get; set; }
+
+    /// <summary>
+    /// 汇川协议显式选择（<see cref="PlcType.Inovance"/> 时生效）。
+    /// <para>
+    /// 这里选什么，<c>HmiPlcFactory</c> 就创建什么客户端，不会按系列静默切换。
+    /// 旧工程没有该字段（null）时，依次回退到 <c>Options["Protocol"]</c>、
+    /// <c>Options["Series"]</c>（Easy → 原生协议），最后按历史默认 Modbus。
+    /// </para>
+    /// </summary>
+    public InovanceProtocol? InovanceProtocol { get; set; }
+
+    /// <summary>
+    /// 汇川系列档位（AM/H3U/H5U/Easy），对应 HSL <c>InovanceTcpNet.Series</c> 的地址映射表。
+    /// <para>仅显式 Easy 原生协议时要求为 Easy（可留空，默认 Easy）；Modbus 协议允许任意档位。</para>
+    /// </summary>
+    public string? InovanceSeries { get; set; }
 }

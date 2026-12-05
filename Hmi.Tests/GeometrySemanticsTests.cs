@@ -11,25 +11,14 @@ public class GeometrySemanticsTests
 {
     // ─── 旋转能力：黑名单已删除，顶点型图元一视同仁可旋转 ───
 
-    [Fact]
-    public void SupportsRotation_LineWidget_ReturnsTrue()
-        => Assert.True(WidgetRotation.SupportsRotation(typeof(LineWidget)));
-
-    [Fact]
-    public void SupportsRotation_PolylineWidget_ReturnsTrue()
-        => Assert.True(WidgetRotation.SupportsRotation(typeof(PolylineWidget)));
-
-    [Fact]
-    public void SupportsRotation_PolygonWidget_ReturnsTrue()
-        => Assert.True(WidgetRotation.SupportsRotation(typeof(PolygonWidget)));
-
-    [Fact]
-    public void SupportsRotation_ArcWidget_ReturnsTrue()
-        => Assert.True(WidgetRotation.SupportsRotation(typeof(ArcWidget)));
-
-    [Fact]
-    public void SupportsRotation_RectangleWidget_ReturnsTrue()
-        => Assert.True(WidgetRotation.SupportsRotation(typeof(RectangleWidget)));
+    [Theory]
+    [InlineData(typeof(LineWidget))]
+    [InlineData(typeof(PolylineWidget))]
+    [InlineData(typeof(PolygonWidget))]
+    [InlineData(typeof(ArcWidget))]
+    [InlineData(typeof(RectangleWidget))]
+    public void SupportsRotation_AllRotatableWidgets_ReturnsTrue(Type widgetType)
+        => Assert.True(WidgetRotation.SupportsRotation(widgetType));
 
     // ─── LineWidget 默认端点非退化：起点终点不同，旋转可见 ───
 
@@ -68,21 +57,4 @@ public class GeometrySemanticsTests
         }
     }
 
-    // ─── 旋转属性存在于基类且可写（顶点型旋转数据属性保留） ───
-
-    [Fact]
-    public void VertexWidgets_SupportWritingRotation()
-    {
-        foreach (Widget w in new Widget[]
-        {
-            new LineWidget(),
-            new PolylineWidget(),
-            new PolygonWidget(),
-            new ArcWidget(),
-        })
-        {
-            w.Rotation = 90;
-            Assert.Equal(90, w.Rotation);
-        }
-    }
 }

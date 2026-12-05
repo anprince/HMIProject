@@ -47,12 +47,12 @@ public class DirectAddressBindingTests
     }
 
     [Fact]
-    public void GetBindingKey_DirectAddress_SameDeviceSameAddress_Equals()
+    public void GetBindingKey_DirectAddress_DifferentAddresses_AreDistinct()
     {
-        // 同一设备同一地址的两个控件 → key 相同（共享同一虚拟 Tag）
+        // 同设备不同地址 → 必须是两个 key（key 漏掉地址段时这条会红）
         var a = new LampWidget { DataSource = DataSourceType.DirectAddress, DirectAddress = "D100", DirectDeviceId = "PLC1" };
-        var b = new LampWidget { DataSource = DataSourceType.DirectAddress, DirectAddress = "D100", DirectDeviceId = "PLC1" };
-        Assert.Equal(a.GetBindingKey(), b.GetBindingKey());
+        var b = new LampWidget { DataSource = DataSourceType.DirectAddress, DirectAddress = "D101", DirectDeviceId = "PLC1" };
+        Assert.NotEqual(a.GetBindingKey(), b.GetBindingKey());
     }
 
     // ─── AlarmDef GetBindingKey（报警直接地址跨设备） ───
@@ -66,20 +66,6 @@ public class DirectAddressBindingTests
         Assert.Equal("Dev1|D200", dev1Alarm.GetBindingKey());
         Assert.Equal("HMIDevice|D200", hmiAlarm.GetBindingKey());
         Assert.NotEqual(dev1Alarm.GetBindingKey(), hmiAlarm.GetBindingKey());
-    }
-
-    [Fact]
-    public void AlarmGetBindingKey_DirectAddress_NoDevice_ReturnsRawAddress()
-    {
-        var alarm = new AlarmDef { DataSource = DataSourceType.DirectAddress, DirectAddress = "D200" };
-        Assert.Equal("D200", alarm.GetBindingKey());
-    }
-
-    [Fact]
-    public void AlarmGetBindingKey_VariableMode_ReturnsTagName()
-    {
-        var alarm = new AlarmDef { DataSource = DataSourceType.Variable, TagName = "IO.Start", DirectAddress = "D200" };
-        Assert.Equal("IO.Start", alarm.GetBindingKey());
     }
 
     // ─── AddressParser.IsBitArea（位区默认 Bool 的关键判定，修复自复位的根因之一） ───

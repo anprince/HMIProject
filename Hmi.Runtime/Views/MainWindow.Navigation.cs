@@ -85,7 +85,7 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 解析中层画面对应的底层/上层引用（只看这张画面自己配的引用，没配就没有该层）。
+    /// 解析主画面对应的底层/中层/顶层引用（只看这张画面自己配的引用，没配就没有该层）。
     /// </summary>
     /// <remarks>
     /// 解析口径统一在 <see cref="ScreenLayerResolver"/>：DesignStudio 画布、离线出图、静态检查共用一份，
@@ -97,9 +97,11 @@ public partial class MainWindow
         if (_project == null) return;
 
         _currentBottomScreen = ScreenLayerResolver.Resolve(_project, mainScreen, ScreenLayerKind.Bottom, out var bottomIssue);
+        _currentMiddleScreen = ScreenLayerResolver.Resolve(_project, mainScreen, ScreenLayerKind.Middle, out var middleIssue);
         _currentTopScreen = ScreenLayerResolver.Resolve(_project, mainScreen, ScreenLayerKind.Top, out var topIssue);
 
         if (bottomIssue != null) Logger.Warn("[Layer] {Message}", bottomIssue.Message);
+        if (middleIssue != null) Logger.Warn("[Layer] {Message}", middleIssue.Message);
         if (topIssue != null) Logger.Warn("[Layer] {Message}", topIssue.Message);
     }
 
@@ -122,11 +124,12 @@ public partial class MainWindow
         RefreshScreen();
     }
 
-    /// <summary>收集当前三层可见画面的所有 TagName / DirectAddress / Bindings 引用</summary>
+    /// <summary>收集当前四层可见画面（主画面 + Bottom/Middle/Top）的所有 TagName / DirectAddress / Bindings 引用</summary>
     private HashSet<string> CollectVisibleTagNames()
     {
         var screens = new List<Screen> { _currentMainScreen };
         if (_currentBottomScreen != null) screens.Add(_currentBottomScreen);
+        if (_currentMiddleScreen != null) screens.Add(_currentMiddleScreen);
         if (_currentTopScreen != null) screens.Add(_currentTopScreen);
         return Screen.GetAllReferencedTagNames(screens);
     }
@@ -151,7 +154,7 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 扫描当前三层可见画面的所有控件，收集 DirectAddress → (deviceId, dataType) 元数据。
+    /// 扫描当前四层可见画面的所有控件，收集 DirectAddress → (deviceId, dataType) 元数据。
     /// 以 (address, deviceId) 复合维度聚合——相同 PLC 地址在不同设备上各保留一条，
     /// 供 ResolveVisibleTags 为每个设备分别创建虚拟 Tag，避免"先到先得"丢弃跨设备同名地址。
     /// </summary>
@@ -160,6 +163,7 @@ public partial class MainWindow
         var meta = new List<(string, string?, DataType?)>();
         var screens = new List<Screen> { _currentMainScreen };
         if (_currentBottomScreen != null) screens.Add(_currentBottomScreen);
+        if (_currentMiddleScreen != null) screens.Add(_currentMiddleScreen);
         if (_currentTopScreen != null) screens.Add(_currentTopScreen);
 
         foreach (var screen in screens)

@@ -101,12 +101,14 @@ public class SamplePluginEndToEndTests
         registry.SchemasChanged += (_, _) => Interlocked.Increment(ref fired);
 
         // 模拟插件在 IModule.OnInitialized（Shell 之后）注册
-        // （每个 RegisterWidget 各触发一次事件：产出计数 + 气缸 = 2 次）
         SampleWidgetModule.RegisterWidgets(registry);
 
-        Assert.Equal(2, fired);
+        // 只断言"注册确实通知了工具箱"：写死次数会把"新增示例控件"变成假失败
+        Assert.True(fired > 0, "注册插件控件必须触发 SchemasChanged，否则工具箱永远看不到新控件");
+
         // 事件触发后读到的必须是完整 Schema（事件在写入完成之后触发）
         Assert.NotNull(registry.GetSchema(Disc)?.RenderFactory);
+        Assert.NotNull(registry.GetSchema(SampleWidgetModule.CylinderDiscriminator)?.RenderFactory);
     }
 
     // ══════════════ ② 序列化往返 ══════════════

@@ -117,11 +117,19 @@ public class StudioDialogService : IStudioDialogService
 
     public void ShowSolutionList(IRecentProjectRepository repo, ViewModels.MainWindowViewModel vm)
     {
-        var dlg = new SolutionListWindow(repo, vm, _messageDialogService)
+        var dlg = new SolutionListWindow(repo, vm, _messageDialogService, _fileDialogService)
         {
             Owner = Application.Current.MainWindow
         };
         dlg.ShowDialog();
+    }
+
+    public void CloseSolutionList()
+    {
+        // 从 Application.Current.Windows 找，而不是存字段：列表窗口自己关闭后字段会残留，
+        // 从 MCP 路径关一个已关闭的窗口只会抛无效操作。
+        var window = Application.Current?.Windows.OfType<SolutionListWindow>().FirstOrDefault();
+        window?.Close();
     }
 
     public SimSceneData? ShowSimSceneDialog(IEnumerable<string> tagNames)

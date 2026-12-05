@@ -78,23 +78,27 @@ public class ScreenImageRendererTests
     // ─── 预览用文本解析器（@lang:key → 当前语言文字）───
 
     [Fact]
-    public void BuildTextResolver_NoProjectLanguages_FallsBackToBuiltInPack()
+    public void BuildTextResolver_NoProjectLanguages_UsesBuiltInPack()
     {
-        // 工程没有语言表（探测工程就是这种）：退到内建中英包，而不是把键名画出来
+        // 工程没有语言表（探测工程就是这种）：用内建中英包，而不是把键名画出来
         var resolve = ScreenImageRenderer.BuildTextResolver(new Project());
 
         Assert.Equal("无报警", resolve("@lang:no_alarm"));
     }
 
     [Fact]
-    public void BuildTextResolver_WithProjectLanguages_PrefersProjectTable()
+    public void BuildTextResolver_ProjectTableOverridesBuiltIn_AndMissingKeysStillResolve()
     {
+        // 内建词条打底 + 工程语言表覆盖：工程表只写了一部分键时，
+        // 其余键（老工程里没有的 history_* 等）仍必须解析成文案，而不是把键名画到图上
         var project = new Project();
         project.Languages["zh"] = "{\"no_alarm\":\"设备正常\"}";
 
         var resolve = ScreenImageRenderer.BuildTextResolver(project);
 
-        Assert.Equal("设备正常", resolve("@lang:no_alarm"));
+        Assert.Equal("设备正常", resolve("@lang:no_alarm"));        // 工程表覆盖生效
+        Assert.Equal("报警", resolve("@lang:alarm_title"));         // 未覆盖的键回落内建
+        Assert.Equal("无历史记录", resolve("@lang:history_empty"));  // 老工程缺的新键也能解析
     }
 
     [Fact]

@@ -40,7 +40,7 @@ public partial class ScreensDialog : Window
     /// <summary>构建底/上层引用下拉选项（所有窗口平等可选）</summary>
     private void BuildRefComboItems()
     {
-        foreach (var combo in new[] { BottomRefCombo, TopRefCombo })
+        foreach (var combo in new[] { BottomRefCombo, MiddleRefCombo, TopRefCombo })
         {
             combo.Items.Clear();
             combo.Items.Add(new ComboBoxItem { Content = "(无)", Tag = null });
@@ -48,7 +48,7 @@ public partial class ScreensDialog : Window
 
         foreach (var s in _allScreens.OrderBy(s => s.ScreenNumber))
         {
-            foreach (var combo in new[] { BottomRefCombo, TopRefCombo })
+            foreach (var combo in new[] { BottomRefCombo, MiddleRefCombo, TopRefCombo })
                 combo.Items.Add(new ComboBoxItem { Content = $"{s.ScreenNumber}. {s.Name}", Tag = s.Id });
         }
     }
@@ -60,8 +60,9 @@ public partial class ScreensDialog : Window
 
         _isPopulating = true;
 
-        // 底/上层引用
+        // 底层/中层/顶层引用
         SelectRefByScreenId(BottomRefCombo, screen.BottomScreenId);
+        SelectRefByScreenId(MiddleRefCombo, screen.MiddleScreenId);
         SelectRefByScreenId(TopRefCombo, screen.TopScreenId);
 
         // 遮罩
@@ -99,6 +100,7 @@ public partial class ScreensDialog : Window
     {
         var show = ScreenList.SelectedItem != null ? Visibility.Visible : Visibility.Collapsed;
         LblBottomRef.Visibility = show; BottomRefCombo.Visibility = show;
+        LblMiddleRef.Visibility = show; MiddleRefCombo.Visibility = show;
         LblTopRef.Visibility = show; TopRefCombo.Visibility = show;
         LblOverlay.Visibility = show; OverlayRow.Visibility = show;
     }
@@ -110,6 +112,8 @@ public partial class ScreensDialog : Window
 
         if (sender == BottomRefCombo)
             screen.BottomScreenId = (BottomRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        else if (sender == MiddleRefCombo)
+            screen.MiddleScreenId = (MiddleRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         else if (sender == TopRefCombo)
             screen.TopScreenId = (TopRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
     }
@@ -142,7 +146,8 @@ public partial class ScreensDialog : Window
 
         // 删除安全：检查引用关系
         var refScreens = Screens
-            .Where(s => s.Id != screen.Id && (s.BottomScreenId == screen.Id || s.TopScreenId == screen.Id))
+            .Where(s => s.Id != screen.Id &&
+                        (s.BottomScreenId == screen.Id || s.MiddleScreenId == screen.Id || s.TopScreenId == screen.Id))
             .ToList();
 
         if (refScreens.Count > 0)
@@ -156,6 +161,7 @@ public partial class ScreensDialog : Window
             foreach (var rs in refScreens)
             {
                 if (rs.BottomScreenId == screen.Id) rs.BottomScreenId = null;
+                if (rs.MiddleScreenId == screen.Id) rs.MiddleScreenId = null;
                 if (rs.TopScreenId == screen.Id) rs.TopScreenId = null;
             }
         }

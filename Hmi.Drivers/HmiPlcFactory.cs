@@ -79,9 +79,31 @@ public static class HmiPlcFactory
 
     private static IReadWriteNet CreateInovance(DeviceConfig c)
     {
+        // 汇川有两套以太网协议，这里严格按显式选择创建：
+        //   - InovanceTcpNet（Modbus，默认 502）：只覆盖 X/Y/S/B/M/D/R 标准软元件；
+        //   - InovanceEasyNet（Easy 原生，默认 12939）：支持 UB/UW 等 AutoShop 变量地址。
+        // 不再按 Series 猜协议、不再替用户改写端口；配置矛盾由 InovanceProtocolResolver 报错。
+        var protocol = InovanceProtocolResolver.ResolveProtocol(c);
+        var series = InovanceProtocolResolver.ResolveSeries(c, protocol);
+        InovanceProtocolResolver.ValidatePort(c, protocol);
+
+        if (protocol == InovanceProtocol.InovanceEasyNet)
+        {
+            var easy = new HslCommunication.Profinet.Inovance.InovanceEasyNet(c.Host, c.Port);
+            easy.ConnectTimeOut = c.TimeoutMs;
+            easy.ReceiveTimeOut = c.TimeoutMs;
+            return easy;
+        }
+
         var net = new HslCommunication.Profinet.Inovance.InovanceTcpNet(c.Host, c.Port);
         net.ConnectTimeOut = c.TimeoutMs;
         net.ReceiveTimeOut = c.TimeoutMs;
+
+        // 显式指定 AM/H3U/H5U/Easy 时切换 HSL 的地址映射表；未指定时保持 HSL 默认 AM。
+        if (series != null &&
+            Enum.TryParse<HslCommunication.Profinet.Inovance.InovanceSeries>(series, true, out var hslSeries))
+            net.Series = hslSeries;
+
         return net;
     }
 

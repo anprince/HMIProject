@@ -1,0 +1,36 @@
+{
+  "protocol": "InovanceTcpNet",
+  "bitPrefix": "UB",
+  "wordPrefix": "UW",
+  "hexPad": 7,
+  "note": "Modbus 模式：AutoShop 绝对地址按分区换算为软元件名。M=abs-0x100000，D=(abs-0x400000)/16，R=(abs-0x500000)/16，X/Y 按八进制编号；≥0x2000000 为 FB 实例数据区，不可映射。regions 非空时整体覆盖内置默认表（用于现场修正 B 区等不确定项）。",
+  "manualOverrides": {},
+  "skipAggregatesOverBits": 256,
+  "expandAlarmArrayElements": 100,
+  "regions": [
+    { "prefix": "X", "start": "0x000000", "end": "0x080000", "unitsPerElement": 1, "octalIndex": true, "bitArea": true, "enabled": true },
+    { "prefix": "Y", "start": "0x080000", "end": "0x100000", "unitsPerElement": 1, "octalIndex": true, "bitArea": true, "enabled": true },
+    { "prefix": "M", "start": "0x100000", "end": "0x180000", "unitsPerElement": 1, "octalIndex": false, "bitArea": true, "enabled": true },
+    { "prefix": "B", "start": "0x200000", "end": "0x280000", "unitsPerElement": 1, "octalIndex": false, "bitArea": true, "enabled": true },
+    { "prefix": "D", "start": "0x400000", "end": "0x500000", "unitsPerElement": 16, "octalIndex": false, "bitArea": false, "enabled": true },
+    { "prefix": "R", "start": "0x500000", "end": "0x600000", "unitsPerElement": 16, "octalIndex": false, "bitArea": false, "enabled": true }
+  ],
+  "arrayTypes": {
+    "aSetTorque": "Float",
+    "af": "Float",
+    "adi": "Int32",
+    "ai": "Int16",
+    "Speed_A_Ratio": "Float",
+    "Speed_B_Ratio": "Float",
+    "Speed_C_Ratio": "Float",
+    "PositiveSoftLimit": "Float",
+    "NegativeSoftLimit": "Float",
+    "UpperDeviation": "Float",
+    "LowerDeviation": "Float"
+  },
+  "defaultWordArrayType": "Int16",
+  "expandWordArrays": true,
+  "maxWordArrayElements": 200,
+  "expandPackedBits": true,
+  "maxPackedBitElements": 64
+}

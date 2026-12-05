@@ -12,11 +12,11 @@ public partial class SolutionListWindow : Window
     private readonly SolutionListViewModel _viewModel;
 
     public SolutionListWindow(IRecentProjectRepository repository, MainWindowViewModel mainVm,
-        IMessageDialogService dialogService)
+        IMessageDialogService dialogService, IFileDialogService fileDialogService)
     {
         InitializeComponent();
 
-        _viewModel = new SolutionListViewModel(repository, mainVm, dialogService);
+        _viewModel = new SolutionListViewModel(repository, mainVm, dialogService, fileDialogService);
         _viewModel.RequestClose += () => Dispatcher.Invoke(Close);
         DataContext = _viewModel;
 
@@ -44,6 +44,12 @@ public partial class SolutionListWindow : Window
     private async void NewButton_Click(object sender, RoutedEventArgs e)
     {
         await _viewModel.NewProjectCommand.ExecuteAsync(null);
+    }
+
+    /// <summary>浏览磁盘打开 .hproj（用于不在最近记录里的工程）</summary>
+    private async void BrowseButton_Click(object sender, RoutedEventArgs e)
+    {
+        await _viewModel.BrowseAndOpenCommand.ExecuteAsync(null);
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)

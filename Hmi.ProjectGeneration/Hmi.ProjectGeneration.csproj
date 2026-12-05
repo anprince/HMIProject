@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- ScreenBuilder 使用 Hmi.Controls 的控件数据类型；本库不创建任何窗口 -->
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Hmi.ProjectGeneration</RootNamespace>
+    <AssemblyName>Hmi.ProjectGeneration</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hmi.Core\Hmi.Core.csproj" />
+    <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
+    <ProjectReference Include="..\Hmi.Controls\Hmi.Controls.csproj" />
+  </ItemGroup>
+
+</Project>

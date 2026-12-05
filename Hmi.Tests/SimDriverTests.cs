@@ -40,11 +40,11 @@ public class SimDriverTests
     }
 
     [Fact]
-    public async Task Tick_AutoUpdates_Behaviors()
+    public async Task Tick_AutoUpdates_IncrementAndSine()
     {
         var sim = new SimDriver("Sim3");
         sim.Register("Counter", 0.0, new IncrementBehavior(1, 100));
-        sim.Register("SineWave", 0.0, new SineBehavior(10, 20, 50));
+        sim.Register("SineWave", 0.0, new SineBehavior(amplitude: 10, period: 20, offset: 50));
 
         sim.Tick(); // tick 1
         var r1 = await sim.ReadBatchAsync(new[]
@@ -53,13 +53,19 @@ public class SimDriverTests
             new TagRef("SineWave", "SineWave", DataType.Double)
         });
 
-        double c1 = Convert.ToDouble(r1[0].Raw);
-        Assert.Equal(1.0, c1); // increment by 1
+        Assert.Equal(1.0, Convert.ToDouble(r1[0].Raw)); // increment by 1
+        // offset + amplitude*sin(2π·1/20) = 50 + 10×0.309017
+        Assert.Equal(53.0901699, Convert.ToDouble(r1[1].Raw), 5);
 
-        // After 9 more ticks (10 total), counter should be 10
+        // After 9 more ticks (10 total): counter=10，正弦走完半周期回到 offset
         for (int i = 0; i < 9; i++) sim.Tick();
-        var r10 = await sim.ReadBatchAsync(new[] { new TagRef("Counter", "Counter", DataType.Double) });
+        var r10 = await sim.ReadBatchAsync(new[]
+        {
+            new TagRef("Counter", "Counter", DataType.Double),
+            new TagRef("SineWave", "SineWave", DataType.Double)
+        });
         Assert.Equal(10.0, Convert.ToDouble(r10[0].Raw));
+        Assert.Equal(50.0, Convert.ToDouble(r10[1].Raw), 6);
     }
 
     [Fact]
@@ -91,6 +97,15 @@ public class SimDriverTests
         sim.Tick();
         r = await sim.ReadBatchAsync(new[] { new TagRef("Bit", "Bit", DataType.Int16) });
         Assert.Equal(0, Convert.ToInt32(r[0].Raw));
+
+        // Tick 3: 3%4=3 → OFF；Tick 4: 4%4=0 → 回绕后重新 ON（取模回绕的回归点）
+        sim.Tick();
+        r = await sim.ReadBatchAsync(new[] { new TagRef("Bit", "Bit", DataType.Int16) });
+        Assert.Equal(0, Convert.ToInt32(r[0].Raw));
+
+        sim.Tick();
+        r = await sim.ReadBatchAsync(new[] { new TagRef("Bit", "Bit", DataType.Int16) });
+        Assert.Equal(1, Convert.ToInt32(r[0].Raw));
     }
 
     [Fact]

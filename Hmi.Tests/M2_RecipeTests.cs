@@ -16,14 +16,6 @@ public class M2_RecipeTests
     }
 
     [Fact]
-    public void RecipeField_MinMax_SetAndSerialize()
-    {
-        var field = new RecipeField { TagName = "Speed", Value = 50, Min = 0, Max = 100 };
-        Assert.Equal(0, field.Min);
-        Assert.Equal(100, field.Max);
-    }
-
-    [Fact]
     public void RecipeManager_ValidateField_WithinRange()
     {
         var field = new RecipeField { TagName = "Temp", Min = 0, Max = 100 };
@@ -130,17 +122,5 @@ public class M2_RecipeTests
         var group = new RecipeGroup { Name = "G1" };
         Assert.NotEmpty(group.Id);
         Assert.Empty(group.Recipes);
-    }
-
-    [Fact]
-    public void RecipeGroup_AddRecipes_Works()
-    {
-        var group = new RecipeGroup { Name = "MotorParams" };
-        group.Recipes.Add(new Recipe { Name = "Fast", Fields = { new() { TagName = "Speed", Value = 200 } } });
-        group.Recipes.Add(new Recipe { Name = "Slow", Fields = { new() { TagName = "Speed", Value = 50 } } });
-
-        Assert.Equal(2, group.Recipes.Count);
-        Assert.Equal("Fast", group.Recipes[0].Name);
-        Assert.Equal(200, group.Recipes[0].Fields[0].Value);
     }
 }

@@ -72,16 +72,16 @@ public class AutomationTokenFileTests
     }
 
     [Fact]
-    public void DeleteLegacy_RemovesOldSingleFile()
+    public void DeleteObsoleteFiles_RemovesOldSingleFile()
     {
         TestDirectoryFixture.WithTempDirectory(dir =>
         {
-            File.WriteAllText(AutomationTokenFile.LegacyPath, "{}");
-            Assert.True(File.Exists(AutomationTokenFile.LegacyPath));
+            File.WriteAllText(AutomationTokenFile.ObsoletePath, "{}");
+            Assert.True(File.Exists(AutomationTokenFile.ObsoletePath));
 
-            AutomationTokenFile.DeleteLegacy();
+            AutomationTokenFile.DeleteObsoleteFiles();
 
-            Assert.False(File.Exists(AutomationTokenFile.LegacyPath));
+            Assert.False(File.Exists(AutomationTokenFile.ObsoletePath));
         });
     }
 

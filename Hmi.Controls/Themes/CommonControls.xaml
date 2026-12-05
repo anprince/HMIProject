@@ -159,10 +159,16 @@
                                 </ControlTemplate>
                             </ToggleButton.Template>
                         </ToggleButton>
+                        <!-- 水平对齐必须走 TemplateBinding：写死 Left 会让调用方的
+                             HorizontalContentAlignment="Center"（如表格单元内下拉框）完全失效。
+                             垂直方向仍写死 Center——Control.VerticalContentAlignment 默认是 Top，
+                             改成绑定会让全工程下拉框文字统一上移。 -->
                         <ContentPresenter x:Name="ContentSite"
                                           Content="{TemplateBinding SelectionBoxItem}"
                                           ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="Center"
                                           Margin="8,5,25,5" IsHitTestVisible="False"/>
                         <Popup x:Name="Popup" Placement="Bottom"
                                IsOpen="{TemplateBinding IsDropDownOpen}"

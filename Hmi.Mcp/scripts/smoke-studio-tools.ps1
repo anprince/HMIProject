@@ -1,13 +1,16 @@
-# Studio 全部 27 个 MCP 工具的真机冒烟（需 Studio 在运行且已开启自动化服务）：
+# Studio 全部 30 个 MCP 工具的真机冒烟（需 Studio 在运行且已开启自动化服务）：
 #
-#   读工具(12)：studio_status / list_widget_types / get_project_info / list_screens /
+#   读工具(11)：studio_status / list_widget_types / get_project_info / list_screens /
 #              get_screen / list_tags / list_devices / list_alarms / check_project /
-#              analyze_layout / render_screen / list_users
-#   写工具(12)：add_widget / update_widget / move_widget / delete_widget / select_widget /
+#              analyze_layout / render_screen
+#   项目生命周期(4)：new_project※只验证工具存在 / open_project（重开当前工程）/
+#              generate_project_from_config（生成到临时 .hproj，不切换当前工程）/ save_project※只验证不落盘
+#   画面/控件写工具(10)：add_widget / update_widget / move_widget / delete_widget / select_widget /
 #              open_screen / add_screen※只验证工具存在与参数契约（不真建画面——画面增删不进撤销栈，
-#              建了没法用工具删掉，会污染被测工程） / update_screen / undo / redo / save_project※只验证不落盘
+#              建了没法用工具删掉，会污染被测工程） / update_screen / undo / redo
 #              —— 实际写操作全部走「做了就撤」的往返，结束前工程内容回到初始状态。
-#   用户(3)：   add_user / update_user / delete_user（增→改→查→删，删干净）
+#   用户(4)：   list_users / add_user / update_user / delete_user（增→改→查→删，删干净）
+#   探针(1)：   automation_probe
 #
 #   同时验证写工具的三条错误契约：未知控件类型 / 画面键写错 / update_screen 非法参数，
 #   以及读工具的报错契约（get_screen 传错键返回 { ok:false, error } 而不是通用异常）。
@@ -84,23 +87,27 @@ try {
                                   clientInfo = @{ name = "smoke-studio-tools"; version = "1.0" } } }
   Send-Notification @{ jsonrpc = "2.0"; method = "notifications/initialized" }
 
-  # ─── 1. 工具发现：27 个 Studio 工具一个不少 ───
+  # ─── 1. 工具发现：30 个 Studio 工具一个不少 ───
   $script:nextId++
   $list = Send-Rpc @{ jsonrpc = "2.0"; id = $script:nextId; method = "tools/list"; params = @{} }
   $names = @($list.result.tools | ForEach-Object { $_.name })
   $expected = @(
     "studio_status","list_widget_types","get_project_info","list_screens","get_screen",
     "list_tags","list_devices","list_alarms","check_project","analyze_layout","render_screen",
+    "new_project","open_project","generate_project_from_config",
     "add_widget","update_widget","delete_widget","move_widget","select_widget",
     "open_screen","add_screen","update_screen","undo","redo","save_project",
     "list_users","add_user","update_user","delete_user","automation_probe")
   $missing = @($expected | Where-Object { $names -notcontains $_ })
-  Assert-True ($missing.Count -eq 0) "工具发现：27 个 Studio 工具齐全（缺: $($missing -join ',')）"
+  Assert-True ($missing.Count -eq 0) "工具发现：30 个 Studio 工具齐全（缺: $($missing -join ',')）"
 
   # ─── 2. 读工具 ───
   $status = Invoke-Tool "studio_status" | ConvertFrom-Json
   Assert-True ($null -ne $status.projectPath) "studio_status 返回工程路径"
   Assert-True ($status.permissions -match "WriteProject") "已授予 WriteProject 权限"
+
+  $reopened = Invoke-Tool "open_project" @{ path = $status.projectPath } | ConvertFrom-Json
+  Assert-True ($reopened.ok) "open_project 重新打开当前工程"
 
   $info = Invoke-Tool "get_project_info" | ConvertFrom-Json
   Assert-True ($info.screenCount -gt 0) "get_project_info：工程有 $($info.screenCount) 张画面"
@@ -121,6 +128,26 @@ try {
   Invoke-Tool "check_project" | Out-Null;        Write-Host "  ok - check_project"
   $probe = Invoke-Tool "automation_probe" @{ message = "smoke" }
   Assert-True ($probe -match "^echo: smoke") "automation_probe 回显连通"
+
+  # 批量生成：用仓库现有配置生成一个临时 .hproj，不切换当前工程，结束后清理
+  $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+  $genConfig = Join-Path $repoRoot "tools\Hmi.ProjectImporter\Config\vietnam-screw.json"
+  if (Test-Path $genConfig) {
+    $tmpGen = Join-Path $env:TEMP ("hmi-smoke-" + [guid]::NewGuid().ToString("N") + ".hproj")
+    try {
+      $gen = Invoke-Tool "generate_project_from_config" @{
+        configPath = $genConfig
+        outputPath = $tmpGen
+        openAfterGenerate = $false
+        overwrite = $true
+      } | ConvertFrom-Json
+      Assert-True ($gen.ok -and (Test-Path $tmpGen)) "generate_project_from_config 生成 .hproj（$($gen.screenCount) 屏 / $($gen.tagCount) 变量）"
+    } finally {
+      if (Test-Path $tmpGen) { Remove-Item $tmpGen -Force }
+    }
+  } else {
+    Write-Host "  skip - 未找到生成配置 $genConfig"
+  }
 
   # 读工具报错契约：画面键写错 → { ok:false, error 带可用画面 }（曾经是抛异常被宿主替换成通用文案）
   $bad = Invoke-Tool "get_screen" @{ screen = "__不存在的画面__" } | ConvertFrom-Json
@@ -214,7 +241,7 @@ try {
   Assert-True (-not ($after.users | Where-Object { $_.username -eq "smoke_tmp" })) "用户删干净"
 
   Write-Host ""
-  Write-Host "smoke-studio-tools: 全部通过（27 个工具 + 错误契约）"
+  Write-Host "smoke-studio-tools: 全部通过（30 个工具 + 错误契约）"
 } finally {
   try { $p.Kill(); $p.WaitForExit(3000) } catch { }
 }

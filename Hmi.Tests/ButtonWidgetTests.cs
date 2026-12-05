@@ -21,16 +21,16 @@ public class ButtonWidgetTests
         Assert.Equal(ButtonWriteMode.SetTrue, w.WriteMode);
     }
 
-    [Theory]
-    [InlineData(ButtonWriteMode.SetTrue, "写true")]
-    [InlineData(ButtonWriteMode.SetFalse, "写false")]
-    [InlineData(ButtonWriteMode.Toggle, "切换")]
-    [InlineData(ButtonWriteMode.Momentary, "自复位")]
-    public void ButtonWidget_WriteMode_HasFourModes(ButtonWriteMode mode, string _)
+    [Fact]
+    public void ButtonWidget_WriteMode_HasFourContiguousModes()
     {
-        // 枚举必须包含全部 4 个值且为连续序号，供属性面板下拉展示
-        var all = Enum.GetValues<ButtonWriteMode>();
-        Assert.Contains(mode, all);
+        // 属性面板按下拉序号展示：枚举必须齐全且序号连续，否则下拉会缺项/错位
+        var modes = Enum.GetValues<ButtonWriteMode>();
+
+        Assert.Equal(
+            new[] { ButtonWriteMode.SetTrue, ButtonWriteMode.SetFalse, ButtonWriteMode.Toggle, ButtonWriteMode.Momentary },
+            modes);
+        Assert.Equal(Enumerable.Range(0, 4), modes.Select(m => (int)m));
     }
 
     [Fact]

@@ -44,6 +44,35 @@ public class ScreenPropertySetterTests
         Assert.Empty(warnings);
     }
 
+    [Fact]
+    public void TryApply_MiddleReference_ResolvesAndClearsIndependently()
+    {
+        var (project, main, nav) = Build();
+
+        Assert.True(Apply(project, main, new ScreenUpdate { MiddleScreenId = "底部导航" },
+            out var error, out _));
+        Assert.Null(error);
+        Assert.Equal(nav.Id, main.MiddleScreenId);
+        Assert.Null(main.BottomScreenId);
+        Assert.Null(main.TopScreenId);
+
+        Assert.True(Apply(project, main, new ScreenUpdate { MiddleScreenId = "none" },
+            out error, out _));
+        Assert.Null(error);
+        Assert.Null(main.MiddleScreenId);
+    }
+
+    [Fact]
+    public void TryApply_MiddleSelfReference_Rejected()
+    {
+        var (project, main, _) = Build();
+
+        Assert.False(Apply(project, main, new ScreenUpdate { MiddleScreenId = "主画面" },
+            out var error, out _));
+        Assert.Contains("中层", error);
+        Assert.Null(main.MiddleScreenId);
+    }
+
     [Theory]
     [InlineData("nav")]   // Id
     [InlineData("2")]     // 编号

@@ -49,7 +49,8 @@ public partial class MainWindow
             // 若被 Clear 掉而状态未复位，会残留 _editingWidget 引用导致控件永久隐藏。
             CloseNumericInput();
 
-            var layered = _renderer.RenderLayered(_currentBottomScreen, _currentMainScreen, _currentTopScreen, false);
+            var layered = _renderer.RenderLayered(_currentBottomScreen, _currentMiddleScreen,
+                _currentMainScreen, _currentTopScreen, false);
             ScreenHost.Children.Clear();
             ScreenHost.Width = _currentMainScreen.Width;
             ScreenHost.Height = _currentMainScreen.Height;

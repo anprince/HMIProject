@@ -51,12 +51,12 @@ public class ProjectFileLoaderTests
     }
 
     /// <summary>
-    /// 兼容性回归：工程级"默认底层/上层画面"字段已删除，但**老工程文件里还留着它**
-    /// （真机工程与本机 MCP 验证工程都是当轮写的）。反序列化必须忽略这些已不存在的成员，
-    /// 否则老工程会直接打不开——这类"删字段=破坏旧文件"的坑只能靠读写往返测试兜住。
+    /// 严格加载的核心行为：工程里出现当前模型不认识的字段（例如已删除的"默认底层/上层画面"）
+    /// 必须**拒绝打开**并指出确切位置，而不是静默丢弃后返回一个缺字段的工程。
+    /// 旧格式的转换职责在离线工具 Hmi.ProjectDoctor，运行时不保留兼容分支。
     /// </summary>
     [Fact]
-    public async Task LoadAsync_Folder_IgnoresRemovedProjectDefaultLayerFields()
+    public async Task LoadAsync_Folder_RejectsRemovedProjectDefaultLayerFields()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"hmiload_{Guid.NewGuid():N}");
         try
@@ -71,9 +71,45 @@ public class ProjectFileLoaderTests
             Assert.NotEqual(json, patched);   // 防止注入点失效导致用例变成空跑
             await File.WriteAllTextAsync(jsonPath, patched);
 
-            var loaded = await ProjectFileLoader.LoadAsync(dir);
+            var ex = await Assert.ThrowsAsync<ProjectFormatException>(
+                () => new ProjectService().LoadAsync(dir));
 
-            Assert.Single(Assert.Single(loaded.Screens).Widgets);
+            Assert.True(ex.Report.HasBlocking);
+            Assert.Contains(ex.Report.Issues,
+                i => i.Code == ProjectFormatCodes.UnmappedProperty && i.JsonPath == "runtime.defaultBottomScreenId");
+            Assert.Contains(ex.Report.Issues,
+                i => i.Code == ProjectFormatCodes.UnmappedProperty && i.JsonPath == "runtime.defaultTopScreenId");
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    /// <summary>
+    /// 版本号只警告不拦截：结构兼容时，schemaVersion 落后也应照常打开，
+    /// 只留一条 SCHEMA_VERSION_MISMATCH 警告（保存时自动升级版本号）。
+    /// </summary>
+    [Fact]
+    public async Task LoadAsync_Folder_OldSchemaVersionButCompatible_LoadsWithWarning()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"hmiload_{Guid.NewGuid():N}");
+        try
+        {
+            await new ProjectService().SaveAsync(NewProjectWithWidget(), dir);
+
+            var jsonPath = Path.Combine(dir, "project.json");
+            var json = await File.ReadAllTextAsync(jsonPath);
+            var patched = json.Replace(
+                $"\"schemaVersion\": {Project.CurrentFormatVersion}",
+                "\"schemaVersion\": 1");
+            Assert.NotEqual(json, patched);
+            await File.WriteAllTextAsync(jsonPath, patched);
+
+            var result = await new ProjectService().TryLoadAsync(dir);
+
+            Assert.True(result.Success);
+            Assert.False(result.HasBlocking);
+            var warning = Assert.Single(result.Report!.Issues);
+            Assert.Equal(ProjectFormatCodes.SchemaVersionMismatch, warning.Code);
+            Assert.Equal(IssueSeverity.Warning, warning.Severity);
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }

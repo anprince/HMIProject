@@ -62,8 +62,11 @@ public static class AutomationTokenFile
         return System.IO.Path.Combine(_directory, $"automation.token.{normalized}.json");
     }
 
-    /// <summary>旧版单一连接信息文件（已废弃，仅用于启动时清理，避免 agent 连到废弃路径）。</summary>
-    public static string LegacyPath => System.IO.Path.Combine(_directory, "automation.token.json");
+    /// <summary>
+    /// 已废弃的单一连接信息文件路径。新版本按角色分文件，不再写它；
+    /// 保留公开只是为了退出时清理（残留会把 agent 引到废弃路径）与测试使用。
+    /// </summary>
+    public static string ObsoletePath => System.IO.Path.Combine(_directory, "automation.token.json");
 
     /// <summary>写出本角色的连接信息（角色取自 <see cref="AutomationOptions.Role"/>）。</summary>
     public static void Write(AutomationOptions options, string url)
@@ -121,12 +124,15 @@ public static class AutomationTokenFile
         }
     }
 
-    /// <summary>清理旧版单一连接信息文件（新版本不再写它，留着会把 agent 引到废弃路径）。</summary>
-    public static void DeleteLegacy()
+    /// <summary>
+    /// 清理已废弃的单一连接信息文件（留着会把 agent 引到废弃路径）。
+    /// 这不是"读旧格式"，只是删一个陈旧文件——所以保留，但改成语义明确的命名。
+    /// </summary>
+    public static void DeleteObsoleteFiles()
     {
         try
         {
-            if (File.Exists(LegacyPath)) File.Delete(LegacyPath);
+            if (File.Exists(ObsoletePath)) File.Delete(ObsoletePath);
         }
         catch
         {

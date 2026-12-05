@@ -614,8 +614,9 @@ public class DesignCanvasService : IDesignCanvasService
 
         _designCanvas.Children.Clear();
 
-        // ── 底层窗口：半透明锁样式显示，不可选中/拖动/编辑 ──
-        RenderBottomScreenWidgets();
+        // ── 底层/中层窗口：半透明锁样式显示，不可选中/拖动/编辑 ──
+        RenderLockedLayerWidgets(ScreenLayerKind.Bottom, -2);
+        RenderLockedLayerWidgets(ScreenLayerKind.Middle, -1);
 
         // ── 当前编辑画面 ──
         var fe = _vm.Renderer.Render(_vm.CurrentScreen, true);
@@ -627,7 +628,12 @@ public class DesignCanvasService : IDesignCanvasService
                 _designCanvas.Children.Add(child);
         }
 
-        // 导航条"当前页高亮"：设计器里按正在编辑的画面标注（与运行端 / 离线出图同语义）
+        // ── 顶层窗口：叠在当前画面之上，同样按锁定层处理 ──
+        RenderTopScreenOverlay();
+        RenderLockedLayerWidgets(ScreenLayerKind.Top, 2);
+
+        // 导航条"当前页高亮"：设计器里按正在编辑的画面标注（与运行端 / 离线出图同语义）。
+        // 必须放在顶层之后：导航条可能就在顶层/中层，提前刷新会漏掉它。
         ScreenRenderer.RefreshJumpHighlights(_designCanvas, screen.Id);
 
         var list = _vm.SelectedWidgets.ToList();
@@ -654,53 +660,77 @@ public class DesignCanvasService : IDesignCanvasService
         _outOfBoundsAdorner.Refresh(screen.Width, screen.Height, screen.Widgets);
     }
 
-    /// <summary>渲染底层窗口控件到设计画布（半透明 + 不可交互）</summary>
-    private void RenderBottomScreenWidgets()
+    /// <summary>渲染顶层窗口的遮罩（若顶层配置了 ShowOverlay）</summary>
+    private void RenderTopScreenOverlay()
     {
-        if (_vm == null || _designCanvas == null) return;
+        if (_vm == null || _designCanvas == null || _vm.Project == null) return;
 
-        var bottomScreen = ScreenLayerResolver.Resolve(_vm.Project, _vm.CurrentScreen, ScreenLayerKind.Bottom, out var issue);
+        var top = ScreenLayerResolver.Resolve(_vm.Project, _vm.CurrentScreen, ScreenLayerKind.Top, out var issue);
         if (issue != null) _vm.Log($"分层画面：{issue.Message}");
-        if (bottomScreen == null) return;
+        if (top == null || !top.ShowOverlay) return;
 
-        // 1) 如果底层画面有背景色，先渲染背景（半透明）
-        if (bottomScreen.BackgroundColor.HasValue)
+        var overlay = new Rectangle
+        {
+            Width = _vm.CurrentScreen.Width,
+            Height = _vm.CurrentScreen.Height,
+            Fill = new SolidColorBrush(ToMediaColor(top.OverlayColor ?? new ColorArgb(128, 0, 0, 0))),
+            IsHitTestVisible = false
+        };
+        Panel.SetZIndex(overlay, 1);
+        _designCanvas.Children.Add(overlay);
+    }
+
+    /// <summary>
+    /// 渲染一个锁定层（底层/中层/顶层）到设计画布：
+    /// 半透明、不可命中、显式 Z 序；Bottom/Middle 在当前画面之下，Top 在其上。
+    /// </summary>
+    private void RenderLockedLayerWidgets(ScreenLayerKind kind, int zIndex)
+    {
+        if (_vm == null || _designCanvas == null || _vm.Project == null) return;
+
+        var layerScreen = ScreenLayerResolver.Resolve(_vm.Project, _vm.CurrentScreen, kind, out var issue);
+        if (issue != null) _vm.Log($"分层画面：{issue.Message}");
+        if (layerScreen == null) return;
+
+        // 1) 背景色：按锁定层半透明显示
+        if (layerScreen.BackgroundColor.HasValue)
         {
             var bg = new Rectangle
             {
-                Width = bottomScreen.Width,
-                Height = bottomScreen.Height,
+                Width = layerScreen.Width,
+                Height = layerScreen.Height,
                 Fill = new SolidColorBrush(new Color
                 {
-                    A = (byte)(bottomScreen.BackgroundColor.Value.A * ScreenRenderer.DesignDimmedOpacity),
-                    R = bottomScreen.BackgroundColor.Value.R,
-                    G = bottomScreen.BackgroundColor.Value.G,
-                    B = bottomScreen.BackgroundColor.Value.B
+                    A = (byte)(layerScreen.BackgroundColor.Value.A * ScreenRenderer.DesignDimmedOpacity),
+                    R = layerScreen.BackgroundColor.Value.R,
+                    G = layerScreen.BackgroundColor.Value.G,
+                    B = layerScreen.BackgroundColor.Value.B
                 }),
                 IsHitTestVisible = false
             };
-            Panel.SetZIndex(bg, -1);
+            Panel.SetZIndex(bg, zIndex);
             _designCanvas.Children.Add(bg);
         }
 
-        // 2) 渲染底层控件（低 Z 序 + 半透明 + 穿透鼠标事件）
-        var bottomFe = _vm.Renderer.Render(bottomScreen, true);
-        if (bottomFe is Canvas bottomCanvas)
+        // 2) 控件：半透明 + 穿透鼠标事件 + 按层位设 Z 序
+        var layerFe = _vm.Renderer.Render(layerScreen, true);
+        if (layerFe is not Canvas layerCanvas) return;
+
+        var children = layerCanvas.Children.Cast<UIElement>().ToArray();
+        layerCanvas.Children.Clear();
+        foreach (var child in children)
         {
-            var bottomChildren = bottomCanvas.Children.Cast<UIElement>().ToArray();
-            bottomCanvas.Children.Clear();
-            foreach (var child in bottomChildren)
+            if (child is FrameworkElement childFe)
             {
-                if (child is FrameworkElement childFe)
-                {
-                    childFe.Opacity *= ScreenRenderer.DesignDimmedOpacity;   // 半透明锁样式（与离线出图同一数值）
-                    childFe.IsHitTestVisible = false;                        // 穿透鼠标事件（SafeDesign 已设置，此处保险）
-                    Panel.SetZIndex(childFe, -1);                            // 确保在当前画面控件下方
-                }
-                _designCanvas.Children.Add(child);
+                childFe.Opacity *= ScreenRenderer.DesignDimmedOpacity;
+                childFe.IsHitTestVisible = false;
+                Panel.SetZIndex(childFe, zIndex);
             }
+            _designCanvas.Children.Add(child);
         }
     }
+
+    private static Color ToMediaColor(ColorArgb color) => Color.FromArgb(color.A, color.R, color.G, color.B);
 
     public void RefreshCanvasLazy()
     {

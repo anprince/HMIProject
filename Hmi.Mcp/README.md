@@ -70,7 +70,7 @@ dotnet build Hmi.Mcp/Hmi.Mcp.csproj -c Release
 | `list_screens` | 画面清单（Id/名称/编号/尺寸/控件数/底层上层引用） |
 | `get_screen` | 画面详情（含全部控件及其属性）；`screen` 支持 Id / 名称 / 编号 |
 | `list_tags` | 变量表（全名/设备/地址/类型/读写/扫描类/单位/注释），可按分组过滤 |
-| `list_devices` | 设备清单（含 Options **键名**，不含值） |
+| `list_devices` | 设备清单（含 `inovanceProtocol`/`inovanceSeries` 与 Options **键名**，不含值） |
 | `list_alarms` | 报警定义（条件/阈值/优先级/是否启用/数据来源） |
 | `check_project` | 静态检查：变量引用、启动画面、跳转目标、资源引用、越界 |
 | `script_check` | 脚本编译检查：真实 Roslyn 编译全部启用的脚本，逐脚本错误清单（含行号） |
@@ -80,9 +80,10 @@ dotnet build Hmi.Mcp/Hmi.Mcp.csproj -c Release
 | `run_tests` | 运行 xUnit 测试，可带 filter，返回通过/失败数与输出尾部 |
 | `echo` | 连通性自检 |
 
-联机模式（`--http-bridge`）：工具由目标进程提供——Studio 侧 21 个（`studio_status` / `list_widget_types` /
-`add_widget` / `update_widget` / `undo` / `render_screen` …），Runtime 侧 21 个（`runtime_status` / `script_status` /
-`dump_tag_quality` / `write_tag` / `set_sim_value` / `dump_history` / `screenshot` …）。完整清单见 `docs/AUTOMATION.md`。
+联机模式（`--http-bridge`）：工具由目标进程提供——Studio 侧 30 个（`studio_status` / `list_widget_types` /
+`add_widget` / `update_widget` / `new_project` / `open_project` / `generate_project_from_config` / `save_project` …），
+Runtime 侧 21 个（`runtime_status` / `script_status` / `dump_tag_quality` / `write_tag` / `set_sim_value` /
+`dump_history` / `screenshot` …）。完整清单见 `docs/AUTOMATION.md`。
 
 ## 标准工作流
 
@@ -90,6 +91,10 @@ dotnet build Hmi.Mcp/Hmi.Mcp.csproj -c Release
 2. `list_screens` — 拿画面清单。
 3. 逐个关注画面：`analyze_layout`（快）→ `render_screen`（**看图再下结论**）→ `get_screen`（需要属性细节时）。
 4. `check_project` — 收尾体检；Error 必须报给用户，Warning 视情况提示。
+
+Studio 联机模式下，新工程可先用 `generate_project_from_config` 批量生成 `.hproj` 并打开；
+之后用 `get_screen` / `update_widget` / `save_project` 继续修改当前工程，**不要重新生成覆盖手改**。
+已有工程用 `open_project` 打开；当前工程有未保存改动时会拒绝切换。
 
 ## 安全边界
 

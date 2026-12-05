@@ -257,7 +257,8 @@ public class CylinderPluginTests
             var slider = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, CylinderRenderer.SliderTag)!;
             var translate = (TranslateTransform)slider.RenderTransform!;
             var travelWidth = ScreenRenderer.FindTaggedChild<FrameworkElement>(fe, CylinderRenderer.TravelTag)!.ActualWidth;
-            Assert.Equal(travelWidth - 24, translate.X, 1);
+            // 行程 = 行程区宽 - 活塞宽，用生产常量表达（写死 24 会在几何口径调整时假红）
+            Assert.Equal(travelWidth - CylinderRenderer.PistonWidth, translate.X, 1);
         });
     }
 

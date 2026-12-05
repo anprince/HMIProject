@@ -72,7 +72,7 @@ public static class ProjectChecker
             }
         }
 
-        // 分层画面引用（底层/上层）：自引用 / 悬空 / 循环。
+        // 分层画面引用（底层/中层/顶层）：自引用 / 悬空 / 循环。
         // 自引用与悬空会让该层被**静默禁用**（设计预览看不出问题、运行端只是少了一层），故按 Error 报；
         // 循环在当前"单层合成"渲染下不会崩，但配置意图无法解释，按 Warning 报（措辞已说明会禁用该层）。
         foreach (var issue in ScreenLayerResolver.Inspect(project))
@@ -82,7 +82,7 @@ public static class ProjectChecker
                 Level = issue.Issue == ScreenLayerIssue.Cyclic
                     ? CheckItem.Severity.Warning
                     : CheckItem.Severity.Error,
-                Source = issue.Kind == ScreenLayerKind.Bottom ? "ScreenLayer:Bottom" : "ScreenLayer:Top",
+                Source = $"ScreenLayer:{issue.Kind}",
                 Message = issue.Message
             });
         }

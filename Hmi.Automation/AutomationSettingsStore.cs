@@ -81,17 +81,16 @@ public static class AutomationSettingsStore
         return System.IO.Path.Combine(_directory, $"automation-settings.{normalized}.json");
     }
 
-    /// <summary>旧版共用设置文件（已废弃；首次以 Studio 角色启动时一次性采纳）。</summary>
-    public static string LegacyPath => System.IO.Path.Combine(_directory, "automation-settings.json");
-
     /// <summary>
     /// 读取启动配置。文件缺失/损坏一律回退到该角色的安全默认
     /// （Studio：关闭 + 只读；Runtime：开启 + 只读）。
     /// </summary>
     /// <remarks>
-    /// 幂等，且按角色处理首次启动：
-    /// ① Studio 会把旧版共用文件一次性采纳为自己的配置（迁移后删除旧文件）；
-    /// ② 运行端不采纳旧文件（旧文件是 Studio 写的），改为落一份带字段说明的模板，便于手改。
+    /// 幂等：运行端首次启动会落一份带字段说明的模板，便于手改。
+    /// <para>
+    /// 不采纳已废弃的共用设置文件（automation-settings.json）：那属于"旧格式 → 当前格式"的迁移，
+    /// 运行时不保留兼容分支。升级后请在该角色下重新勾选自动化开关（默认值是安全侧）。
+    /// </para>
     /// </remarks>
     public static AutomationOptions LoadForStartup(string role)
     {
@@ -112,21 +111,6 @@ public static class AutomationSettingsStore
         {
             if (!File.Exists(path))
             {
-                if (normalized == AutomationRoles.Studio && File.Exists(LegacyPath))
-                {
-                    // 旧版共用文件是 Studio 的设置页写出来的，按 Studio 角色采纳最合理（运行端不采纳）
-                    var legacy = ReadPersisted(LegacyPath);
-                    if (legacy is not null)
-                    {
-                        o.Enable = legacy.Enable;
-                        o.Port = legacy.Port;
-                        o.Permissions = NormalizePermissions(legacy.Permissions);
-                        Save(o);
-                        DeleteFile(LegacyPath);
-                        return o;
-                    }
-                }
-
                 if (normalized == AutomationRoles.Runtime) Save(o);   // 落模板：字段说明直接写在文件里
                 return o;
             }
@@ -193,16 +177,4 @@ public static class AutomationSettingsStore
     }
 
     private static string? ReadNote(string path) => ReadPersisted(path)?.Note;
-
-    private static void DeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch
-        {
-            // best effort：删除失败不影响启动
-        }
-    }
 }

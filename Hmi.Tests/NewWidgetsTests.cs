@@ -12,7 +12,8 @@ namespace Hmi.Tests;
 
 /// <summary>
 /// M4 新增控件（样式美化类/数据显示扩展/工业设备类）测试：
-/// 验证 WidgetType 枚举注册、多态 JSON 序列化往返，以及关键属性默认值。
+/// 验证 $type 判别名注册、多态 JSON 序列化往返，以及关键属性默认值。
+/// （<see cref="WidgetType"/> 枚举已降级为内置控件 discriminator 的常量别名，见 Hmi.Controls/WidgetTypes.cs）
 /// </summary>
 public class NewWidgetsTests
 {
@@ -30,27 +31,8 @@ public class NewWidgetsTests
         return restored!;
     }
 
-    // ─── 枚举注册契约 ───
-
-    [Theory]
-    [InlineData(nameof(WidgetType.Progress), typeof(ProgressWidget))]
-    [InlineData(nameof(WidgetType.Step), typeof(StepWidget))]
-    [InlineData(nameof(WidgetType.Panel), typeof(PanelWidget))]
-    [InlineData(nameof(WidgetType.Led), typeof(LedWidget))]
-    [InlineData(nameof(WidgetType.Wave), typeof(WaveWidget))]
-    [InlineData(nameof(WidgetType.Blower), typeof(BlowerWidget))]
-    [InlineData(nameof(WidgetType.Conveyor), typeof(ConveyorWidget))]
-    [InlineData(nameof(WidgetType.Bottle), typeof(BottleWidget))]
-    [InlineData(nameof(WidgetType.Thermometer), typeof(ThermometerWidget))]
-    [InlineData(nameof(WidgetType.Gauge), typeof(GaugeWidget))]
-    public void NewWidget_Registered_InJsonConverter(string typeName, Type expectedType)
-    {
-        RuntimeHelpers.RunClassConstructor(typeof(WidgetTypeRegistration).TypeHandle);
-        Assert.True(WidgetJsonConverter.KnownTypes.ContainsKey(typeName));
-        Assert.Equal(expectedType, WidgetJsonConverter.KnownTypes[typeName]);
-    }
-
     // ─── 序列化往返契约 ───
+    // （注册契约不在这里逐条抄：WidgetRegistrationDriftTests 用反射覆盖了全部 Widget 子类）
 
     [Fact]
     public void ProgressWidget_RoundTrip_PreservesShapeAndValue()
@@ -180,34 +162,6 @@ public class NewWidgetsTests
         Assert.False(w.ShowProgressArc);
         // 仪表为「上半部表盘 + 下半部文字」的横向布局，默认尺寸应宽大于高
         Assert.True(w.Width > w.Height);
-    }
-
-    [Fact]
-    public void ScrollLabel_HasDirectionProperties()
-    {
-        var w = new ScrollLabelWidget
-        {
-            Direction = ScrollDirection.Right,
-            PauseMs = 500,
-            Loop = false
-        };
-        Assert.Equal(ScrollDirection.Right, w.Direction);
-        Assert.Equal(500, w.PauseMs);
-        Assert.False(w.Loop);
-    }
-
-    [Fact]
-    public void InputWidgets_HaveThemeProperties()
-    {
-        var btn = new ButtonWidget { UseGradient = true, HoverColor = new ColorArgb(255, 1, 2, 3) };
-        Assert.True(btn.UseGradient);
-        Assert.Equal(new ColorArgb(255, 1, 2, 3), btn.HoverColor);
-
-        var toggle = new ToggleSwitchWidget { OnColor = new ColorArgb(255, 0, 255, 0) };
-        Assert.Equal(new ColorArgb(255, 0, 255, 0), toggle.OnColor);
-
-        var slider = new SliderWidget { FillColor = new ColorArgb(255, 33, 150, 243) };
-        Assert.Equal(new ColorArgb(255, 33, 150, 243), slider.FillColor);
     }
 
     // ─── 渲染 Tag 标记契约（Runtime 值刷新接线的前提）───

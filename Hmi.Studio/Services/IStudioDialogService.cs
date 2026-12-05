@@ -80,6 +80,9 @@ public interface IStudioDialogService
     /// <summary>方案列表窗口（最近工程选择）</summary>
     void ShowSolutionList(IRecentProjectRepository repo, ViewModels.MainWindowViewModel vm);
 
+    /// <summary>关闭当前打开的方案列表窗口（若有）。新建工程后由 ViewModel 调用——MCP 路径不经过列表窗口自身的 RequestClose</summary>
+    void CloseSolutionList();
+
     /// <summary>模拟场景编辑对话框</summary>
     /// <param name="tagNames">变量名称列表</param>
     /// <returns>用户确认后返回的场景数据；null=取消</returns>

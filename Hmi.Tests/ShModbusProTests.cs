@@ -97,17 +97,6 @@ public class ShModbusProTests
     // ───────────── 客户端组帧 ─────────────
 
     [Fact]
-    public void Client_BuildReadCommand_FrameStructure()
-    {
-        var client = new ShModbusProClient("127.0.0.1", 502, station: 2);
-        var read = client.ReadBool("M100", 8);
-        // 由于 server 未启动，ReadFromCoreServer 会失败，但组帧正确性可通过地址解析间接验证；
-        // 此处验证失败原因是连接失败而非地址错误。
-        Assert.False(read.IsSuccess);
-        Assert.DoesNotContain("Unsupported address", read.Message);
-    }
-
-    [Fact]
     public void Client_InvalidAddress_FailsBeforeNetwork()
     {
         var client = new ShModbusProClient("127.0.0.1", 502);

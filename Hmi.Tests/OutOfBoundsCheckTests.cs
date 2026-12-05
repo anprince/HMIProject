@@ -20,7 +20,7 @@ public class OutOfBoundsCheckTests
     [Theory]
     [InlineData(0, 0, false)]
     [InlineData(100, 100, false)]
-    [InlineData(1024, 768, true)]      // 恰好占满，右/下边等于边界，不算越界? 实际 X+W=1024 不>1024，为 false
+    [InlineData(1024, 768, true)]      // 起点已落在右/下边界上，控件整体在画面外 → 越界
     [InlineData(-1, 0, true)]          // 左越界
     [InlineData(0, -1, true)]          // 上越界
     [InlineData(1000, 0, true)]        // 右越界 (1000+100>1024)

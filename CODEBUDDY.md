@@ -4,9 +4,9 @@
 
 **Build the entire solution**
 ```bash
-dotnet build
+dotnet build -m:1
 ```
-Builds all 11 projects. Run from the solution root. Non-WPF projects (Core/Engine/Storage/Agent/Demo/Tests) target `net8.0`; UI/driver projects (Controls/Runtime/Studio/Scripting/Drivers) target `net8.0-windows10.0.19041` or `net8.0-windows`.
+Builds all solution projects (currently 15). Run from the solution root; `-m:1` avoids a WPF `_wpftmp` parallel-build race. Non-WPF projects (Core/Engine/Storage/Agent/Tests) target `net8.0`; UI/driver projects (Controls/ProjectGeneration/Runtime/Studio/Scripting/Drivers) target `net8.0-windows10.0.19041` or `net8.0-windows`.
 
 **Run all tests**
 ```bash
@@ -55,14 +55,16 @@ Hmi.Core  (net8.0, zero deps — domain models + contracts)
   ├── Hmi.Storage   (net8.0, SqlSugarCore + Microsoft.Data.Sqlite — project save/load, data recording)
   ├── Hmi.Scripting (net8.0-windows10.0.19041, Roslyn + AvalonEdit — C# scripting)
   ├── Hmi.Agent     (net8.0, zero deps — AI natural-language widget generation)
+  ├── Hmi.ProjectGeneration (net8.0-windows10.0.19041, WPF — PLC CSV → Project → .hproj)
+  │     └── also references: Hmi.Controls, Hmi.Storage
   └── Hmi.Tests     (net8.0-windows, xUnit — unit & integration tests)
           ↑
-          └── also references: Hmi.Storage, Hmi.Engine, Hmi.Drivers
+          └── also references: Hmi.Storage, Hmi.Engine, Hmi.Drivers, Hmi.ProjectGeneration, Hmi.Studio
 
 Hmi.Runtime  (net8.0-windows10.0.19041 WinExe, Prism.Wpf — kiosk runtime app)
   → depends on: Core, Controls, Engine, Scripting, Storage, Drivers
 Hmi.Studio   (net8.0-windows10.0.19041 WinExe, Prism.Wpf + AvalonDock — designer/editor app)
-  → depends on: Agent, Core, Controls, Engine, Scripting, Storage
+  → depends on: Agent, Core, Controls, Engine, ProjectGeneration, Scripting, Storage
 ```
 
 Key point: `Hmi.Studio` does not reference the PLC drivers at all. `Hmi.Runtime` and `Hmi.Engine` do reference `Hmi.Drivers`, but only at the composition root or for simulation: `Hmi.Runtime/App.xaml.cs` registers the interface implementations (`IDeviceDriverFactory` → `Hmi.Drivers.DefaultDriverFactory`, `IShModbusProService` → `Hmi.Drivers.ShModbusProService`), while all business code depends solely on `Hmi.Core` contracts (`IDeviceDriver`); `Hmi.Engine` touches concrete drivers only through `SimSceneManager` (offline simulation). Real PLC drivers (`HmiPlcFactory` + `HslDeviceDriver`) live inside `Hmi.Drivers` alongside the `SimDriver`.
@@ -94,8 +96,8 @@ The "brain" of the runtime. Runs on `net8.0-windows` with NLog as an external de
 #### Hmi.Drivers — SimDriver + Real PLC Drivers (~10 files)
 
 - **`SimDriver`** (offline simulation): Implements `IDeviceDriver`. Has an internal value repository with five configurable behaviors per tag: Fixed, RandomWalk, Increment, Toggle, Sine. Supports cross-tag linked evaluation (e.g., Tag C = Tag A + Tag B). Used for development, demos, and unit testing — no PLC required.
-- **`HmiPlcFactory`**: Static factory. `Create(PlcType, config)` returns `IReadWriteNet` from HslCommunication. Adding a new PLC brand requires only: (1) add enum entry, (2) add a `switch` case in the factory. No changes needed in engine or UI layers.
-- **`HslDeviceDriver`**: Adapter wrapping `IReadWriteNet` → `IDeviceDriver`. Translates `DataType` enums to typed HslCommunication read/write calls. Each read/write is wrapped in try/catch with quality bits set on failure — a failed tag does not crash the batch. Supported PLC types: XinJE (XD/XDH/XDE), Inovance (H3U/H5U via Modbus TCP), Mitsubishi FX3U (A1E), FX5U (MC), Panasonic (Mewtocol), Siemens S7-1200/1500, Modbus TCP.
+- **`HmiPlcFactory`**: Static factory. `Create(DeviceConfig)` returns `IReadWriteNet` from HslCommunication. Adding a new PLC brand requires only: (1) add enum entry, (2) add a `switch` case in the factory. No changes needed in engine or UI layers. Inovance is split by an **explicit protocol field** (`DeviceConfig.InovanceProtocol`): `InovanceEasyNet` (Easy native, port 12939, UB/UW AutoShop addresses) or `InovanceTcpNet` (Modbus, port 502). The factory never rewrites the port or silently falls back to Modbus; conflicts/unknown values throw a device-scoped error from `InovanceProtocolResolver` (legacy `Options["Series"]="Easy"` is still recognized).
+- **`HslDeviceDriver`**: Adapter wrapping `IReadWriteNet` → `IDeviceDriver`. Translates `DataType` enums to typed HslCommunication read/write calls. Each read/write is wrapped in try/catch with quality bits set on failure — a failed tag does not crash the batch. Supported PLC types: XinJE (XD/XDH/XDE), Inovance (Easy native 12939 / Modbus TCP 502), Mitsubishi FX3U (A1E), FX5U (MC), Panasonic (Mewtocol), Siemens S7-1200/1500, Modbus TCP.
 
 #### Hmi.Storage — Persistence (~8 files)
 
@@ -110,6 +112,16 @@ The "brain" of the runtime. Runs on `net8.0-windows` with NLog as an external de
 - **`WidgetTypes`**: Defines the widget type constants and their schemas. Trend and pie charts are hand-drawn WPF (`TrendPlot` / `PiePlot`) — no charting package is referenced anywhere in the solution.
 - **`FontAwesomeFonts`**: The **single entry point** for the bundled Font Awesome 7 fonts — used by the font-icon mode of Image/StateImage and by the toolbox glyphs. Do **not** build a `FontFamily` from a pack-URI string with the single-argument constructor: WPF treats the whole string as an *installed* family name, resolves nothing and silently falls back to Arial, so PUA codepoints come out as blank boxes. Use the two-argument form (`new FontFamily(new Uri(FolderUri), "./<file>.otf#<family>")`, which this class implements) and ask `HasGlyph`/`FirstStyleWith` before picking a style. The `IconGlyph` table is guarded by tests: every constant must exist in at least one bundled font, and every widget's toolbox `IconKey` must resolve in Solid.
 
+#### Hmi.ProjectGeneration — Batch Project Generation
+
+The shared generation library used by both the `Hmi.ProjectImporter` CLI and Studio MCP. It owns the PLC CSV → tags → alarms/recipes → screens pipeline and saves through `Hmi.Storage.ProjectService`, so `.hproj` packaging never has a second implementation.
+
+- **`ProjectGenerationService`**: Single entry point. Accepts a config path plus optional output/package/checklist overrides, and returns the generated `Project` with a `GenerationSummary`.
+- **`ImportOptions` / `AddressMapOptions`**: Per-project configuration (PLC CSV, device protocol/port, output paths, axes, IO comments, profile).
+- **`Services/*`**: `CsvTagImporter` (array/alarm expansion + address mapping), `ScreenBuilder`, `AlarmRecipeBuilder`, `ChecklistWriter`, `BinaryTextExtractor`.
+- **`Profiles/*`**: `IProjectGenerationProfile` isolates layout/alarm/critical-scan rules. `VietnamScrewProfile` wraps the existing 19-screen layout; new project types add config or a profile inside this same library — not a new C# project.
+- **CLI**: `tools/Hmi.ProjectImporter` is now a thin shell; `--config`, `--package`, `--dry-run`, `--extract-text` behavior is preserved.
+
 #### Hmi.Studio — Designer Application (~73 files + XAML)
 
 The editor app. WPF with **Prism.Wpf + Prism.DryIoc** for MVVM infrastructure. Key characteristics:
@@ -118,6 +130,7 @@ The editor app. WPF with **Prism.Wpf + Prism.DryIoc** for MVVM infrastructure. K
 - **ViewModel convention**: ViewModels use `BindableBase` (Prism) as base class, with `CommunityToolkit.Mvvm` source generators (`[ObservableProperty]`, `[RelayCommand]`) to reduce boilerplate.
 - **Cross-module communication**: `IEventAggregator` for loose coupling between panels. `IDialogService` for modal dialogs (login, numeric input, confirmations).
 - **Undo/Redo**: Command pattern with an operation stack on the widget tree.
+- **Automation (MCP)**: The embedded Studio MCP endpoint exposes read tools plus write tools such as `add_widget` / `update_widget` / `save_project`, and project lifecycle tools `new_project` / `open_project` / `generate_project_from_config`. The batch generation tool calls the shared `Hmi.ProjectGeneration` library; do not build a second generation path in Studio.
 - **Future modules**: All features register as `IModule` via `ModuleCatalog`, even built-in ones — this allows hot-plugging of driver packs, widget packs, or industry-specific plugin modules later.
 
 #### Hmi.Runtime — Kiosk Application (~28 files + XAML)
@@ -141,6 +154,7 @@ xUnit tests organized by layer:
 | `AlarmTests.cs` | Alarm condition evaluation, triggering, acknowledgment |
 | `UserI18nTests.cs` | PBKDF2 auth, permission checks, language switching |
 | `M1_IntegrationTests.cs` | End-to-end: project load → SimDriver connect → poll → verify values |
+| `ProjectGenerationTests.cs` | Minimal CSV/config → dry-run → `.hproj` → reload; folder+package and profile/path resolution |
 
 All tests use SimDriver (no real PLC required). Tests targeting storage use temporary file paths and clean up after completion.
 
@@ -195,6 +209,8 @@ Current status (verified 2026-09-02): **M0–M3 are substantially complete**, M4
     "blocks" keep their own type instead of becoming `Raw`.
   - Protocol limits live in `Hmi.Core/PlcProtocolLimits.cs` (single source shared by driver + advisor): 信捷 120 words /
     1920 bits / 10000-address boundary; Modbus & Inovance 120 registers; others fall back to `MaxBatchSize` (not protocol-verified).
+    Driver/advisor call `PlcProtocolLimits.ForDevice(DeviceConfig)` so Inovance word order follows the explicit protocol
+    (Easy native → DCBA per third-party protocol description, **not yet verified on a real PLC**; Modbus → CDAB).
   - Measured benefit, 1000 contiguous D tags: driver read time per cycle **165 ms → ~4 ms**, protocol requests **1000 → 9**.
     `MergeGap` must be ≥ the real address stride (stride 4 needs gap ≥ 5) or nothing merges.
   - `Hmi.Engine/ScanBudgetAdvisor` estimates requests/cycle-cost per device × scan class and drives the Studio variable-table

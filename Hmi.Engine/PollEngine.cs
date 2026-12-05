@@ -306,104 +306,6 @@ public sealed class PollEngine
         return (merged, origToMerged, origOffset);
     }
 
-    /// <summary>兼容旧签名（不区分位/字批上限与地址边界）。</summary>
-    public static (List<TagRef> Merged, int[] OrigToMerged, int[] OrigOffset)
-        MergeTagRefs(IReadOnlyList<TagRef> refs, int gapThreshold, int maxBatchSize = 256)
-    {
-        int n = refs.Count;
-        var merged = new List<TagRef>();
-        var origToMerged = new int[n];
-        var origOffset = new int[n];
-
-        // 未启用合并或单条数据：全部透传
-        if (gapThreshold <= 0 || n <= 1)
-        {
-            for (int i = 0; i < n; i++)
-            {
-                merged.Add(refs[i] with { Length = 1 });
-                origToMerged[i] = i;
-                origOffset[i] = 0;
-            }
-            return (merged, origToMerged, origOffset);
-        }
-
-        // 按寄存器类型分组（同设备已经在 ScanGroup 层级保证）
-        var parsed = new List<(int OrigIdx, string RegType, int Offset, TagRef Ref)>();
-        var unparsed = new List<(int OrigIdx, TagRef Ref)>();
-
-        for (int i = 0; i < n; i++)
-        {
-            if (AddressParser.TryParse(refs[i].Address, out var rt, out var off))
-                parsed.Add((i, rt, off, refs[i]));
-            else
-                unparsed.Add((i, refs[i]));
-        }
-
-        // 解析失败的 TagRef 作为孤立点直接追加
-        int mergedIndex = 0;
-        foreach (var (origIdx, rf) in unparsed)
-        {
-            merged.Add(rf with { Length = 1 });
-            origToMerged[origIdx] = mergedIndex;
-            origOffset[origIdx] = 0;
-            mergedIndex++;
-        }
-
-        if (parsed.Count == 0)
-            return (merged, origToMerged, origOffset);
-
-        // 按寄存器类型分组，每组内按 offset 排序
-        var groups = parsed.GroupBy(p => p.RegType, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var group in groups)
-        {
-            var sorted = group.OrderBy(p => p.Offset).ToList();
-
-            int windowStart = 0;
-            while (windowStart < sorted.Count)
-            {
-                int windowEnd = windowStart;
-
-                // 扩展合并窗口：相邻地址间隔 ≤ gapThreshold 且总长 ≤ maxBatchSize
-                while (windowEnd + 1 < sorted.Count)
-                {
-                    int gap = sorted[windowEnd + 1].Offset - sorted[windowEnd].Offset;
-                    int currentLen = sorted[windowEnd].Offset - sorted[windowStart].Offset + 1;
-                    int nextLen = sorted[windowEnd + 1].Offset - sorted[windowStart].Offset + 1;
-
-                    if (gap > gapThreshold + 1 || nextLen > maxBatchSize)
-                        break;
-
-                    windowEnd++;
-                }
-
-                // 创建合并后的 TagRef：DataType=Raw 让驱动进入块读分支
-                int blockStart = sorted[windowStart].Offset;
-                int blockLen = sorted[windowEnd].Offset - blockStart + 1;
-                var anchor = sorted[windowStart].Ref;
-                var mergedRef = new TagRef(
-                    anchor.TagId,
-                    anchor.Address,
-                    DataType.Raw,
-                    blockLen);
-
-                int mi = mergedIndex;
-                merged.Add(mergedRef);
-                mergedIndex++;
-
-                for (int k = windowStart; k <= windowEnd; k++)
-                {
-                    origToMerged[sorted[k].OrigIdx] = mi;
-                    origOffset[sorted[k].OrigIdx] = sorted[k].Offset - blockStart;
-                }
-
-                windowStart = windowEnd + 1;
-            }
-        }
-
-        return (merged, origToMerged, origOffset);
-    }
-
     /// <summary>
     /// 将合并后的块读取结果拆分回原始 TagRef 粒度的 TagValue 数组。
     /// </summary>
@@ -449,7 +351,9 @@ public sealed class PollEngine
             }
             else if (mr.Raw is object[] block && origOffset[i] < block.Length)
             {
-                // SimDriver 返回 object[]（兼容保留）
+                // 驱动契约之一：块读可以按"已解码的值数组"返回（SimDriver 走这条），
+                // 此时块内偏移直接就是数组下标，不需要再按字宽解码。
+                // 这不是兼容分支——两条分支对应两种合法的驱动返回形态，各自有实现方。
                 results[i] = new TagValue(
                     origRef.TagId,
                     origRef.DataType,

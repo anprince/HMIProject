@@ -48,8 +48,9 @@ public sealed class HslDeviceDriver : IDeviceDriver
     public HslDeviceDriver(DeviceConfig config)
     {
         _config = config;
-        // 协议上限来自 Hmi.Core 的唯一事实来源（估算器与 Studio 提示共用同一份数字）
-        _capabilities = PlcProtocolLimits.ForPlcType(config.PlcType);
+        // 协议上限来自 Hmi.Core 的唯一事实来源（估算器与 Studio 提示共用同一份数字）；
+        // 汇川按显式协议区分字序，故走 ForDevice 而不是只看 PlcType。
+        _capabilities = PlcProtocolLimits.ForDevice(config);
         _plc = HmiPlcFactory.Create(config);
         _netBase = _plc as DeviceTcpNet;
 

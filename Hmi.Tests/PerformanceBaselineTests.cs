@@ -10,7 +10,8 @@ namespace Hmi.Tests;
 /// <summary>
 /// 性能基线（M4-1，此前从未做）：5000 变量下的轮询吞吐、首轮填充耗时与托管内存。
 /// <para>
-/// 断言取宽松上限（约名义值的 10 倍），只用于拦住"数量级回退"；
+/// 断言口径：轮次耗时上限取名义值（200ms/轮）的 3 倍，快照耗时上限取刷新周期的 1/4，
+/// 内存上限取 10 轮内的增量——三条都必须参与断言，只打印不断言的指标等于没有基线。
 /// 实测数值通过测试输出打印，基线数值见 `技术方案_HMI监控软件.md` §14。
 /// </para>
 /// </summary>
@@ -74,6 +75,9 @@ public class PerformanceBaselineTests
         var filled = cache.Snapshot().Count;
         Assert.True(filled >= TagCount + 1, $"首轮 30s 内只填充了 {filled} 个变量（期望 {TagCount + 1}）");
 
+        // 内存基线：强制回收后取一次，用于算稳态循环的内存增量（泄漏检测）
+        var memoryBeforeMb = GC.GetTotalMemory(forceFullCollection: true) / 1024d / 1024d;
+
         // 稳态吞吐：按哨兵发布次数数轮次（消费路径与报警/趋势服务一致）
         var sw = Stopwatch.StartNew();
         int cyclesDone = 0;
@@ -92,15 +96,27 @@ public class PerformanceBaselineTests
 
         var perCycleMs = sw.Elapsed.TotalMilliseconds / Math.Max(cyclesDone, 1);
         var pointsPerSecond = cyclesDone * (TagCount + 1) / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+        var memoryGrowthMb = GC.GetTotalMemory(forceFullCollection: true) / 1024d / 1024d - memoryBeforeMb;
 
         _output.WriteLine(
             $"5000 变量基线：首轮填充 {firstCycle.ElapsedMilliseconds} ms；" +
             $"{cyclesDone} 轮 / {sw.ElapsedMilliseconds} ms → 每轮 {perCycleMs:F1} ms，" +
-            $"吞吐 {pointsPerSecond:F0} 点/秒；TagCache.Snapshot() {snapshotMs:F1} ms；托管内存 {memoryMb:F0} MB");
+            $"吞吐 {pointsPerSecond:F0} 点/秒；TagCache.Snapshot() {snapshotMs:F1} ms；" +
+            $"托管内存 {memoryMb:F0} MB（10 轮增量 {memoryGrowthMb:F1} MB）");
 
         Assert.True(cyclesDone >= Cycles, $"60s 内只跑完 {cyclesDone} 轮（200ms 周期，期望 ≥{Cycles}）");
-        Assert.True(sw.ElapsedMilliseconds < 20_000,
-            $"5000 变量 {cyclesDone} 轮耗时 {sw.ElapsedMilliseconds} ms，超过 20s 阈值（名义值约 {Cycles * 200} ms）");
+
+        // 每轮 ≤ 3 倍名义周期：200ms 周期的 10 轮名义耗时 2s，慢到 6s 就是明确的性能回退
+        Assert.True(perCycleMs < 600,
+            $"5000 变量每轮耗时 {perCycleMs:F1} ms，超过 3 倍名义周期（200ms）");
+
+        // 全量快照必须在刷新周期（200ms）内轻松完成，否则运行端刷新会被快照本身拖住
+        Assert.True(snapshotMs < 50,
+            $"TagCache.Snapshot() 单次 {snapshotMs:F1} ms，超过 50ms（200ms 刷新周期的 1/4）");
+
+        // 稳态循环不该有量级级别的内存增长（正常实现每轮只更新既有对象）
+        Assert.True(memoryGrowthMb < 256,
+            $"{cyclesDone} 轮后托管内存增长 {memoryGrowthMb:F0} MB，疑似每轮泄漏");
     }
 
     /// <summary>量一次 200ms 刷新周期里的全量快照开销（5000 变量 × 每秒 5 次）</summary>

@@ -16,12 +16,15 @@ public sealed class Screen
     public string? Transition { get; set; } // None / Fade / Slide
     public int TransitionMs { get; set; } = 200;
 
-    // ─── 重叠窗口引用 ───
+    // ─── 重叠窗口引用（EBPro 三层语义，从下到上） ───
 
-    /// <summary>引用的底层窗口 ID（可为 null）</summary>
+    /// <summary>底层窗口 ID（可为 null）：位于主画面背景色之下</summary>
     public string? BottomScreenId { get; set; }
 
-    /// <summary>引用的顶层窗口 ID（可为 null）</summary>
+    /// <summary>中层窗口 ID（可为 null）：位于主画面背景色之上、主画面控件之下</summary>
+    public string? MiddleScreenId { get; set; }
+
+    /// <summary>顶层窗口 ID（可为 null）：位于主画面所有控件之上</summary>
     public string? TopScreenId { get; set; }
 
     /// <summary>是否显示半透明遮罩</summary>

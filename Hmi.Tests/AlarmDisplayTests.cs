@@ -57,11 +57,18 @@ public class AlarmDisplayTests
     }
 
     [Fact]
-    public void AlarmDisplayWidget_ShowHeader_ControlsVisibility()
+    public void Render_ShowHeaderFalse_CollapsesHeaderButKeepsStructure()
     {
-        var w = new AlarmDisplayWidget { ShowHeader = false };
-        Assert.False(w.ShowHeader);
-        // 渲染时表头 Border Visibility=Collapsed，但 Grid 结构不变，运行时定位 ListBox 不受影响
+        StaRun(() =>
+        {
+            var w = new AlarmDisplayWidget { ShowHeader = false, ShowBulkAckButtons = false };
+            var fe = new ScreenRenderer(WidgetRegistry.CreateDefault(), s => s).Render(w, designMode: true);
+
+            // 表头元素仍在视觉树里（运行端按 Tag 定位 ListBox 不受影响），只是折叠
+            var header = ScreenRenderer.FindTaggedChild<System.Windows.FrameworkElement>(fe, "AlarmHeader");
+            Assert.NotNull(header);
+            Assert.Equal(System.Windows.Visibility.Collapsed, header!.Visibility);
+        });
     }
 
     // ─── 优先级 → 刷子映射（设计/运行共用）───
@@ -148,11 +155,11 @@ public class AlarmDisplayTests
     }
 
     [Fact]
-    public void BuildAlarmRow_Acked_NoAckButton()
+    public void BuildAlarmRow_NoActions_OmitsActionColumn()
     {
         StaRun(() =>
         {
-            // 已确认行没有确认动作 → 不生成行内按钮列内容
+            // 操作列由调用方传入的动作决定：不传动作（已确认行就是这种）就不该生成按钮列
             var row = (Grid)ScreenRenderer.BuildAlarmRow(Row(state: AlarmHistoryStateKind.Acked), ScreenRenderer.AlarmListLayout.Legacy, 12, isAcked: true);
             Assert.DoesNotContain(row.Children.OfType<StackPanel>(), p => Grid.GetColumn(p) == 7);
         });
@@ -238,14 +245,6 @@ public class AlarmDisplayTests
         var def = new AlarmDef();
         Assert.NotNull(def.DisplayColor);
         Assert.Equal(ColorArgb.Red, def.DisplayColor!.Value);
-    }
-
-    [Fact]
-    public void AlarmDef_DisplayColor_CanSetNull()
-    {
-        var def = new AlarmDef();
-        def.DisplayColor = null;
-        Assert.Null(def.DisplayColor);
     }
 
     [Fact]

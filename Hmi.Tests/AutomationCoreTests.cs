@@ -110,7 +110,7 @@ public class AutomationCoreTests
     [Fact]
     public void AutomationJson_UsesCamelCaseAndKeepsChineseReadable()
     {
-        var json = AutomationJson.Serialize(new ScreenSummary("id1", "主画面", 1, "1024x768", 3, null, null));
+        var json = AutomationJson.Serialize(new ScreenSummary("id1", "主画面", 1, "1024x768", 3, null, null, null));
 
         Assert.Contains("\"screenNumber\": 1", json);
         Assert.Contains("主画面", json);          // 中文不被转义

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041</TargetFramework>
+    <!-- 必须开 WPF：要触发 Hmi.Controls 的控件类型注册，否则所有控件的 $type 都会被判为未知 -->
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Hmi.ProjectDoctor</AssemblyName>
+    <RootNamespace>Hmi.ProjectDoctor</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Hmi.Core\Hmi.Core.csproj" />
+    <ProjectReference Include="..\..\Hmi.Storage\Hmi.Storage.csproj" />
+    <ProjectReference Include="..\..\Hmi.Controls\Hmi.Controls.csproj" />
+  </ItemGroup>
+
+</Project>

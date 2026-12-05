@@ -775,7 +775,10 @@
                                                       DisplayMemberPath="FullName"
                                                       SelectedValuePath="FullName"
                                                       SelectedValue="{Binding BindingPanel.SelectedTagName}"
-                                                      IsEditable="True" Height="24" FontSize="12"/>
+                                                      IsEditable="True" Height="24" FontSize="12"
+                                                      VirtualizingStackPanel.IsVirtualizing="True"
+                                                      VirtualizingStackPanel.VirtualizationMode="Recycling"
+                                                      ScrollViewer.CanContentScroll="True"/>
                                             <TextBlock Text="控件属性" Style="{DynamicResource FieldLabel}"/>
                                             <ComboBox ItemsSource="{Binding BindingPanel.BindableProperties}"
                                                       SelectedValue="{Binding BindingPanel.SelectedProperty}"

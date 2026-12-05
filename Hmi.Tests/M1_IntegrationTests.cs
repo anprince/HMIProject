@@ -70,8 +70,8 @@ public class M1_IntegrationTests
     [Fact]
     public async Task Channel_Pipeline_DeliversBatchUpdates()
     {
-        // 验证 PollEngine → Channel → AlarmEvaluator/TrendBuffer 管道
-        // 每个消费者使用独立 Channel（与 Subscribe() 模式一致）
+        // 管道的消费者侧：Channel → AlarmEvaluator/TrendBuffer（每个消费者独立 Channel，与 Subscribe() 同构）。
+        // 发布侧（PollEngine → Channel）由 E2E_FullPipeline_AlarmAndTrend 覆盖，这里不再重复。
         var alarmChannel = Channel.CreateUnbounded<BatchUpdate>();
         var trendChannel = Channel.CreateUnbounded<BatchUpdate>();
 

@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Threading.Channels;
 using Hmi.Core;
 using Hmi.Drivers;
 using Hmi.Engine;
@@ -131,9 +130,10 @@ public class EngineTests
     [Fact]
     public void TestTagCacheTransform_DefaultScale()
     {
+        // 不显式赋值：验证 Tag 的默认 Scale=1 / Offset=0 生效（显式写默认值等于断言恒等式）
         var tagDefs = new Dictionary<string, Tag>
         {
-            ["T1"] = new Tag { Name = "T1", Scale = 1, Offset = 0 }, // 默认 Scale=1
+            ["T1"] = new Tag { Name = "T1" },
         };
         var cache = new TagCache(tagDefs);
 
@@ -200,7 +200,7 @@ public class EngineTests
     }
 
     [Fact]
-    public void TestPollEngineGrouping_EventSkipped()
+    public void TestPollEngineGrouping_EventClassHasZeroPeriod()
     {
         var tags = new List<Tag>
         {
@@ -209,7 +209,7 @@ public class EngineTests
 
         var groups = PollEngine.BuildScanGroups(tags);
 
-        // Event 类 PeriodMs=0，在 Start 时跳过
+        // Event 类仍会被分组（PeriodMs=0），"跳过"发生在 Start 的轮询循环里，不在这里
         var g = Assert.Single(groups);
         Assert.Equal(0, g.PeriodMs);
     }
@@ -240,40 +240,6 @@ public class EngineTests
         var byFull = tags.ToDictionary(t => t.FullName);
         Assert.Equal("D100", byFull["IO.Start"].Address);
         Assert.Equal("D200", byFull["MOTOR.Start"].Address);
-    }
-
-    /// <summary>验证 Channel P-C 管线</summary>
-    [Fact]
-    public async Task TestChannelPipeline_ProducerToConsumer()
-    {
-        // 模拟 Publisher → TagCache → Channel → Subscriber 管线
-        var channel = Channel.CreateUnbounded<BatchUpdate>();
-
-        var updates = new List<BatchUpdate>();
-        var cts = new CancellationTokenSource();
-
-        // Consumer
-        var consumerTask = Task.Run(async () =>
-        {
-            await foreach (var bu in channel.Reader.ReadAllAsync(cts.Token))
-                updates.Add(bu);
-        }, cts.Token);
-
-        // Producer (模拟 PollEngine 写入)
-        var bu1 = new BatchUpdate("Tag1", DataType.Int32, 1, 1, Quality.Good, DateTime.UtcNow);
-        var bu2 = new BatchUpdate("Tag2", DataType.Int32, 2, 2, Quality.Good, DateTime.UtcNow);
-
-        await channel.Writer.WriteAsync(bu1);
-        await channel.Writer.WriteAsync(bu2);
-
-        // 给一条消息传播时间
-        await Task.Delay(50);
-        channel.Writer.TryComplete();
-        await consumerTask.WaitAsync(TimeSpan.FromSeconds(2));
-
-        Assert.Equal(2, updates.Count);
-        Assert.Contains(updates, u => u.TagId == "Tag1");
-        Assert.Contains(updates, u => u.TagId == "Tag2");
     }
 
     /// <summary>

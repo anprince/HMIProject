@@ -26,6 +26,7 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly IFileDialogService _fileDialogService;
     private readonly IProcessService _processService;
     private readonly IStudioDialogService _studioDialogService;
+    private readonly IProjectFormatErrorPresenter _formatErrorPresenter;
 
     // ─── 子面板 ───
     public ToolboxViewModel Toolbox { get; }
@@ -41,6 +42,12 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _isProjectLoaded;
     [ObservableProperty] private string? _currentProjectPath;
     [ObservableProperty] private bool _isDirty;
+
+    /// <summary>
+    /// 最近一次打开工程时的格式诊断（成功时可能只有警告，失败时是阻断性报告）。
+    /// 供自动化工具把"为什么打不开"原样回传给调用方，而不是一句笼统的失败。
+    /// </summary>
+    public ProjectFormatReport? LastFormatReport { get; private set; }
 
     // ─── 工程数据和渲染器 ───
     public Project? Project { get; private set; }
@@ -209,6 +216,7 @@ public partial class MainWindowViewModel : ObservableObject
         IRecentProjectRepository recentProjectRepository, StudioAgentService agentService,
         IMessageDialogService dialogService, IFileDialogService fileDialogService,
         IProcessService processService, IStudioDialogService studioDialogService,
+        IProjectFormatErrorPresenter formatErrorPresenter,
         Hmi.Engine.ILocalizationService designLocalizer)
     {
         _projectService = projectService;
@@ -218,6 +226,7 @@ public partial class MainWindowViewModel : ObservableObject
         _fileDialogService = fileDialogService;
         _processService = processService;
         _studioDialogService = studioDialogService;
+        _formatErrorPresenter = formatErrorPresenter;
         _designLocalizer = designLocalizer;
 
         // 传入文本解析器：否则画布上的 @lang:key 会原样显示成键名（报警条就是典型：设计预览里
@@ -257,18 +266,17 @@ public partial class MainWindowViewModel : ObservableObject
         var (success, projectName, width, height) = _studioDialogService.ShowNewProjectDialog();
         if (!success) return false;
 
-        Project = new Project
-        {
-            Name = projectName,
-            BaseResolution = new SizeD(width, height),
-            AlarmGroups = { new AlarmGroup { Name = "默认报警组" } }
-        };
-        Project.Screens.Add(new Screen
-        {
-            Name = "Screen1",
-            Width = width,
-            Height = height
-        });
+        CreateNewProjectCore(projectName, width, height);
+        return true;
+    }
+
+    /// <summary>
+    /// 无对话框地新建工程（供 MCP new_project 调用）：只做数据构造与 UI 状态刷新，
+    /// 不弹「是否保存」/「工程名分辨率」对话框——那些由 CreateNewProjectAsync 在调用前处理。
+    /// </summary>
+    public void CreateNewProjectCore(string projectName, int width, int height)
+    {
+        Project = ProjectFactory.CreateNew(projectName, width, height);
         _editingScreen = Project.Screens[0];
         ScriptEditor.LoadFromProject(Project);
         OnPropertyChanged(nameof(DeviceIds));
@@ -283,8 +291,10 @@ public partial class MainWindowViewModel : ObservableObject
         BindingPanel.LoadTags(Project.TagGroups);
         AgentPanel.RefreshModelList();
         RefreshCanvas();
-        Log($"新工程已创建 ({width}×{height})");
-        return true;
+        // 欢迎页（最近工程列表）由 ShowDialog 模态打开，UI 路径靠列表 VM 的 RequestClose 关闭；
+        // MCP 路径绕过那条链路，必须在这里统一关掉，否则新建完还挡着一个空列表窗口。
+        _studioDialogService.CloseSolutionList();
+        Log($"新工程已创建 ({width}×{height})，已预置默认账号 admin / eng / operator（初始密码同账号名）");
     }
 
     [RelayCommand]
@@ -299,15 +309,19 @@ public partial class MainWindowViewModel : ObservableObject
         try
         {
             var filePath = _fileDialogService.ShowOpenFileDialog(
-                "HMI Project|*.hproj|All Files|*.*", "打开工程");
+                "HMI 工程 (*.hproj)|*.hproj", "打开工程");
             if (string.IsNullOrEmpty(filePath)) return;
 
-            await OpenProjectFromPathAsync(filePath);
+            var result = await OpenProjectFromPathAsync(filePath);
+            if (result == ProjectOpenResult.PathNotFound)
+                _dialogService.ShowError($"工程路径不存在:\n{filePath}", "打开工程失败");
+            // FormatIncompatible 已在 OpenProjectFromPathAsync 内部弹出带诊断的窗口，不再重复提示
         }
         catch (Exception ex)
         {
             Log($"打开工程失败: {ex.Message}");
             Logger.Error(ex, "打开工程失败");
+            _dialogService.ShowError($"打开工程失败:\n{ex.Message}", "错误");
         }
     }
 
@@ -374,6 +388,23 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 保存到明确路径（无对话框）：供 MCP new_project 直接落盘为 .hproj。
+    /// 路径可以尚未存在，ProjectService 会按扩展名决定打包形态。
+    /// </summary>
+    internal async Task SaveProjectToPathAsync(string path)
+    {
+        if (Project == null) return;
+
+        ScriptEditor.SaveToProject();
+        ValidateDirectAddressDeviceOnSave();
+        CurrentProjectPath = path;
+        await _projectService.SaveAsync(Project, path);
+        await _recentProjectRepository.AddOrUpdateAsync(path, System.IO.Path.GetFileNameWithoutExtension(path));
+        Log($"工程已保存: {path}");
+        OnSaved();
+    }
+
+    /// <summary>
     /// 保存前校验（不阻断）：直接地址模式但未选目标设备的控件，运行时绑定 Key 会退化为纯地址
     /// （如 D20），而其它同地址控件若选了设备则为复合 Key（如 ModbusPro|D20）——两者指向不同
     /// 缓存条目，写入控件更新后显示控件读不到值。此处输出警告日志与状态栏提示，提前暴露配置缺陷。
@@ -416,41 +447,109 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>从指定路径打开工程（.hproj 包，或含 project.json 的开发模式目录）</summary>
-    public async Task OpenProjectFromPathAsync(string filePath)
+    /// <summary>
+    /// 从指定路径打开工程（.hproj 包，或含 project.json 的开发模式目录）。
+    /// 格式不兼容时会**自己弹出诊断窗口**并返回 <see cref="ProjectOpenResult.FormatIncompatible"/>，
+    /// 调用方不要再补一句"可能不是有效的 .hproj 工程包"——那会把真正的诊断盖掉。
+    /// </summary>
+    public async Task<ProjectOpenResult> OpenProjectFromPathAsync(string filePath)
     {
         // 目录同样合法：ProjectService.LoadAsync 支持开发模式目录，此前只判 File.Exists
         // 会让目录工程被静默忽略（表现为「点了没反应」，命令行打开尤其明显）
         if (string.IsNullOrEmpty(filePath)
             || (!System.IO.File.Exists(filePath) && !System.IO.Directory.Exists(filePath)))
-            return;
+            return ProjectOpenResult.PathNotFound;
 
-        var project = await _projectService.LoadAsync(filePath);
-        if (project == null)
+        // 打开大工程（上万变量）时这条链路是同步跑在 UI 线程上的，某一步慢就会表现为
+        // 「界面卡死、点了没反应」。分段打点落到日志，出问题时能直接看出是哪一段。
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var lastMark = 0L;
+        void Mark(string step)
         {
-            Log($"无法加载工程: {filePath}");
-            return;
+            var now = sw.ElapsedMilliseconds;
+            Logger.Debug("[OpenProject] {Step} +{Delta}ms (total {Total}ms)", step, now - lastMark, now);
+            lastMark = now;
         }
+
+        ProjectLoadResult loadResult;
+        try
+        {
+            loadResult = await _projectService.TryLoadAsync(filePath);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 压缩包损坏/权限不足等"读都读不出来"的失败也走同一套诊断，
+            // 避免只丢出一句"可能不是有效的 .hproj 工程包"
+            var fallback = new ProjectFormatReport
+            {
+                ProjectPath = filePath,
+                SchemaVersionExpected = _projectService.CurrentSchemaVersion,
+            };
+            fallback.Add(new ProjectFormatIssue
+            {
+                Code = ProjectFormatCodes.InvalidJson,
+                Severity = IssueSeverity.Error,
+                JsonPath = "$",
+                FixKind = IssueFixKind.ManualReview,
+                Message = "工程无法读取：" + ex.Message,
+                Hint = "文件可能已损坏或被占用；请从备份恢复后重试",
+            });
+            LastFormatReport = fallback;
+            Log($"工程无法读取: {ex.Message}");
+            _formatErrorPresenter.Show(fallback, filePath);
+            return ProjectOpenResult.FormatIncompatible;
+        }
+
+        Mark("LoadAsync");
+        if (loadResult.Project == null)
+        {
+            var report = loadResult.Report ?? new ProjectFormatReport
+            {
+                ProjectPath = filePath,
+                SchemaVersionExpected = _projectService.CurrentSchemaVersion,
+            };
+            LastFormatReport = report;
+            Log($"工程格式不兼容，已拒绝打开: {filePath}");
+            _formatErrorPresenter.Show(report, filePath);
+            return ProjectOpenResult.FormatIncompatible;
+        }
+
+        var project = loadResult.Project;
+        LastFormatReport = loadResult.Report;
+
+        // 版本号只警告不拦截：结构兼容就连同警告一起打开，保存时自动升级版本号
+        if (loadResult.Report is { WarningCount: > 0 })
+            _formatErrorPresenter.ShowVersionWarning(loadResult.Report, filePath);
 
         CurrentProjectPath = filePath;
         Project = project;
         OnPropertyChanged(nameof(DeviceIds));
         OnPropertyChanged(nameof(ScreenDisplayItems));
+        Mark("Project 赋值");
         RebuildTagNames();
+        Mark("RebuildTagNames");
         _editingScreen = project.Screens.OrderBy(s => s.ScreenNumber).FirstOrDefault() ?? project.Screens.First();
         IsProjectLoaded = true;
         IsDirty = false;
         UpdateTitle();
         StatusText = $"已打开: {System.IO.Path.GetFileName(filePath)}";
+        Mark("标题/状态");
         ProjectTree.LoadProject(Project);
+        Mark("ProjectTree.LoadProject");
         BindingPanel.LoadTags(Project.TagGroups);
+        Mark("BindingPanel.LoadTags");
         ScriptEditor.LoadFromProject(Project, ResolveProjectDirectory(filePath));
+        Mark("ScriptEditor.LoadFromProject");
         AgentPanel.RefreshModelList();
+        Mark("AgentPanel.RefreshModelList");
         RefreshCanvas();
+        Mark("RefreshCanvas");
 
         // 加入最近工程列表
         await _recentProjectRepository.AddOrUpdateAsync(filePath, System.IO.Path.GetFileNameWithoutExtension(filePath));
+        Mark("RecentProject 写入");
         Log($"工程已打开: {filePath}");
+        return ProjectOpenResult.Opened;
     }
 
     /// <summary>由工程路径解析工程目录（兼容 .hproj 文件与工程文件夹两种形态），无路径时返回 null</summary>
@@ -1389,6 +1488,7 @@ public partial class MainWindowViewModel : ObservableObject
             OverlayColor = source.OverlayColor,
             // 重叠窗口引用不复制（新画面默认不引用任何窗口）
             BottomScreenId = null,
+            MiddleScreenId = null,
             TopScreenId = null,
             Widgets = source.Widgets.Select(w => w.DeepClone()).ToList()
         };
@@ -1426,7 +1526,8 @@ public partial class MainWindowViewModel : ObservableObject
         }
         // 检查其他窗口的引用
         var refScreens = Project.Screens
-            .Where(s => s.Id != screen.Id && (s.BottomScreenId == screen.Id || s.TopScreenId == screen.Id))
+            .Where(s => s.Id != screen.Id &&
+                        (s.BottomScreenId == screen.Id || s.MiddleScreenId == screen.Id || s.TopScreenId == screen.Id))
             .ToList();
         if (refScreens.Count > 0)
         {
@@ -1438,6 +1539,7 @@ public partial class MainWindowViewModel : ObservableObject
             foreach (var rs in refScreens)
             {
                 if (rs.BottomScreenId == screen.Id) rs.BottomScreenId = null;
+                if (rs.MiddleScreenId == screen.Id) rs.MiddleScreenId = null;
                 if (rs.TopScreenId == screen.Id) rs.TopScreenId = null;
             }
         }
@@ -1775,7 +1877,9 @@ public partial class MainWindowViewModel : ObservableObject
         Port = src.Port,
         TimeoutMs = src.TimeoutMs,
         Options = new Dictionary<string, string>(src.Options),
-        SiemensSeries = src.SiemensSeries
+        SiemensSeries = src.SiemensSeries,
+        InovanceProtocol = src.InovanceProtocol,
+        InovanceSeries = src.InovanceSeries
     };
 
     private static Tag CloneTag(Tag src, string newName) => new()

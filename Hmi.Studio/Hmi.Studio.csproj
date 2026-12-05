@@ -35,6 +35,7 @@
     <ProjectReference Include="..\Hmi.Controls\Hmi.Controls.csproj" />
     <ProjectReference Include="..\Hmi.Engine\Hmi.Engine.csproj" />
     <ProjectReference Include="..\Hmi.Plugins.Sample\Hmi.Plugins.Sample.csproj" />
+    <ProjectReference Include="..\Hmi.ProjectGeneration\Hmi.ProjectGeneration.csproj" />
     <ProjectReference Include="..\Hmi.Scripting\Hmi.Scripting.csproj" />
     <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
     <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />

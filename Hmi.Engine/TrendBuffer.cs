@@ -213,7 +213,7 @@ public sealed class TrendBuffer
     /// <summary>立即刷盘（不等 5s 定时器）。退出前收尾与测试均可用；无新数据时不产生写入。</summary>
     public Task FlushAsync() => FlushToRepositoryAsync();
 
-    /// <summary>手动添加采样（兼容旧 API；不传时间戳则取当前时刻）</summary>
+    /// <summary>手动添加采样（脚本/测试用；不传时间戳则取当前时刻）</summary>
     public void Add(string tagName, double value, DateTime? timestampUtc = null)
         => AddInternal(tagName, value, timestampUtc);
 

@@ -1,13 +1,16 @@
 namespace Hmi.Core;
 
-/// <summary>分层画面的层位</summary>
+/// <summary>分层画面的层位（按 EBPro 的 z 序：底层 → 中层 → 顶层）</summary>
 public enum ScreenLayerKind
 {
-    /// <summary>底层：垫在中层画面之下（导航条、背景图等）</summary>
+    /// <summary>底层：位于主画面背景色之下（背景图等；主画面背景不透明时会被盖住）</summary>
     Bottom = 0,
 
-    /// <summary>上层：盖在中层画面之上（报警弹窗等）</summary>
-    Top = 1,
+    /// <summary>中层：位于主画面背景色之上、主画面控件之下（导航条等）</summary>
+    Middle = 1,
+
+    /// <summary>顶层：位于主画面所有控件之上（报警弹窗等）</summary>
+    Top = 2,
 }
 
 /// <summary>分层引用的配置问题类型</summary>
@@ -32,8 +35,8 @@ public sealed record ScreenLayerDiagnostic(
     string Message);
 
 /// <summary>
-/// 「中层画面 → 底层/上层画面」的**唯一**解析口径：**只认画面自身的显式引用**
-/// （<see cref="Screen.BottomScreenId"/> / <see cref="Screen.TopScreenId"/>）。
+/// 「主画面 → 底层/中层/顶层画面」的**唯一**解析口径：**只认画面自身的显式引用**
+/// （<see cref="Screen.BottomScreenId"/> / <see cref="Screen.MiddleScreenId"/> / <see cref="Screen.TopScreenId"/>）。
 /// </summary>
 /// <remarks>
 /// <para>
@@ -54,11 +57,27 @@ public sealed record ScreenLayerDiagnostic(
 /// </remarks>
 public static class ScreenLayerResolver
 {
+    private static readonly ScreenLayerKind[] AllLayers =
+    {
+        ScreenLayerKind.Bottom,
+        ScreenLayerKind.Middle,
+        ScreenLayerKind.Top,
+    };
+
+    /// <summary>层位的中文名（诊断文案统一从这里取，禁止各处再写二元判断）。</summary>
+    public static string GetLayerLabel(ScreenLayerKind kind) => kind switch
+    {
+        ScreenLayerKind.Bottom => "底层",
+        ScreenLayerKind.Middle => "中层",
+        ScreenLayerKind.Top => "顶层",
+        _ => kind.ToString(),
+    };
+
     /// <summary>
-    /// 解析某个画面所引用的底层/上层画面（未配置引用或引用无效时返回 null）。
+    /// 解析某个画面所引用的底层/中层/顶层画面（未配置引用或引用无效时返回 null）。
     /// </summary>
     /// <param name="project">工程；null 时直接返回 null</param>
-    /// <param name="main">中层画面（当前显示/编辑的画面）；null 时返回 null</param>
+    /// <param name="main">主画面（当前显示/编辑的画面）；null 时返回 null</param>
     /// <param name="kind">要解析的层位</param>
     /// <param name="diagnostic">有配置问题时给出诊断，否则为 null</param>
     public static Screen? Resolve(Project? project, Screen? main, ScreenLayerKind kind,
@@ -72,11 +91,13 @@ public static class ScreenLayerResolver
         // 未配置引用 → 这张画面就没有这一层
         if (string.IsNullOrWhiteSpace(referencedId)) return null;
 
+        var label = GetLayerLabel(kind);
+
         // 自引用：报错
         if (string.Equals(referencedId, main.Id, StringComparison.Ordinal))
         {
             diagnostic = new ScreenLayerDiagnostic(kind, main.Id, referencedId, ScreenLayerIssue.SelfReference,
-                $"画面「{main.Name}」的{(kind == ScreenLayerKind.Bottom ? "底层" : "上层")}引用指向自己（{referencedId}），已禁用该层");
+                $"画面「{main.Name}」的{label}引用指向自己（{referencedId}），已禁用该层");
             return null;
         }
 
@@ -85,7 +106,7 @@ public static class ScreenLayerResolver
         {
             // 悬空：配了却找不到画面（画面被删或工程被外部改写）
             diagnostic = new ScreenLayerDiagnostic(kind, main.Id, referencedId, ScreenLayerIssue.Dangling,
-                $"画面「{main.Name}」的{(kind == ScreenLayerKind.Bottom ? "底层" : "上层")}引用 '{referencedId}' 不存在，已禁用该层");
+                $"画面「{main.Name}」的{label}引用 '{referencedId}' 不存在，已禁用该层");
             return null;
         }
 
@@ -96,9 +117,9 @@ public static class ScreenLayerResolver
     /// 全工程分层引用体检：自引用、悬空引用、循环引用。
     /// </summary>
     /// <remarks>
-    /// 循环在今天**不会**导致无限递归——渲染只合成一层（底层 + 中层 + 上层各一张）——
-    /// 但它意味着配置意图无法解释，且一旦将来支持多层叠加就会爆栈，因此在这里一并拦下。
-    /// 沿底层方向与上层方向分别走一遍引用链，回到起点即判为环。
+    /// 循环在今天的单层合成渲染下不会导致无限递归，但它意味着配置意图无法解释，
+    /// 且一旦将来支持多层叠加就会爆栈，因此在这里一并拦下。
+    /// 沿每个层位分别走一遍引用链，回到起点即判为环。
     /// </remarks>
     public static IReadOnlyList<ScreenLayerDiagnostic> Inspect(Project? project)
     {
@@ -108,7 +129,7 @@ public static class ScreenLayerResolver
         // 1) 逐画面的直接错误（自引用 / 悬空）
         foreach (var screen in project.Screens)
         {
-            foreach (var kind in new[] { ScreenLayerKind.Bottom, ScreenLayerKind.Top })
+            foreach (var kind in AllLayers)
             {
                 Resolve(project, screen, kind, out var diagnostic);
                 if (diagnostic != null && diagnostic.Issue != ScreenLayerIssue.Cyclic)
@@ -117,7 +138,7 @@ public static class ScreenLayerResolver
         }
 
         // 2) 环检测：从每个画面出发沿同一层位走引用链，回到起点即报告一次
-        foreach (var kind in new[] { ScreenLayerKind.Bottom, ScreenLayerKind.Top })
+        foreach (var kind in AllLayers)
         {
             foreach (var start in project.Screens)
             {
@@ -129,7 +150,7 @@ public static class ScreenLayerResolver
                     if (!visited.Add(current.Id))
                     {
                         issues.Add(new ScreenLayerDiagnostic(kind, start.Id, current.Id, ScreenLayerIssue.Cyclic,
-                            $"画面「{start.Name}」的{(kind == ScreenLayerKind.Bottom ? "底层" : "上层")}引用构成循环" +
+                            $"画面「{start.Name}」的{GetLayerLabel(kind)}引用构成循环" +
                             $"（经过 {string.Join(" → ", visited)}）；当前渲染只合成一层不会出错，但建议清理该配置"));
                         break;
                     }
@@ -142,6 +163,11 @@ public static class ScreenLayerResolver
         return issues;
     }
 
-    private static string? GetReference(Screen screen, ScreenLayerKind kind)
-        => kind == ScreenLayerKind.Bottom ? screen.BottomScreenId : screen.TopScreenId;
+    private static string? GetReference(Screen screen, ScreenLayerKind kind) => kind switch
+    {
+        ScreenLayerKind.Bottom => screen.BottomScreenId,
+        ScreenLayerKind.Middle => screen.MiddleScreenId,
+        ScreenLayerKind.Top => screen.TopScreenId,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "未知的画面层位"),
+    };
 }

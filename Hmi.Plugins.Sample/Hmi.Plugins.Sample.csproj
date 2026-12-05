@@ -19,4 +19,9 @@
     <ProjectReference Include="..\Hmi.Controls\Hmi.Controls.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 行程几何常量（活塞宽）给测试用：断言"活塞外缘落在行程末端"时不该抄一个魔法数字 -->
+    <InternalsVisibleTo Include="Hmi.Tests" />
+  </ItemGroup>
+
 </Project>

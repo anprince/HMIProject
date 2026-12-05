@@ -32,9 +32,12 @@
     <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
     <ProjectReference Include="..\Hmi.Engine\Hmi.Engine.csproj" />
     <ProjectReference Include="..\Hmi.Drivers\Hmi.Drivers.csproj" />
+    <ProjectReference Include="..\Hmi.ProjectGeneration\Hmi.ProjectGeneration.csproj" />
     <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />
     <ProjectReference Include="..\Hmi.Studio\Hmi.Studio.csproj" />
     <ProjectReference Include="..\Hmi.Runtime\Hmi.Runtime.csproj" />
+    <!-- 离线诊断/升级工具的确定性修复规则必须被测试覆盖（工具是兼容知识的唯一存放处） -->
+    <ProjectReference Include="..\tools\Hmi.ProjectDoctor\Hmi.ProjectDoctor.csproj" />
   </ItemGroup>
 
 </Project>

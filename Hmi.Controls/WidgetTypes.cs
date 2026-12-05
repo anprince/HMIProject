@@ -79,8 +79,9 @@ public static class WidgetTypeRegistration
         WidgetJsonConverter.Register(nameof(WidgetType.Polygon), typeof(PolygonWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Arc), typeof(ArcWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.ScrollLabel), typeof(ScrollLabelWidget));
-        // 旧名别名：兼容旧工程 $type:"ScrollText"（ScrollTextWidget 改名 ScrollLabelWidget）
-        WidgetJsonConverter.Register("ScrollText", typeof(ScrollLabelWidget));
+        // 说明：旧鉴别名 "ScrollText"（ScrollTextWidget 时代）不再注册为别名。
+        // 含该 $type 的旧工程会被严格加载明确拒绝，由 Hmi.ProjectDoctor 的
+        // FixRules.WidgetTypeRenames 做 ScrollText → ScrollLabel 改名升级。
         WidgetJsonConverter.Register(nameof(WidgetType.StateImage), typeof(StateImageWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.DropdownSelect), typeof(DropdownSelectWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Slider), typeof(SliderWidget));
@@ -114,4 +115,23 @@ public static class WidgetTypeRegistration
 
     /// <summary>确保静态构造函数已执行（在应用启动时调用）</summary>
     public static void EnsureRegistered() { }
+}
+
+/// <summary>
+/// 程序集加载即注册控件类型。
+/// <para>
+/// 严格加载下"未注册"的后果不再是被静默跳过，而是**整份工程判为未知控件**——
+/// 任何加载路径（Studio / Runtime / MCP / 离线工具 / 单测）都必须保证注册已发生，
+/// 靠"记得在启动时调一次"太脆弱。模块初始化器在 Hmi.Controls 被加载时必执行，且注册幂等。
+/// </para>
+/// </summary>
+internal static class WidgetTypeAutoRegistration
+{
+    // CA2255 警告的本意是"库不该用模块初始化器做副作用"，但这里的副作用正是我们需要的：
+    // 注册必须与程序集加载同生命周期，否则任何忘记调用 EnsureRegistered 的加载路径
+    // 都会把整份工程判成未知控件。注册本身幂等，重复执行无副作用。
+#pragma warning disable CA2255
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Initialize() => WidgetTypeRegistration.EnsureRegistered();
+#pragma warning restore CA2255
 }

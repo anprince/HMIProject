@@ -1,21 +1,15 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Hmi.Agent.Models;
 using Hmi.Core;
 
 namespace Hmi.Agent.Services;
 
-public sealed partial class LlmAgentService : IAgentService
+public sealed class LlmAgentService : IAgentService
 {
     private readonly WidgetSchemaExporter _schemaExporter;
     private readonly PromptBuilder _promptBuilder;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(60) };
-
-    // 匹配 ```json ... ``` 或 ``` ... ``` 代码块
-    [GeneratedRegex(@"```(?:json)?\s*\n?(.*?)\n?```", RegexOptions.Singleline)]
-    private static partial Regex CodeFenceRegex();
-
 
     // 缓存 HttpClient 配置，避免每次请求都重建；key = endpoint|apiKey|model
     private string? _configCacheKey;
@@ -33,18 +27,9 @@ public sealed partial class LlmAgentService : IAgentService
         var cacheKey = $"{settings.Endpoint}|{settings.ApiKey}|{settings.Model}";
         if (cacheKey == _configCacheKey) return;
 
-        // ⚠️ 关键修复：BaseAddress 必须以 "/" 结尾，否则 .NET 的 Uri 解析会
-        // 按 RFC 3986 把 ApiPath（绝对路径）当作 BaseAddress 最后一段的替换，
-        // 导致 "https://token.sensenova.cn/v1" + "/chat/completions" 被错误解析为
-        // "https://token.sensenova.cn/chat/completions"（v1 被吞掉），从而 404。
-        // 解决方案：保证 BaseAddress 末尾为 "/"；ApiPath 在调用前同样 TrimEnd('/')
-        // 避免双斜杠，然后去掉前导 "/" 让其成为相对路径（与 BaseAddress 末 / 配合）。
-        var endpoint = settings.Endpoint.TrimEnd('/') + "/";
-        _http.BaseAddress = new Uri(endpoint);
-
-        _http.DefaultRequestHeaders.Remove("Authorization");
-        if (!string.IsNullOrWhiteSpace(settings.ApiKey))
-            _http.DefaultRequestHeaders.Add("Authorization", $"Bearer {settings.ApiKey}");
+        // BaseAddress/ApiPath 的拼接坑集中在 OpenAiEndpoint，两个调用方（控件生成、工程升级）共用
+        _http.BaseAddress = OpenAiEndpoint.ResolveBaseAddress(settings);
+        OpenAiEndpoint.ApplyAuthorization(_http, settings);
 
         _configCacheKey = cacheKey;
         _currentModel = settings.Model;
@@ -94,10 +79,7 @@ public sealed partial class LlmAgentService : IAgentService
             };
         }
 
-        var apiPath = string.IsNullOrWhiteSpace(settings.ApiPath) ? "/v1/chat/completions" : settings.ApiPath.Trim();
-        // ⚠️ 与 EnsureConfigured 配合：去掉前导 "/" 让 ApiPath 成为相对路径，
-        // 配合 BaseAddress 末尾的 "/" 正确拼接。否则 .NET 会按绝对路径解析吞掉 /v1。
-        if (apiPath.StartsWith("/")) apiPath = apiPath.Substring(1);
+        var apiPath = OpenAiEndpoint.ResolveApiPath(settings);
         var response = await _http.PostAsJsonAsync(apiPath, payload, ct);
 
         // 非成功状态码时，读取响应体附加到异常信息中以便诊断
@@ -119,7 +101,7 @@ public sealed partial class LlmAgentService : IAgentService
         System.Diagnostics.Debug.WriteLine($"[Hmi.Agent] LLM raw response ({content.Length} chars):\n{content}");
 
         // 剥离可能的 ```json ... ``` 代码块包裹（DeepSeek / 代理常见行为）
-        content = StripCodeFences(content);
+        content = OpenAiEndpoint.StripCodeFence(content);
 
         // 3. 反序列化 JSON → AgentResponse（PropertyNameCaseInsensitive：兼容 LLM 的小写字段名）
         var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
@@ -134,13 +116,6 @@ public sealed partial class LlmAgentService : IAgentService
         }
 
         return agentResponse;
-    }
-
-    /// <summary>剥离 Markdown 代码块（```json ... ``` 或 ``` ... ```）的包裹</summary>
-    private static string StripCodeFences(string content)
-    {
-        var match = CodeFenceRegex().Match(content);
-        return match.Success ? match.Groups[1].Value.Trim() : content;
     }
 
     public async Task<bool> TestConnectionAsync(AgentSettings settings, CancellationToken ct = default)

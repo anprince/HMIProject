@@ -1,6 +1,9 @@
 using System.ComponentModel;
+using System.IO;
 using Hmi.Automation;
 using Hmi.Controls;
+using Hmi.Core;
+using Hmi.ProjectGeneration;
 using Hmi.Studio.ViewModels;
 using ModelContextProtocol.Server;
 
@@ -171,19 +174,20 @@ public sealed class StudioMcpWriteTools
             }
         }));
 
-    [McpServerTool, Description("修改画面属性（名称/分辨率/底层引用/上层引用/遮罩/安全级别），可撤销。画面用 Id、名称或编号指定；" +
-                               "引用字段（bottomScreen/topScreen）传 \"none\" 表示清除该层。校验失败时一个字段都不会改")]
+    [McpServerTool, Description("修改画面属性（名称/分辨率/底层/中层/顶层引用/遮罩/安全级别），可撤销。画面用 Id、名称或编号指定；" +
+                               "引用字段（bottomScreen/middleScreen/topScreen）传 \"none\" 表示清除该层。校验失败时一个字段都不会改")]
     public string update_screen(
         [Description("画面 Id / 名称 / 编号")] string screen,
         [Description("可选：新名称（不得与其他画面重名）")] string? name = null,
         [Description("可选：新宽度（像素，须 > 0）")] double? width = null,
         [Description("可选：新高度（像素，须 > 0）")] double? height = null,
-        [Description("可选：底层画面（公共导航条等），传 \"none\" 清除")] string? bottomScreen = null,
-        [Description("可选：上层画面（报警弹窗等），传 \"none\" 清除")] string? topScreen = null,
-        [Description("可选：上层画面是否显示遮罩")] bool? showOverlay = null,
+        [Description("可选：底层画面（背景图等），传 \"none\" 清除")] string? bottomScreen = null,
+        [Description("可选：中层画面（导航条等，位于主背景之上、主控件之下），传 \"none\" 清除")] string? middleScreen = null,
+        [Description("可选：顶层画面（报警弹窗等），传 \"none\" 清除")] string? topScreen = null,
+        [Description("可选：顶层画面是否显示遮罩")] bool? showOverlay = null,
         [Description("可选：遮罩颜色 #AARRGGBB / #RRGGBB，空串清除")] string? overlayColor = null,
         [Description("可选：安全级别 0~10——运行端进入该画面所需的最低用户安全级别，0 = 不限制")] int? minSecurityLevel = null)
-        => Guard("update_screen", new { screen, name, width, height, bottomScreen, topScreen, showOverlay, overlayColor, minSecurityLevel },
+        => Guard("update_screen", new { screen, name, width, height, bottomScreen, middleScreen, topScreen, showOverlay, overlayColor, minSecurityLevel },
             () => _host.OnUi(() =>
         {
             var result = _vm.UpdateScreenById(screen, new ScreenUpdate
@@ -192,6 +196,7 @@ public sealed class StudioMcpWriteTools
                 Width = width,
                 Height = height,
                 BottomScreenId = bottomScreen,
+                MiddleScreenId = middleScreen,
                 TopScreenId = topScreen,
                 ShowOverlay = showOverlay,
                 OverlayColor = overlayColor,
@@ -209,6 +214,7 @@ public sealed class StudioMcpWriteTools
                 number = updated.ScreenNumber,
                 size = $"{updated.Width}x{updated.Height}",
                 bottomScreenId = updated.BottomScreenId,
+                middleScreenId = updated.MiddleScreenId,
                 topScreenId = updated.TopScreenId,
                 showOverlay = updated.ShowOverlay,
                 overlayColor = updated.OverlayColor?.ToString(),
@@ -284,10 +290,227 @@ public sealed class StudioMcpWriteTools
             });
         });
 
+    [McpServerTool, Description("打开已有 .hproj 或含 project.json 的开发模式工程目录（无对话框）。当前工程有未保存改动时拒绝")]
+    public async Task<string> open_project(
+        [Description("工程路径：.hproj 文件，或含 project.json 的开发模式目录")] string path)
+        => await GuardAsync("open_project", new { path }, async () =>
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return Failure("工程路径不能为空");
+
+            var fullPath = Path.GetFullPath(path);
+            if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+                return Failure($"工程路径不存在：{fullPath}");
+
+            if (_host.OnUi(() => _vm.IsDirty))
+                return Failure("当前工程有未保存改动，请先 save_project 或在 Studio 中保存后再打开其他工程");
+
+            var result = await _host.OnUiAsync(() => _vm.OpenProjectFromPathAsync(fullPath));
+            if (result != ProjectOpenResult.Opened)
+            {
+                // 把结构化诊断原样回给 agent —— 它才有机会据此生成修复补丁，
+                // 一句"可能不是有效的 .hproj"对模型来说等于没有信息。
+                var report = _host.OnUi(() => _vm.LastFormatReport);
+                return AutomationJson.Serialize(new
+                {
+                    ok = false,
+                    path = fullPath,
+                    reason = result.ToString(),
+                    formatReport = report?.Redacted(),
+                    hint = "用 Hmi.ProjectDoctor inspect/fix 升级该工程后再试；prompt 子命令可导出 AI 修复材料",
+                });
+            }
+
+            return AutomationJson.Serialize(new
+            {
+                ok = true,
+                path = fullPath,
+                projectName = _host.OnUi(() => _vm.Project?.Name),
+                screenCount = _host.OnUi(() => _vm.Project?.Screens.Count ?? 0),
+                tagCount = _host.OnUi(() => _vm.Project?.AllTags.Count() ?? 0),
+                alarmCount = _host.OnUi(() => _vm.Project?.AllAlarms.Count() ?? 0),
+            });
+        });
+
+    [McpServerTool, Description("从生成配置批量构建完整工程并保存为 .hproj，可选立即在 Studio 打开。目标已存在时需显式 overwrite=true；当前工程有未保存改动时拒绝打开新工程")]
+    public async Task<string> generate_project_from_config(
+        [Description("生成配置 JSON 的绝对路径（如 tools/Hmi.ProjectImporter/Config/vietnam-screw.json）")] string configPath,
+        [Description("可选：输出 .hproj 路径；传目录时自动拼工程名，留空时按配置输出目录与工程名推导")] string? outputPath = null,
+        [Description("可选：生成后立即在 Studio 打开，默认 true")] bool openAfterGenerate = true,
+        [Description("可选：目标 .hproj 已存在时是否覆盖，默认 false")] bool overwrite = false,
+        [Description("可选：覆盖配置里的 profile 名称")] string? profile = null)
+        => await GuardAsync("generate_project_from_config",
+            new { configPath, outputPath, openAfterGenerate, overwrite, profile }, async () =>
+        {
+            if (string.IsNullOrWhiteSpace(configPath))
+                return Failure("configPath 不能为空");
+
+            var fullConfigPath = Path.GetFullPath(configPath);
+            if (!File.Exists(fullConfigPath))
+                return Failure($"生成配置不存在：{fullConfigPath}");
+
+            var targetPath = ResolveGeneratedProjectPath(outputPath, fullConfigPath);
+            if (!targetPath.EndsWith(".hproj", StringComparison.OrdinalIgnoreCase))
+                return Failure($"生成目标必须是 .hproj：{targetPath}");
+
+            if (File.Exists(targetPath) && !overwrite)
+                return Failure($"目标工程已存在，未覆盖：{targetPath}（需要覆盖请传 overwrite=true）");
+
+            if (openAfterGenerate && _host.OnUi(() => _vm.IsDirty))
+                return Failure("当前工程有未保存改动，请先 save_project 或在 Studio 中保存后再生成并打开新工程");
+
+            var directory = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            // 生成会构造大量领域对象并写盘，放到后台线程，避免 19 屏/上万变量时卡住 Studio UI。
+            var result = await Task.Run(() => new ProjectGenerationService().GenerateAsync(
+                new GenerationRequest
+                {
+                    ConfigPath = fullConfigPath,
+                    ProjectOutputPath = targetPath,
+                    ProfileName = profile,
+                    // Studio 侧只生成 .hproj；清单由 CLI 负责，避免自动写配置里的仓库路径。
+                    WriteChecklist = false
+                }));
+
+            var opened = false;
+            if (openAfterGenerate)
+            {
+                var openResult = await _host.OnUiAsync(() => _vm.OpenProjectFromPathAsync(targetPath));
+                if (openResult != ProjectOpenResult.Opened)
+                    return Failure($"工程已生成但打开失败（{openResult}）：{targetPath}");
+                opened = true;
+            }
+
+            return AutomationJson.Serialize(new
+            {
+                ok = true,
+                projectName = result.Project.Name,
+                path = targetPath,
+                profile = result.Summary.ProfileName,
+                screenCount = result.Summary.ScreenCount,
+                tagCount = result.Summary.TagCount,
+                alarmCount = result.Summary.AlarmCount,
+                missingTagCount = result.Summary.MissingTagCount,
+                opened,
+            });
+        });
+
     private WidgetSchema ResolveSchema(string type)
         => _vm.Registry.GetSchema(type)
            ?? throw new InvalidOperationException(
                $"未知控件类型: {type}（先用 list_widget_types 查可用类型名）");
+
+    [McpServerTool, Description("新建工程并保存为 .hproj（无需对话框）：指定名称/分辨率与可选的保存目录或 .hproj 路径；含 Screen1、默认报警组与 admin/eng/operator 三个默认账号；当前工程有未保存改动时拒绝")]
+    public async Task<string> new_project(
+        [Description("工程名称（不能为空）")] string name,
+        [Description("可选：基础分辨率宽度，默认 1024；范围 320~4096")] int width = ProjectFactory.DefaultWidth,
+        [Description("可选：基础分辨率高度，默认 768；范围 240~2160")] int height = ProjectFactory.DefaultHeight,
+        [Description("可选：保存目录或完整 .hproj 路径；缺省为当前工程同目录，无当前工程时保存到 文档\\HMIProjects")] string? path = null)
+        => await GuardAsync("new_project", new { name, width, height, path }, async () =>
+        {
+            // 校验与脏检查必须在 UI 线程读 VM；写盘放到 CreateNewProjectCore 之后
+            var precheckError = _host.OnUi(() =>
+            {
+                if (ProjectFactory.ValidateName(name) is { } nameError) return nameError;
+                if (ProjectFactory.ValidateResolution(width, height) is { } resError) return resError;
+                if (_vm.IsDirty)
+                    return "当前工程有未保存改动，请先 save_project 保存，或在 Studio 中手动保存后再新建";
+                return null;
+            });
+            if (precheckError != null) return Failure(precheckError);
+
+            var currentPath = _host.OnUi(() => _vm.CurrentProjectPath);
+            var targetPath = ResolveProjectPath(path, name, currentPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+
+            _host.OnUi(() =>
+            {
+                _vm.CreateNewProjectCore(name, width, height);
+                return true;
+            });
+            await _host.OnUiAsync(() => _vm.SaveProjectToPathAsync(targetPath));
+
+            var project = _host.OnUi(() => _vm.Project!);
+            return AutomationJson.Serialize(new
+            {
+                ok = true,
+                projectName = project.Name,
+                path = targetPath,
+                width = project.BaseResolution.Width,
+                height = project.BaseResolution.Height,
+                screenCount = project.Screens.Count,
+                userCount = project.Users.Count,
+                users = project.Users.Select(u => u.Username).ToList(),
+                message = $"新工程 {project.Name} 已创建并保存为 .hproj（含 admin / eng / operator 三个默认账号，初始密码同账号名）",
+            });
+        });
+
+    /// <summary>
+    /// MCP 新建工程的落盘路径统一为 .hproj：显式路径优先；否则跟当前工程同目录；
+    /// 没有当前工程时落到「文档\HMIProjects」，避免无人值守调用弹对话框或写出开发模式 JSON 目录。
+    /// </summary>
+    public static string ResolveProjectPath(string? requestedPath, string name, string? currentPath)
+    {
+        var fileName = SanitizeFileName(name) + ".hproj";
+        if (!string.IsNullOrWhiteSpace(requestedPath))
+        {
+            var trimmed = requestedPath.Trim();
+            return trimmed.EndsWith(".hproj", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFullPath(trimmed)
+                : Path.Combine(Path.GetFullPath(trimmed), fileName);
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentPath))
+        {
+            var current = Path.GetFullPath(currentPath);
+            var dir = Directory.Exists(current) ? current : Path.GetDirectoryName(current);
+            if (!string.IsNullOrEmpty(dir))
+                return Path.Combine(dir, fileName);
+        }
+
+        var fallback = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "HMIProjects");
+        return Path.Combine(fallback, fileName);
+    }
+
+    /// <summary>
+    /// 解析批量生成的目标 .hproj：显式路径优先；否则用配置的 output.projectPath 目录 + 工程名；
+    /// 配置也没有输出目录时落到「文档\HMIProjects」。
+    /// </summary>
+    public static string ResolveGeneratedProjectPath(string? requestedPath, string configPath)
+    {
+        var options = ImportOptions.Load(configPath);
+        var fileName = SanitizeFileName(options.Project.Name) + ".hproj";
+
+        if (!string.IsNullOrWhiteSpace(requestedPath))
+        {
+            var trimmed = requestedPath.Trim();
+            return trimmed.EndsWith(".hproj", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFullPath(trimmed)
+                : Path.Combine(Path.GetFullPath(trimmed), fileName);
+        }
+
+        var configured = options.Output.ProjectPath;
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return configured.EndsWith(".hproj", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFullPath(configured)
+                : Path.Combine(Path.GetFullPath(configured), fileName);
+        }
+
+        var fallback = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "HMIProjects");
+        return Path.Combine(fallback, fileName);
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? "HmiProject" : cleaned;
+    }
 
     /// <summary>调用方是否显式给了尺寸——给了就不做按文本自适应，尊重调用方意图。</summary>
     private static bool HasExplicitSize(IDictionary<string, object?>? properties)

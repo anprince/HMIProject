@@ -281,14 +281,6 @@ public class WidgetRenderRegistryTests
             Assert.Equal("组内", text!.Text);
         });
     }
-
-    /// <summary>Default 是进程级共享实例，避免每个无参 ScreenRenderer 都重建一次带反射扫描的注册表。</summary>
-    [Fact]
-    public void RegistryDefault_IsSharedSingleton()
-    {
-        Assert.Same(WidgetRegistry.Default, WidgetRegistry.Default);
-        Assert.NotEmpty(WidgetRegistry.Default.GetAllSchemas());
-    }
 }
 
 /// <summary>

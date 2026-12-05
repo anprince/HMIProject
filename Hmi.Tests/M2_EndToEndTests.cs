@@ -120,47 +120,15 @@ public class M2_EndToEndTests
         Assert.Equal(1, stats.AckedCount);
 
         // ─── 10. 验证趋势数据 ───
-        var tempData = trendBuffer.Get("Temp");
-        Assert.NotEqual(0, tempData[0]); // 有数据
+        // 上面的等待循环已保证至少采到一点，这里断言的就是 SimDriver 写入的固定值
+        var lastTemp = trendBuffer.GetLast("Temp");
+        Assert.NotNull(lastTemp);
+        Assert.Equal(55.0, lastTemp!.Value.Value);
 
         // ─── 清理 ───
         alarmEval.Stop();
         trendBuffer.Stop();
         try { Directory.Delete(dir, true); } catch { }
-    }
-
-    [Fact]
-    public void E2E_ProjectHasCompleteModel()
-    {
-        var project = new Project
-        {
-            Name = "ModelTest",
-            Devices = { new DeviceConfig { Id = "D1", PlcType = PlcType.Siemens } },
-            TagGroups = { new TagGroup { Name = "默认分组", Tags = { new Tag { Name = "T1", DeviceId = "D1", Address = "DB1.D0", DataType = DataType.Double } } } },
-            AlarmGroups = { new AlarmGroup { Name = "默认报警组", Alarms = { new AlarmDef { Id = "A1", TagName = "T1", Condition = CompareOp.Greater,
-                Threshold = 80, DelayMs = 200, Deadband = 3 } } } },
-            Recipes = { new RecipeGroup { Name = "G1",
-                Recipes = { new Recipe { Name = "R1",
-                    Fields = { new RecipeField { TagName = "T1", Value = 50, Min = 0, Max = 100 } } } } } },
-            Screens = { new Screen { Name = "S1" } }
-        };
-
-        Assert.Single(project.Devices);
-        Assert.Single(project.TagGroups);
-        Assert.Single(project.AllTags);
-        Assert.Single(project.AllAlarms);
-        Assert.Single(project.Recipes);
-        Assert.Single(project.Screens);
-
-        // 验证配方字段 Min/Max
-        var field = project.Recipes[0].Recipes[0].Fields[0];
-        Assert.Equal(0, field.Min);
-        Assert.Equal(100, field.Max);
-
-        // 验证报警 Delay/Deadband
-        var alarm = project.AllAlarms.First();
-        Assert.Equal(200, alarm.DelayMs);
-        Assert.Equal(3, alarm.Deadband);
     }
 
     [Fact]

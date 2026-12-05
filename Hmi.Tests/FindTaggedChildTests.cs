@@ -47,7 +47,7 @@ public class FindTaggedChildTests
         });
     }
 
-    /// <summary>旧路径兼容：Border 直接包裹目标元素（旧实现支持的唯一 Decorator）。</summary>
+    /// <summary>Border 直接包裹目标元素（旧实现唯一支持的 Decorator，统一后也必须继续命中）。</summary>
     [Fact]
     public void FindThroughBorder_StillHits()
     {
@@ -62,7 +62,7 @@ public class FindTaggedChildTests
         });
     }
 
-    /// <summary>旧路径兼容：Panel 直含目标元素。</summary>
+    /// <summary>Panel 直含目标元素（最常见形态，回归基线）。</summary>
     [Fact]
     public void FindInPanel_StillHits()
     {

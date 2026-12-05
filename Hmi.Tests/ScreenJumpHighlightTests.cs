@@ -109,7 +109,7 @@ public class ScreenJumpHighlightTests
         var main = new Screen { Id = "main", Name = "主画面" };
 
         var renderer = new ScreenRenderer(WidgetRegistry.CreateDefault(), s => s);
-        var layered = renderer.RenderLayered(bottom, main, null, designMode: false);
+        var layered = renderer.RenderLayered(bottom, null, main, null, designMode: false);
 
         ScreenRenderer.RefreshJumpHighlights(layered, "main");
 
@@ -141,11 +141,11 @@ public class ScreenJumpHighlightTests
         main.Widgets.Add(new RectangleWidget { Width = 10, Height = 10 });
         var renderer = new ScreenRenderer(WidgetRegistry.CreateDefault(), s => s);
 
-        var design = (Grid)renderer.RenderLayered(bottom, main, null, designMode: true);
+        var design = (Grid)renderer.RenderLayered(bottom, null, main, null, designMode: true);
         Assert.Equal(ScreenRenderer.DesignDimmedOpacity, design.Children[0].Opacity);  // 底层
-        Assert.Equal(1.0, design.Children[1].Opacity);                                  // 中层不降
+        Assert.Equal(1.0, design.Children[1].Opacity);                                  // 主背景不降
 
-        var runtime = (Grid)renderer.RenderLayered(bottom, main, null, designMode: false);
+        var runtime = (Grid)renderer.RenderLayered(bottom, null, main, null, designMode: false);
         Assert.Equal(1.0, runtime.Children[0].Opacity);                                 // 运行端不降透明
     });
 }

@@ -173,18 +173,6 @@ public class M3_AuthTests
         Assert.True(auth.IsLoggedIn);
     }
 
-    [Fact]
-    public void Touch_ResetsSessionTimer()
-    {
-        using var auth = new AuthService();
-        auth.Initialize(CreateTestUsers(), 30);
-        auth.Login("admin", "admin123");
-        Assert.True(auth.IsLoggedIn);
-
-        auth.Touch(); // 应不抛出异常且当前状态不变
-        Assert.True(auth.IsLoggedIn);
-    }
-
     // ─── Lock ───
 
     [Fact]
@@ -407,7 +395,7 @@ public class M3_AuthTests
         auth.Initialize(CreateTestUsers(), 3); // 3 个巡检周期不操作才超时
         Assert.True(auth.Login("admin", "admin123").Success);
 
-        // 每 10ms Touch 一次（比 20ms 的 tick 更频繁，模拟持续操作）——
+        // 每 10ms Touch 一次（比 40ms 的 tick 更频繁，模拟持续操作）——
         // 闲置计数在两次 touch 之间最多 +1，永远到不了 3，不应超时
         for (var i = 0; i < 50; i++)
         {

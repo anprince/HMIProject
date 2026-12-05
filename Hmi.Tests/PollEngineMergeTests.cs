@@ -402,14 +402,4 @@ public class PollEngineMergeTests
         Assert.Contains(merged, r => r.Length == 2);
     }
 
-    [Fact]
-    public void MergeTagRefs_LegacySignature_StillWorks()
-    {
-        var refs = new[] { Tag("D0"), Tag("D1") };
-
-        var (merged, _, _) = PollEngine.MergeTagRefs(refs, gapThreshold: 5, maxBatchSize: 120);
-
-        Assert.Single(merged);
-        Assert.Equal(2, merged[0].Length);
-    }
 }

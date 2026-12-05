@@ -54,6 +54,7 @@ public partial class ScreenPropertyDialog : Window
 
         // 构建引用下拉
         BuildRefCombo(BottomRefCombo, screen.BottomScreenId);
+        BuildRefCombo(MiddleRefCombo, screen.MiddleScreenId);
         BuildRefCombo(TopRefCombo, screen.TopScreenId);
     }
 
@@ -100,6 +101,7 @@ public partial class ScreenPropertyDialog : Window
         _screen.Height = double.TryParse(HeightBox.Text, out var h) ? h : _screen.Height;
 
         _screen.BottomScreenId = (BottomRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        _screen.MiddleScreenId = (MiddleRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         _screen.TopScreenId = (TopRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         _screen.MinSecurityLevel = SecurityLevelCombo.SelectedIndex < 0
             ? _screen.MinSecurityLevel

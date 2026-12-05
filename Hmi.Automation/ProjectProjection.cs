@@ -29,7 +29,7 @@ public static class ProjectProjection
     public static IReadOnlyList<ScreenSummary> ToScreenList(Project p) =>
         p.Screens.Select(s => new ScreenSummary(
             s.Id, s.Name, s.ScreenNumber, $"{s.Width}x{s.Height}", s.Widgets.Count,
-            s.BottomScreenId, s.TopScreenId)).ToList();
+            s.BottomScreenId, s.MiddleScreenId, s.TopScreenId)).ToList();
 
     public static ScreenDetail ToScreenDetail(Project p, string screenKey)
     {
@@ -60,7 +60,8 @@ public static class ProjectProjection
     public static IReadOnlyList<DeviceSummary> ToDevices(Project p) =>
         p.Devices.Select(d => new DeviceSummary(
             d.Id, d.Name, d.PlcType.ToString(), d.Host, d.Port, d.TimeoutMs,
-            d.Options.Keys.ToList())).ToList();
+            d.Options.Keys.ToList(),
+            d.InovanceProtocol?.ToString(), d.InovanceSeries)).ToList();
 
     public static IReadOnlyList<AlarmSummary> ToAlarms(Project p) =>
         p.AllAlarms.Select(a => new AlarmSummary(

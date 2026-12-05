@@ -24,8 +24,11 @@ public class AlarmHistoryQueryTests
         }
     }
 
-    /// <summary>固定基准时刻（本地时间，与仓储的 DateTime 直存语义一致）</summary>
-    private static readonly DateTime Base = new(2026, 9, 24, 8, 0, 0, DateTimeKind.Local);
+    /// <summary>
+    /// 固定基准时刻。仓储的时间口径是 UTC（写入方用 UtcNow，SQLite 不存 Kind，读回时由仓储显式标 UTC），
+    /// 所以这里也按 UTC 造数据，避免用例自己引入本地时区语义。
+    /// </summary>
+    private static readonly DateTime Base = new(2026, 9, 24, 8, 0, 0, DateTimeKind.Utc);
 
     private static AlarmRecord NewRecord(string alarmId, DateTime raised, int priority = 5,
         string message = "报警消息", string? group = null, double value = 1.0) => new()

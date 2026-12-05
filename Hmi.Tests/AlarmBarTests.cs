@@ -55,7 +55,7 @@ public class AlarmBarTests
     // ─── 属性面板可见性（反射层面验证 4 项外观属性）───
 
     [Fact]
-    public void AlarmBarWidget_BorderProps_ExposeCategoryAndDefault()
+    public void AlarmBarWidget_BorderProps_ExposeCategory()
     {
         var type = typeof(AlarmBarWidget);
         foreach (var propName in new[] { nameof(AlarmBarWidget.BackgroundColor), nameof(AlarmBarWidget.BorderBrush),

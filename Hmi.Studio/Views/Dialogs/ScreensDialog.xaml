@@ -33,11 +33,13 @@
                         <RowDefinition Height="28"/>
                         <!-- Layer combo: always visible -->
                         <RowDefinition Height="28"/>
-                        <!-- BottomRef row: only Main layer -->
+                        <!-- BottomRef row -->
                         <RowDefinition Height="28"/>
-                        <!-- TopRef row: only Main layer -->
+                        <!-- MiddleRef row -->
                         <RowDefinition Height="28"/>
-                        <!-- Overlay row: only Top layer -->
+                        <!-- TopRef row -->
+                        <RowDefinition Height="28"/>
+                        <!-- Overlay row -->
                         <RowDefinition Height="28"/>
                     </Grid.RowDefinitions>
 
@@ -67,14 +69,19 @@
                     <ComboBox Grid.Row="4" Grid.Column="1" x:Name="BottomRefCombo" Height="24"
                               VerticalContentAlignment="Center" SelectionChanged="RefCombo_SelectionChanged"/>
 
-                    <!-- TopScreenId reference: only Main layer -->
-                    <TextBlock Grid.Row="5" Grid.Column="0" x:Name="LblTopRef" Text="上层:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <ComboBox Grid.Row="5" Grid.Column="1" x:Name="TopRefCombo" Height="24"
+                    <!-- MiddleScreenId reference -->
+                    <TextBlock Grid.Row="5" Grid.Column="0" x:Name="LblMiddleRef" Text="中层:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox Grid.Row="5" Grid.Column="1" x:Name="MiddleRefCombo" Height="24"
+                              VerticalContentAlignment="Center" SelectionChanged="RefCombo_SelectionChanged"/>
+
+                    <!-- TopScreenId reference -->
+                    <TextBlock Grid.Row="6" Grid.Column="0" x:Name="LblTopRef" Text="顶层:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox Grid.Row="6" Grid.Column="1" x:Name="TopRefCombo" Height="24"
                               VerticalContentAlignment="Center" SelectionChanged="RefCombo_SelectionChanged"/>
 
                     <!-- Overlay config: only Top layer -->
-                    <TextBlock Grid.Row="6" Grid.Column="0" x:Name="LblOverlay" Text="遮罩:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" x:Name="OverlayRow">
+                    <TextBlock Grid.Row="7" Grid.Column="0" x:Name="LblOverlay" Text="遮罩:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" x:Name="OverlayRow">
                         <CheckBox x:Name="ShowOverlayCheck" Content="显示" VerticalAlignment="Center" Margin="0,0,8,0"
                                   Checked="Overlay_Changed" Unchecked="Overlay_Changed"/>
                         <TextBox x:Name="OverlayColorBox" Width="100" Height="24"

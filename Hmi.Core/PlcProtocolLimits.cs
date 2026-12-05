@@ -23,15 +23,38 @@ namespace Hmi.Core;
 /// </summary>
 public static class PlcProtocolLimits
 {
+    /// <summary>
+    /// 设备级能力入口：汇川按显式协议区分字序（Easy 原生协议与 Modbus 的字序口径不同），
+    /// 其余品牌等价于 <see cref="ForPlcType"/>。
+    /// <para>
+    /// Easy 原生协议按"小端直读"（DCBA）处理——依据是第三方对 12939 私有报文的描述与
+    /// HSL <c>InovanceEasyNet</c> 的地址/报文口径，<b>尚未真机或抓包复核</b>，现场首次接入需验证；
+    /// 块读上限暂无协议实测数据，沿用 Modbus 的 120 字保守值。
+    /// </para>
+    /// </summary>
+    public static DriverCapabilities ForDevice(DeviceConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+
+        var capabilities = ForPlcType(config.PlcType);
+        if (config.PlcType != PlcType.Inovance) return capabilities;
+
+        return InovanceProtocolResolver.ResolveProtocol(config) == InovanceProtocol.InovanceEasyNet
+            ? capabilities with { WordOrder = WordOrder.DCBA }
+            : capabilities;
+    }
+
     public static DriverCapabilities ForPlcType(PlcType plcType) => plcType switch
     {
         PlcType.XinJE => new DriverCapabilities(
             SupportsBatchRead: true, MaxBatchSize: 256, SupportsBlockRead: true, SupportsSubscription: false,
             MaxBlockReadWords: 120, MaxBlockReadBits: 1920, AddressBlockBoundary: 10000,
             WordOrder: WordOrder.CDAB),
+        // Modbus 规约：单次读 2000 个线圈、125 个寄存器；取 1920 / 120 留余量。
+        // 位块上限不设会回落到 MaxBatchSize(256)，汇川报警数组 400 点会被拆成 2 次读。
         PlcType.ModbusTcp or PlcType.Inovance => new DriverCapabilities(
             SupportsBatchRead: true, MaxBatchSize: 256, SupportsBlockRead: true, SupportsSubscription: false,
-            MaxBlockReadWords: 120,
+            MaxBlockReadWords: 120, MaxBlockReadBits: 1920,
             WordOrder: WordOrder.CDAB),
         PlcType.Siemens => new DriverCapabilities(
             SupportsBatchRead: true, MaxBatchSize: 256, SupportsBlockRead: true, SupportsSubscription: false,

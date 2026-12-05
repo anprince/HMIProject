@@ -74,7 +74,21 @@ public static class ScanBudgetAdvisor
         double requestMs = DefaultRequestMs,
         double blockMs = DefaultBlockMs)
     {
-        var capabilities = devices.ToDictionary(d => d.Id, d => PlcProtocolLimits.ForPlcType(d.PlcType));
+        // 单台设备的协议配置错误不应阻断整份负载提示：连接时 HmiPlcFactory 会给出带设备 ID 的
+        // 明确异常，这里只跳过该设备的估算条目。
+        var capabilities = new Dictionary<string, DriverCapabilities>(StringComparer.OrdinalIgnoreCase);
+        foreach (var device in devices)
+        {
+            try
+            {
+                capabilities[device.Id] = PlcProtocolLimits.ForDevice(device);
+            }
+            catch (InvalidOperationException)
+            {
+                // 配置期静默跳过，错误留给实际建立连接时暴露。
+            }
+        }
+
         var items = new List<ScanBudgetItem>();
 
         foreach (var group in tags.GroupBy(t => (t.DeviceId, t.Scan)))

@@ -114,39 +114,29 @@ public class AutomationSettingsStoreTests
         });
     }
 
+    /// <summary>
+    /// 已废弃的共用设置文件**不再被采纳**（运行时不保留旧格式兼容分支）。
+    /// 升级后各角色回到自己的安全默认，需要重新勾选自动化开关。
+    /// </summary>
     [Fact]
-    public void LoadForStartup_Studio_AdoptsLegacySharedFileOnce()
+    public void LoadForStartup_DoesNotAdoptObsoleteSharedFile()
     {
         TestDirectoryFixture.WithTempDirectory(dir =>
         {
-            File.WriteAllText(AutomationSettingsStore.LegacyPath,
+            var obsolete = Path.Combine(dir, "automation-settings.json");
+            File.WriteAllText(obsolete,
                 """{"enable":true,"port":51234,"permissions":"Read, WriteProject"}""");
 
-            var o = AutomationSettingsStore.LoadForStartup(AutomationRoles.Studio);
+            foreach (var role in new[] { AutomationRoles.Studio, AutomationRoles.Runtime })
+            {
+                var o = AutomationSettingsStore.LoadForStartup(role);
 
-            // 旧版共用文件是 Studio 设置页写出来的，由 Studio 一次性采纳
-            Assert.True(o.Enable);
-            Assert.Equal(51234, o.Port);
-            Assert.True(o.Permissions.HasFlag(AutomationPermissions.WriteProject));
-            Assert.True(File.Exists(AutomationSettingsStore.PathFor(AutomationRoles.Studio)));
-            Assert.False(File.Exists(AutomationSettingsStore.LegacyPath));   // 迁移后删除，避免残留误导
-        });
-    }
+                Assert.Equal(role == AutomationRoles.Runtime, o.Enable);  // 各角色用自己的安全默认
+                Assert.Equal(0, o.Port);
+                Assert.Equal(AutomationPermissions.Read, o.Permissions);
+            }
 
-    [Fact]
-    public void LoadForStartup_Runtime_IgnoresLegacySharedFile()
-    {
-        TestDirectoryFixture.WithTempDirectory(dir =>
-        {
-            File.WriteAllText(AutomationSettingsStore.LegacyPath,
-                """{"enable":false,"port":51234,"permissions":"WriteProject"}""");
-
-            var o = AutomationSettingsStore.LoadForStartup(AutomationRoles.Runtime);
-
-            Assert.True(o.Enable);                                      // 自己的默认：打开
-            Assert.Equal(0, o.Port);                                    // 不继承旧端口（两端共用固定端口会绑定失败）
-            Assert.False(o.Permissions.HasFlag(AutomationPermissions.WriteProject));
-            Assert.True(File.Exists(AutomationSettingsStore.LegacyPath));
+            Assert.True(File.Exists(obsolete));   // 不读也不删，留给使用者自行处理
         });
     }
 

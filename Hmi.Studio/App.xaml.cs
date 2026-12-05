@@ -147,6 +147,10 @@ public partial class App : PrismApplication
         containerRegistry.RegisterSingleton<IFileDialogService, WpfFileDialogService>();
         containerRegistry.RegisterSingleton<IProcessService, SystemProcessService>();
         containerRegistry.RegisterSingleton<IStudioDialogService, StudioDialogService>();
+        // 工程格式不兼容的统一呈现（诊断窗口 + 复制摘要/AI 指令/导出诊断包）+ 内置 AI 升级向导
+        containerRegistry.RegisterSingleton<IProjectUpgradeAssistant, LlmProjectUpgradeAssistant>();
+        containerRegistry.RegisterSingleton<ProjectUpgradeAiService>();
+        containerRegistry.RegisterSingleton<IProjectFormatErrorPresenter, ProjectFormatErrorPresenter>();
 
         // 画布交互服务（每个 View 独立实例，因为持有画布状态）
         containerRegistry.Register<IDesignCanvasService, DesignCanvasService>();

@@ -56,10 +56,10 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    /// <summary>触摸命中检测：先上层 → 中层 → 底层（三层均可交互）</summary>
+    /// <summary>触摸命中检测：顶层 → 主画面 → 中层 → 底层（各层均可交互）</summary>
     private Widget? HitTestWidget(Point pt)
     {
-        // 上层优先
+        // 顶层优先
         if (_currentTopScreen != null)
         {
             for (int i = _currentTopScreen.Widgets.Count - 1; i >= 0; i--)
@@ -71,13 +71,25 @@ public partial class MainWindow
             }
         }
 
-        // 中层次之
+        // 主画面次之
         for (int i = _currentMainScreen.Widgets.Count - 1; i >= 0; i--)
         {
             var w = _currentMainScreen.Widgets[i];
             if (pt.X >= w.X && pt.X <= w.X + w.Width &&
                 pt.Y >= w.Y && pt.Y <= w.Y + w.Height)
                 return w;
+        }
+
+        // 中层再次之
+        if (_currentMiddleScreen != null)
+        {
+            for (int i = _currentMiddleScreen.Widgets.Count - 1; i >= 0; i--)
+            {
+                var w = _currentMiddleScreen.Widgets[i];
+                if (pt.X >= w.X && pt.X <= w.X + w.Width &&
+                    pt.Y >= w.Y && pt.Y <= w.Y + w.Height)
+                    return w;
+            }
         }
 
         // 底层最后
@@ -126,9 +138,11 @@ public partial class MainWindow
             }
         }
 
-        var result = MessageBox.Show("确认退出运行系统?", "HMI Runtime",
-            MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (result == MessageBoxResult.Yes)
+        var confirm = new Dialogs.ConfirmDialog("退出运行系统", "确认退出运行系统?", "退出", "取消")
+        {
+            Owner = this
+        };
+        if (confirm.ShowDialog() == true)
         {
             Audit("Exit", $"Runtime shutdown, user={_auth.CurrentUser?.Username ?? "(未登录)"}");
 

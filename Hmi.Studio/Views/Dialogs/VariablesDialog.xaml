@@ -62,13 +62,56 @@
                 </StackPanel>
                 <DataGrid Grid.Row="1" x:Name="TagGrid" AutoGenerateColumns="False"
                           CanUserAddRows="False" CanUserDeleteRows="True"
-                          ItemsSource="{Binding Tags}" SelectionMode="Extended">
+                          ItemsSource="{Binding Tags}" SelectionMode="Extended"
+                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                    <!-- 统一样式：单元格与表头内容水平+垂直居中 -->
+                    <DataGrid.Resources>
+                        <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="Padding" Value="4,0"/>
+                        </Style>
+                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="Padding" Value="4,0"/>
+                        </Style>
+                        <!-- 只读态文本：撑满单元格并文字居中 -->
+                        <Style x:Key="CellTextStyle" TargetType="TextBlock">
+                            <Setter Property="TextAlignment" Value="Center"/>
+                            <Setter Property="VerticalAlignment" Value="Center"/>
+                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                            <Setter Property="Margin" Value="2,0"/>
+                        </Style>
+                        <!-- 编辑态输入框：撑满单元格，文字保持左对齐便于改写 -->
+                        <Style x:Key="CellEditStyle" TargetType="TextBox">
+                            <Setter Property="TextAlignment" Value="Left"/>
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                            <Setter Property="Margin" Value="0,1"/>
+                        </Style>
+                        <Style x:Key="CellComboEditStyle" TargetType="ComboBox">
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                            <Setter Property="Margin" Value="0,1"/>
+                        </Style>
+                        <!-- 下拉列只读态：DataGridComboBoxColumn 生成的显示元素是内部的
+                             TextBlockComboBox（继承 ComboBox），TargetType 必须写 ComboBox，
+                             否则 Style.CheckTargetType 会抛「TargetType 与元素类型不匹配」。 -->
+                        <Style x:Key="CellComboTextStyle" TargetType="ComboBox">
+                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                            <Setter Property="Margin" Value="0,1"/>
+                        </Style>
+                    </DataGrid.Resources>
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="变量名" Binding="{Binding Name, UpdateSourceTrigger=LostFocus}" Width="120"/>
+                        <DataGridTextColumn Header="变量名" Binding="{Binding Name, UpdateSourceTrigger=LostFocus}" Width="130"
+                                            ElementStyle="{StaticResource CellTextStyle}" EditingElementStyle="{StaticResource CellEditStyle}"/>
                         <DataGridTemplateColumn Header="设备" Width="110">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding DeviceId}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding DeviceId}" TextAlignment="Center" VerticalAlignment="Center"/>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                             <DataGridTemplateColumn.CellEditingTemplate>
@@ -76,21 +119,29 @@
                                     <ComboBox ItemsSource="{Binding DataContext.DeviceIds, RelativeSource={RelativeSource AncestorType=Window}}"
                                               SelectedValue="{Binding DeviceId, UpdateSourceTrigger=PropertyChanged}"
                                               SelectedValuePath="Value" DisplayMemberPath="Display"
-                                              IsEditable="False"/>
+                                              IsEditable="False" VerticalContentAlignment="Center"/>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellEditingTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="地址" Binding="{Binding Address, UpdateSourceTrigger=LostFocus}" Width="100"/>
+                        <DataGridTextColumn Header="地址" Binding="{Binding Address, UpdateSourceTrigger=LostFocus}" Width="100"
+                                            ElementStyle="{StaticResource CellTextStyle}" EditingElementStyle="{StaticResource CellEditStyle}"/>
                         <DataGridComboBoxColumn Header="数据类型" SelectedValueBinding="{Binding DataType, UpdateSourceTrigger=PropertyChanged}"
-                            Width="80" x:Name="TypeCol"/>
+                            Width="90" x:Name="TypeCol"
+                            ElementStyle="{StaticResource CellComboTextStyle}" EditingElementStyle="{StaticResource CellComboEditStyle}"/>
                         <DataGridComboBoxColumn Header="扫描类" SelectedValueBinding="{Binding Scan, UpdateSourceTrigger=PropertyChanged}"
-                            Width="80" x:Name="ScanCol"/>
+                            Width="90" x:Name="ScanCol"
+                            ElementStyle="{StaticResource CellComboTextStyle}" EditingElementStyle="{StaticResource CellComboEditStyle}"/>
                         <DataGridComboBoxColumn Header="访问" SelectedValueBinding="{Binding Access, UpdateSourceTrigger=PropertyChanged}"
-                            Width="70" x:Name="AccessCol"/>
-                        <DataGridTextColumn Header="Scale" Binding="{Binding Scale, UpdateSourceTrigger=LostFocus}" Width="60"/>
-                        <DataGridTextColumn Header="Offset" Binding="{Binding Offset, UpdateSourceTrigger=LostFocus}" Width="60"/>
-                        <DataGridTextColumn Header="单位" Binding="{Binding Unit, UpdateSourceTrigger=LostFocus}" Width="60"/>
-                        <DataGridTextColumn Header="备注" Binding="{Binding Comment, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                            Width="90" x:Name="AccessCol"
+                            ElementStyle="{StaticResource CellComboTextStyle}" EditingElementStyle="{StaticResource CellComboEditStyle}"/>
+                        <DataGridTextColumn Header="Scale" Binding="{Binding Scale, UpdateSourceTrigger=LostFocus}" Width="60"
+                                            ElementStyle="{StaticResource CellTextStyle}" EditingElementStyle="{StaticResource CellEditStyle}"/>
+                        <DataGridTextColumn Header="Offset" Binding="{Binding Offset, UpdateSourceTrigger=LostFocus}" Width="60"
+                                            ElementStyle="{StaticResource CellTextStyle}" EditingElementStyle="{StaticResource CellEditStyle}"/>
+                        <DataGridTextColumn Header="单位" Binding="{Binding Unit, UpdateSourceTrigger=LostFocus}" Width="60"
+                                            ElementStyle="{StaticResource CellTextStyle}" EditingElementStyle="{StaticResource CellEditStyle}"/>
+                        <DataGridTextColumn Header="备注" Binding="{Binding Comment, UpdateSourceTrigger=LostFocus}" Width="*" MinWidth="160"
+                                            ElementStyle="{StaticResource CellTextStyle}" EditingElementStyle="{StaticResource CellEditStyle}"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </Grid>

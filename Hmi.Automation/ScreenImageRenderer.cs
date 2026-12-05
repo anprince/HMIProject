@@ -29,7 +29,8 @@ public static class ScreenImageRenderer
     /// <exception cref="ArgumentException">输出路径为空。</exception>
     /// <exception cref="InvalidOperationException">渲染过程失败（异常已包装，Message 含原始原因）。</exception>
     public static RenderResultDto RenderToPng(Screen screen, string outputPath, double scale = 1.0,
-        Func<string, string>? resolveText = null, Screen? bottomScreen = null, Screen? topScreen = null)
+        Func<string, string>? resolveText = null, Screen? bottomScreen = null, Screen? topScreen = null,
+        Screen? middleScreen = null)
     {
         if (scale <= 0) throw new ArgumentOutOfRangeException(nameof(scale), scale, "缩放倍数必须为正数");
         if (string.IsNullOrWhiteSpace(outputPath)) throw new ArgumentException("输出路径为空", nameof(outputPath));
@@ -46,7 +47,7 @@ public static class ScreenImageRenderer
         using var done = new ManualResetEventSlim(false);
         var thread = new Thread(() =>
         {
-            try { result = RenderCore(screen, fullPath, scale, resolveText, bottomScreen, topScreen); }
+            try { result = RenderCore(screen, fullPath, scale, resolveText, bottomScreen, topScreen, middleScreen); }
             catch (Exception ex) { failure = ex; }
             finally { done.Set(); }
         })
@@ -83,17 +84,18 @@ public static class ScreenImageRenderer
     }
 
     private static RenderResultDto RenderCore(Screen screen, string fullPath, double scale,
-        Func<string, string>? resolveText, Screen? bottomScreen = null, Screen? topScreen = null)
+        Func<string, string>? resolveText, Screen? bottomScreen = null, Screen? topScreen = null,
+        Screen? middleScreen = null)
     {
         // 解析器必须透传进来：这里原先是硬编码的恒等函数，于是 @lang:key 被原样画进了预览图
         var renderer = new ScreenRenderer(WidgetRegistry.CreateDefault(), resolveText ?? (s => s));
 
         // 分层画面：与运行端 / Studio 设计画布走同一个 RenderLayered，
-        // 否则"出图看不出底部导航条"——agent 按图核对会得出错误结论。
-        // 设计模式下底层/上层由渲染器统一降透明（ScreenRenderer.DesignDimmedOpacity），三处视觉一致。
-        var element = bottomScreen == null && topScreen == null
+        // 否则"出图看不出导航条"——agent 按图核对会得出错误结论。
+        // 设计模式下底层/中层/顶层由渲染器统一降透明（ScreenRenderer.DesignDimmedOpacity），三处视觉一致。
+        var element = bottomScreen == null && topScreen == null && middleScreen == null
             ? renderer.Render(screen, designMode: true)
-            : renderer.RenderLayered(bottomScreen, screen, topScreen, designMode: true);
+            : renderer.RenderLayered(bottomScreen, middleScreen, screen, topScreen, designMode: true);
 
         // 导航条的"当前页高亮"：本次出图渲染的是哪张画面就标哪一项，与设计画布/运行端同语义。
         // 缺这一步时出图里的导航条三个入口长得一模一样，看图核对会误判高亮没实现。

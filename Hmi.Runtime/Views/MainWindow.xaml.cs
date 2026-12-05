@@ -43,9 +43,10 @@ public partial class MainWindow : Window, IDisposable
     private readonly ScriptScheduler _scriptScheduler;
     private readonly EventLogBuffer _eventBuffer = new();
 
-    // ─── 三层画面引用 ───
+    // ─── 分层画面引用（底层 / 中层 / 顶层）───
     private Screen _currentMainScreen;
     private Screen? _currentBottomScreen;
+    private Screen? _currentMiddleScreen;
     private Screen? _currentTopScreen;
     private Project? _project;
     private string? _projectDirectory;
@@ -156,6 +157,25 @@ public partial class MainWindow : Window, IDisposable
             SetupUITimer();
             RefreshScreen();
         }
+        catch (ProjectFormatException formatEx)
+        {
+            // 工程结构与当前程序不兼容：这不是"读文件出错"，而是"版本不对"。
+            // 现场必须拿到可操作的诊断（哪一屏、哪个控件、哪个字段），并把报告落盘以便回传。
+            var reportPath = WriteProjectFormatReport(formatEx.Report);
+            Logger.Error(formatEx, "工程格式与当前程序不兼容，已回退 Demo 模式");
+
+            progress?.Report("工程格式不兼容，已回退 Demo 模式");
+            MessageBox.Show(
+                "工程与当前版本不兼容，已回退 Demo 模式。\n\n" +
+                formatEx.Report.ToSummaryText(maxIssues: 6) + "\n\n" +
+                (reportPath != null ? $"完整诊断已保存：\n{reportPath}\n\n" : "") +
+                "请用 Hmi.ProjectDoctor 升级该工程后再试。",
+                "HMI Runtime - 工程格式不兼容",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+
+            FallbackToDemo();
+        }
         catch (Exception ex)
         {
             // 加载失败 → 完整回退到 Demo 模式
@@ -167,11 +187,38 @@ public partial class MainWindow : Window, IDisposable
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
 
-            BuildDemoScreen();
-            StartEngine();
-            _perf.SetTotalTags(_engine.TagCount);
-            SetupUITimer();
-            RefreshScreen();
+            FallbackToDemo();
+        }
+    }
+
+    /// <summary>加载/格式失败后的统一回退：进入 Demo 模式，保证窗口始终可交互。</summary>
+    private void FallbackToDemo()
+    {
+        BuildDemoScreen();
+        StartEngine();
+        _perf.SetTotalTags(_engine.TagCount);
+        SetupUITimer();
+        RefreshScreen();
+    }
+
+    /// <summary>
+    /// 把脱敏后的格式诊断写到 Logs 目录，便于现场把文件发回来定位。
+    /// 返回实际写出的路径；写失败时返回 null（不影响回退流程）。
+    /// </summary>
+    private static string? WriteProjectFormatReport(ProjectFormatReport report)
+    {
+        try
+        {
+            var directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+            Directory.CreateDirectory(directory);
+            var file = Path.Combine(directory, $"project-format-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            File.WriteAllText(file, report.Redacted().ToJson(), new System.Text.UTF8Encoding(false));
+            return file;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn(ex, "写入工程格式诊断报告失败");
+            return null;
         }
     }
 
@@ -497,6 +544,7 @@ public partial class MainWindow : Window, IDisposable
     {
         _currentMainScreen.BackgroundColor = new ColorArgb(255, 26, 26, 46);
         _currentBottomScreen = null;
+        _currentMiddleScreen = null;
         _currentTopScreen = null;
 
         TitleText.Text = "HMI Runtime - Demo";

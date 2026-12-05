@@ -35,7 +35,7 @@ MCP 客户端配置（stdio）：
 | 工具 | 用途 |
 |---|---|
 | `project_info` / `list_screens` / `get_screen` | 工程概览与画面详情 |
-| `list_tags` / `list_devices` / `list_alarms` | 变量表 / 设备 / 报警定义 |
+| `list_tags` / `list_devices` / `list_alarms` | 变量表 / 设备（含汇川显式协议与系列）/ 报警定义 |
 | `check_project` | 静态检查（变量引用、启动画面、跳转目标、资源、越界） |
 | `analyze_layout` | 布局分析（越界/零尺寸/负坐标/同层重叠） |
 | `render_screen` | 画面渲染成 PNG |
@@ -116,11 +116,22 @@ MCP 客户端配置（stdio）：
 
 ### 工具
 
-Studio（27 个）：
+Studio（30 个）：
 - 读：`studio_status` / `list_widget_types` / `get_project_info` / `list_screens` / `get_screen` / `list_tags` / `list_devices` / `list_alarms` / `check_project` / `analyze_layout` / `render_screen`
-- 写：`add_widget` / `update_widget` / `delete_widget` / `move_widget` / `select_widget` / `undo` / `redo` / `save_project`
-- 画面：`open_screen`（切换当前编辑画面，之后的写操作都作用于它）/ `add_screen`（新建画面）/ `update_screen`（改画面属性：名称 / 分辨率 / 底层引用 / 上层引用 / 遮罩 / 最低安全级别，可撤销）
+- 写：`new_project` / `open_project` / `generate_project_from_config` / `add_widget` / `update_widget` / `delete_widget` / `move_widget` / `select_widget` / `undo` / `redo` / `save_project`
+- 画面：`open_screen`（切换当前编辑画面，之后的写操作都作用于它）/ `add_screen`（新建画面）/ `update_screen`（改画面属性：名称 / 分辨率 / 底层 / 中层 / 顶层引用 / 遮罩 / 最低安全级别，可撤销）
 - 用户：`list_users` / `add_user` / `update_user` / `delete_user`（与 Studio「用户管理」对话框同一套校验：用户名唯一 + 至少一个启用管理员）
+- 探针：`automation_probe`
+
+`generate_project_from_config(configPath, outputPath?, openAfterGenerate=true, overwrite=false, profile?)`：
+- 调用共享 `Hmi.ProjectGeneration` 库，从 PLC 变量表 + 配置批量生成完整 `.hproj`；
+- `configPath` 要求绝对路径；`outputPath` 为空时按配置 `output.projectPath` 目录 + 工程名推导；
+- 目标已存在时默认拒绝，必须显式 `overwrite=true`；
+- 当前工程有未保存改动时，`openAfterGenerate=true` 会拒绝；生成后打开失败会返回可读错误；
+- 返回画面数、变量数、报警数、缺失绑定数量，不返回完整工程。
+
+`open_project(path)`：无对话框打开已有 `.hproj` 或开发目录；当前工程脏时拒绝。
+用户手改保存后，继续用 `get_screen` / `update_widget` / `save_project` 修改当前工程，不要重跑生成器。
 
 Runtime（21 个）：
 - 读：`runtime_status` / `dump_tag_quality` / `read_tag` / `dump_trend` / `dump_history` / `list_screens` / `navigate` / `list_active_alarms` / `screenshot` / `script_status`
@@ -128,7 +139,14 @@ Runtime（21 个）：
 - 用户与会话：`list_users` / `current_user` / `check_permission`（读）；`login` / `logout` / `change_password`（需 WriteRuntime——登录改的是操作员会话，不碰变量，但通道上仍按写权限闸门管理；**只读部署下无法远程登录**，被画面安全级别拦住的 navigate 会提示这一点）
 - 探针：`automation_probe`
 
-> 两端各含 1 个 `automation_probe` 探针（Studio 27、Runtime 21 的计数都含它）。
+> 两端各含 1 个 `automation_probe` 探针（Studio 30、Runtime 21 的计数都含它）。
+>
+> `new_project(name, width?, height?, path?)`：无人值守地新建工程（不弹任何对话框），默认 1024×768，
+> 自动带 Screen1、默认报警组与 admin / eng / operator 三个默认账号。
+> **统一保存为 `.hproj` 单文件，不再产生开发模式 `project.json` 目录**；返回值带 `path`。
+> `path` 可传完整 `.hproj` 路径或保存目录；省略时默认与当前工程同目录，没有当前工程则保存到
+> `文档\HMIProjects\<名称>.hproj`。当前工程有未保存改动时结构化拒绝，需先 `save_project`
+> 或在 Studio 中保存；分辨率范围 320~4096 × 240~2160。
 
 趋势曲线为空的排查顺序：`dump_trend(tag)` 看 `tracked`（false → 该变量没有被任何趋势控件的「变量列表」引用，缓冲不会采）
 → 看 `sampleCount`（0 → 变量没在被轮询，检查变量名拼写与设备连接）→ 看 `last`（有样本但界面无曲线 → 检查控件的时间窗口与 Y 轴上下限）。
@@ -151,7 +169,7 @@ Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 - **文本类控件自动撑开**：调用方未显式给 `Width`/`Height` 时，实现 `IHasMeasurableText` 的控件（如 `TextLabel`）会按文本量算尺寸并撑开——**只增不减**，不覆盖有意设置的尺寸；`add_widget` 返回值里带 `autoFitWidth`/`autoFitHeight`。
 - **撤销后清理选中**：撤销/重做把控件从画面上移除时，会剔除已失效的选中项，避免属性面板显示幽灵控件、后续按该 Id 的操作命中无效对象。
 - **可预期的失败不抛异常**：画面键写错、控件类型写错、工程路径不存在、权限不足这类输入问题返回 `{ "ok": false, "error": "..." }`（错误文本里带可用画面清单／可用类型名／权限开启指引），而不是抛异常——MCP 宿主会把异常文本替换成 `An error occurred invoking ...` 这类通用文案，agent 就看不到它必须据以自我纠正的信息了（实测得出）。**读工具同样适用**（`get_screen` / `analyze_layout` / `render_screen` 传错画面键同契约，由 `ProjectProjection.TryResolveScreen` 支撑）。
-- **`update_screen` 先全量校验再落值**：一个字段非法（如宽度 ≤ 0、重名、悬空引用）时**整次调用一个字段都不改**，避免留下半改状态；分层引用可传 `"none"` 清除该层；引用成环、缩小画面导致控件越界属于**警告**（`ok: true` + `warnings`），与 `check_project` 的 Error/Warning 分级一致。
+- **`update_screen` 先全量校验再落值**：一个字段非法（如宽度 ≤ 0、重名、悬空引用）时**整次调用一个字段都不改**，避免留下半改状态；分层引用字段 `bottomScreen` / `middleScreen` / `topScreen` 可传 `"none"` 清除对应层；引用成环、缩小画面导致控件越界属于**警告**（`ok: true` + `warnings`），与 `check_project` 的 Error/Warning 分级一致。
 - **`update_user` 校验失败整体回滚**：快照旧值→落值→校验，失败即还原——不会出现「拒绝了的改动留在内存里、随后跟着别的保存落盘」。
 
 配套 skill：`.codebuddy/skills/hmi-studio-automation/`。

@@ -354,7 +354,11 @@ public class AlarmTests
 
         // 模拟 PollEngine 发布的 BatchUpdate：TagId = 虚拟 Tag 的 FullName = "device|address"（DirectDeviceId=PLC1）
         await channel.Writer.WriteAsync(new BatchUpdate("PLC1|D200", DataType.Int16, 60.0, 60.0, Quality.Good, DateTime.UtcNow));
-        await Task.Delay(100);
+
+        // 轮询等待评估器消费（固定 Task.Delay 在高负载机器上会偶发失败）
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !evaluator.GetActiveAlarms().Any(a => a.AlarmId == "DA1"))
+            await Task.Delay(10);
 
         var active = evaluator.GetActiveAlarms().ToList();
         Assert.Contains(active, a => a.AlarmId == "DA1");

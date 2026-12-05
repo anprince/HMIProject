@@ -8,6 +8,7 @@ namespace Hmi.Core;
 /// 判定依据全部来自 ShLIb 内的 HSL 源码（各 PLC 网类的 <c>ByteTransform</c> 设置）：
 /// <list type="bullet">
 /// <item><c>XinJEInternalNet</c> / <c>InovanceTcpNet</c> / <c>ModbusTcpNet</c> → <c>DataFormat.CDAB</c></item>
+/// <item><c>InovanceEasyNet</c>（Easy 原生协议 12939）→ 小端直读，按 <c>DCBA</c> 处理（待真机复核）</item>
 /// <item><c>MelsecA1ENet</c> / <c>MelsecMcNet</c> / <c>PanasonicMewtocolOverTcp</c> → <c>RegularByteTransform()</c>，默认 <c>DCBA</c></item>
 /// <item><c>SiemensS7Net</c> → <c>ReverseBytesTransform()</c>，即 <c>DataFormat.ABCD</c></item>
 /// </list>

@@ -128,27 +128,8 @@ public class M3_LocalizationTests
     // ─── Project.Languages 集成 ───
 
     [Fact]
-    public void Project_DefaultLanguage_Property()
+    public void Project_DefaultLanguage_DefaultsToChinese()
     {
-        var project = new Project { Name = "Test" };
-        Assert.Equal("zh", project.DefaultLanguage);
-
-        project.DefaultLanguage = "en";
-        Assert.Equal("en", project.DefaultLanguage);
-    }
-
-    [Fact]
-    public void Project_Languages_Dictionary()
-    {
-        var project = new Project { Name = "Test" };
-        project.Languages = new Dictionary<string, string>
-        {
-            ["zh"] = "{\"key\":\"值\"}",
-            ["en"] = "{\"key\":\"Value\"}"
-        };
-
-        Assert.Equal(2, project.Languages.Count);
-        Assert.True(project.Languages.ContainsKey("zh"));
-        Assert.True(project.Languages.ContainsKey("en"));
+        Assert.Equal("zh", new Project { Name = "Test" }.DefaultLanguage);
     }
 }

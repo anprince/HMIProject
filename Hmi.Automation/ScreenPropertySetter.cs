@@ -21,7 +21,10 @@ public sealed record ScreenUpdate
     /// <summary>底层画面（画面 Id / 名称 / 编号；哨兵值 = 清除该层）</summary>
     public string? BottomScreenId { get; init; }
 
-    /// <summary>上层画面（画面 Id / 名称 / 编号；哨兵值 = 清除该层）</summary>
+    /// <summary>中层画面（画面 Id / 名称 / 编号；哨兵值 = 清除该层）</summary>
+    public string? MiddleScreenId { get; init; }
+
+    /// <summary>顶层画面（画面 Id / 名称 / 编号；哨兵值 = 清除该层）</summary>
     public string? TopScreenId { get; init; }
 
     public bool? ShowOverlay { get; init; }
@@ -58,6 +61,7 @@ public static class ScreenPropertySetter
         nameof(Screen.Width),
         nameof(Screen.Height),
         nameof(Screen.BottomScreenId),
+        nameof(Screen.MiddleScreenId),
         nameof(Screen.TopScreenId),
         nameof(Screen.ShowOverlay),
         nameof(Screen.OverlayColor),
@@ -140,9 +144,14 @@ public static class ScreenPropertySetter
             !TryResolveRef(project, screen, update.BottomScreenId, "底层", out bottomId, out error))
             return false;
 
+        string? middleId = screen.MiddleScreenId;
+        if (update.MiddleScreenId != null &&
+            !TryResolveRef(project, screen, update.MiddleScreenId, "中层", out middleId, out error))
+            return false;
+
         string? topId = screen.TopScreenId;
         if (update.TopScreenId != null &&
-            !TryResolveRef(project, screen, update.TopScreenId, "上层", out topId, out error))
+            !TryResolveRef(project, screen, update.TopScreenId, "顶层", out topId, out error))
             return false;
 
         var showOverlay = update.ShowOverlay ?? screen.ShowOverlay;
@@ -186,6 +195,7 @@ public static class ScreenPropertySetter
         screen.Width = width;
         screen.Height = height;
         screen.BottomScreenId = bottomId;
+        screen.MiddleScreenId = middleId;
         screen.TopScreenId = topId;
         screen.ShowOverlay = showOverlay;
         screen.OverlayColor = overlayColor;

@@ -18,7 +18,13 @@ public partial class BindingPanelViewModel : ObservableObject
     [ObservableProperty] private string _selectedBindingMode = "Read";
     [ObservableProperty] private string _statusText = "";
 
-    public ObservableCollection<TagItem> TagItems { get; } = new();
+    /// <summary>
+    /// 变量下拉候选。整体替换而不是逐条 Add：这里的 ItemsSource 绑着可见的 ComboBox，
+    /// 上万变量逐个 Add 会让界面刷新上万次（实测 1.7 万变量时打开工程直接卡死），
+    /// 一次性换集合只触发一次。
+    /// </summary>
+    [ObservableProperty] private ObservableCollection<TagItem> _tagItems = new();
+
     public ObservableCollection<PropertyDef> BindableProperties { get; } = new();
     public ObservableCollection<string> BindingModes { get; } = new() { "Read", "ReadWrite" };
     public ObservableCollection<TagBinding> Bindings { get; } = new();
@@ -47,13 +53,17 @@ public partial class BindingPanelViewModel : ObservableObject
     /// <summary>加载变量列表（按分组生成 TagItem，显示"分组.变量名"）</summary>
     public void LoadTags(IEnumerable<TagGroup> groups)
     {
-        TagItems.Clear();
-        if (groups == null) return;
-        foreach (var g in groups)
+        if (groups == null)
         {
-            foreach (var item in TagItem.FromGroup(g))
-                TagItems.Add(item);
+            TagItems = new ObservableCollection<TagItem>();
+            return;
         }
+
+        var items = new List<TagItem>();
+        foreach (var g in groups)
+            items.AddRange(TagItem.FromGroup(g));
+
+        TagItems = new ObservableCollection<TagItem>(items);
     }
 
     /// <summary>应用绑定——将选中的变量绑定到选中控件的指定属性</summary>

@@ -49,8 +49,8 @@ public static class CylinderRenderer
     /// <summary>动作中/信号异常提示文字</summary>
     public const string MoveTextTag = "CylMoveText";
 
-    /// <summary>活塞宽度（与行程计算的几何口径一致）</summary>
-    private const double PistonWidth = 24;
+    /// <summary>活塞宽度（与行程计算的几何口径一致）；internal 以便测试按同一常量断言行程</summary>
+    internal const double PistonWidth = 24;
 
     // ─── 固定配色（异常红/按钮禁用态与五金件描边，不走控件属性，保持示例精简）───
 

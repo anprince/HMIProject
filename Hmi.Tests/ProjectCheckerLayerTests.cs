@@ -68,6 +68,35 @@ public class ProjectCheckerLayerTests
     }
 
     [Fact]
+    public void Check_MiddleSelfReference_IsErrorWithMiddleSource()
+    {
+        var (project, main, _) = Build();
+        main.MiddleScreenId = "main";
+
+        var report = ProjectChecker.Check(project);
+
+        var item = report.Items.SingleOrDefault(i => i.Source == "ScreenLayer:Middle");
+        Assert.NotNull(item);
+        Assert.Equal(CheckItem.Severity.Error, item!.Level);
+        Assert.Contains("中层", item.Message);
+    }
+
+    [Fact]
+    public void Check_MiddleCycle_IsWarning()
+    {
+        var (project, main, nav) = Build();
+        main.MiddleScreenId = "nav";
+        nav.MiddleScreenId = "main";
+
+        var report = ProjectChecker.Check(project);
+
+        var item = report.Items.FirstOrDefault(i => i.Level == CheckItem.Severity.Warning
+                                                   && i.Source == "ScreenLayer:Middle");
+        Assert.NotNull(item);
+        Assert.Contains("循环", item!.Message);
+    }
+
+    [Fact]
     public void Check_HealthyLayering_ReportsNoLayerItems()
     {
         var (project, main, nav) = Build();

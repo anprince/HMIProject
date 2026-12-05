@@ -398,12 +398,13 @@ public sealed class ScreenRenderer : IScreenRenderer
         return canvas;
     }
 
-    /// <summary>分层渲染三层画面（底层 + 中层 + 可选遮罩 + 上层）</summary>
+    /// <summary>分层渲染（底层 → 主背景 → 中层 → 主控件 → 可选遮罩 → 顶层）</summary>
     /// <remarks>
     /// 每层拆分为两个元素：背景 Rectangle（IsHitTestVisible=false，纯视觉）和控件 Canvas（Background=null，穿透空区域）。
-    /// 这样 WPF 自然按层级命中测试：上层控件 → 中层控件 → 底层控件，空区域穿透到下层。
+    /// 主画面必须拆开渲染：Middle 要落在主背景之上、主控件之下，不能把 Middle 当成第二张底层。
     /// </remarks>
-    public FrameworkElement RenderLayered(Screen? bottom, Screen main, Screen? top, bool designMode = false)
+    public FrameworkElement RenderLayered(Screen? bottom, Screen? middle, Screen main, Screen? top,
+        bool designMode = false)
     {
         var rootGrid = new Grid
         {
@@ -411,14 +412,23 @@ public sealed class ScreenRenderer : IScreenRenderer
             Height = main.Height
         };
 
-        // 1) 底层（最下，控件可交互）
+        // 1) 底层（最下）
         if (bottom != null)
             rootGrid.Children.Add(RenderLayer(bottom, designMode, isLockedLayer: true));
 
-        // 2) 中层（主画面）
-        rootGrid.Children.Add(RenderLayer(main, designMode));
+        // 2) 主画面背景（必须独立出来，Middle 在其上）
+        var mainBackground = RenderBackground(main);
+        if (mainBackground != null)
+            rootGrid.Children.Add(mainBackground);
 
-        // 3) 可选遮罩（在上层画面下方）
+        // 3) 中层（主背景之上、主控件之下）
+        if (middle != null)
+            rootGrid.Children.Add(RenderLayer(middle, designMode, isLockedLayer: true));
+
+        // 4) 主画面控件
+        rootGrid.Children.Add(RenderWidgets(main, designMode));
+
+        // 5) 可选遮罩（在主控件与顶层之间）
         if (top != null && top.ShowOverlay)
         {
             var overlay = new Rectangle
@@ -429,7 +439,7 @@ public sealed class ScreenRenderer : IScreenRenderer
             rootGrid.Children.Add(overlay);
         }
 
-        // 4) 上层（最上）
+        // 6) 顶层（最上）
         if (top != null)
             rootGrid.Children.Add(RenderLayer(top, designMode, isLockedLayer: true));
 
@@ -437,32 +447,42 @@ public sealed class ScreenRenderer : IScreenRenderer
     }
 
     /// <summary>
-    /// 设计模式下非中层画面（底层/上层）的不透明度——这两层在设计器里是"锁定层"，
+    /// 设计模式下非主画面层（底层/中层/顶层）的不透明度——这些层在设计器里是"锁定层"，
     /// 用半透明区别于当前编辑画面。Studio 设计画布沿用同一数值，保证设计预览与离线出图一致。
     /// </summary>
     public const double DesignDimmedOpacity = 0.4;
 
-    /// <summary>
-    /// 渲染单层画面：背景 Rectangle + 控件 Canvas，空区域自然穿透到下层。
-    /// </summary>
-    /// <param name="isLockedLayer">是否非当前编辑层（底层/上层）：设计模式下整体降透明以示"锁定"</param>
+    /// <summary>渲染单层画面：背景 Rectangle + 控件 Canvas，空区域自然穿透到下层。</summary>
+    /// <param name="isLockedLayer">是否非当前编辑层（底层/中层/顶层）：设计模式下整体降透明以示"锁定"</param>
     private Grid RenderLayer(Screen screen, bool designMode, bool isLockedLayer = false)
     {
         var grid = new Grid();
         if (designMode && isLockedLayer)
             grid.Opacity = DesignDimmedOpacity;
 
-        // 背景色作为纯视觉矩形（不参与命中测试，避免阻挡下层控件）
-        if (screen.BackgroundColor.HasValue)
-        {
-            grid.Children.Add(new Rectangle
-            {
-                Fill = new SolidColorBrush(ToMediaColor(screen.BackgroundColor.Value)),
-                IsHitTestVisible = false
-            });
-        }
+        var background = RenderBackground(screen);
+        if (background != null)
+            grid.Children.Add(background);
 
-        // 控件画布：Background=null → 空区域穿透
+        grid.Children.Add(RenderWidgets(screen, designMode));
+        return grid;
+    }
+
+    /// <summary>背景色作为纯视觉矩形（不参与命中测试，避免阻挡下层控件）。</summary>
+    private Rectangle? RenderBackground(Screen screen)
+    {
+        if (!screen.BackgroundColor.HasValue) return null;
+
+        return new Rectangle
+        {
+            Fill = new SolidColorBrush(ToMediaColor(screen.BackgroundColor.Value)),
+            IsHitTestVisible = false
+        };
+    }
+
+    /// <summary>控件画布：Background=null → 空区域穿透。</summary>
+    private Canvas RenderWidgets(Screen screen, bool designMode)
+    {
         var canvas = new Canvas { Width = screen.Width, Height = screen.Height };
         foreach (var widget in screen.Widgets)
         {
@@ -470,9 +490,7 @@ public sealed class ScreenRenderer : IScreenRenderer
             if (widget == null) continue;
             canvas.Children.Add(Render(widget, designMode));
         }
-
-        grid.Children.Add(canvas);
-        return grid;
+        return canvas;
     }
 
     /// <summary>
@@ -774,7 +792,15 @@ public sealed class ScreenRenderer : IScreenRenderer
         borderFactory.SetBinding(Border.BorderThicknessProperty,
             new System.Windows.Data.Binding("BorderThickness") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
         borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(w.BorderRadius));
-        borderFactory.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+
+        // 按钮文字居中：ContentPresenter 不显式对齐时按 Control 默认语义贴左上角（WPF 的
+        // HorizontalContentAlignment/VerticalContentAlignment 默认 Left/Top），表现为文字缩在角上。
+        // 模板里直接写死居中，设计态与运行态走同一模板，所见即所得；4/2 内边距避免文字压到边框和圆角。
+        var contentFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+        contentFactory.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        contentFactory.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        contentFactory.SetValue(FrameworkElement.MarginProperty, new Thickness(4, 2, 4, 2));
+        borderFactory.AppendChild(contentFactory);
 
         var template = new ControlTemplate(typeof(System.Windows.Controls.Button)) { VisualTree = borderFactory };
 
@@ -798,6 +824,9 @@ public sealed class ScreenRenderer : IScreenRenderer
             BorderBrush = w.BorderBrush.HasValue ? new SolidColorBrush(ToMediaColor(w.BorderBrush.Value)) : null,
             BorderThickness = new Thickness(w.BorderThickness),
             Template = template,
+            // 内容对齐显式居中：Content 换成 FrameworkElement（如运行端塞 TextBlock）时也保持居中
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Focusable = false,
             IsTabStop = false,
         }, designMode);

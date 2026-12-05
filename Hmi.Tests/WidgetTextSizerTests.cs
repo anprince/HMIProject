@@ -69,11 +69,12 @@ public class WidgetTextSizerTests
     }
 
     [Fact]
-    public void MeasureRequired_CjkTitle_MatchesRenderedInkWidth()
+    public void MeasureRequired_CjkTitle_CoversRenderedInkWidth()
     {
         // 真机验收发现：autoFit 量出的宽度画到图上会截字（"…/ 多柱柱状图"被裁成"…/ 多柱柱"），
-        // 测量值比渲染墨迹窄约 15%~20%。此用例用离线出图量真实墨迹，钉住测量口径，
-        // 防止再回退到"量出来不够宽"的状态。
+        // 测量值比渲染墨迹窄约 15%~20%。此用例用离线出图量真实墨迹，钉住"测量值覆盖墨迹"这条口径。
+        // 判据只做单向（测量 ≥ 墨迹），因为墨迹右缘受抗锯齿/末字形留白影响，不会比推进宽度更大；
+        // 反方向（量得过多）不会导致截字，不在这里约束。
         RunInSta(() =>
         {
             const string title = "趋势与图表 — 实时曲线 / 示波器 / 仪表盘 / 液位 / 环形进度 / 多柱柱状图";
@@ -85,38 +86,55 @@ public class WidgetTextSizerTests
             Assert.NotNull(measured);
 
             var screen = new Screen { Name = "S", Width = 1400, Height = 80, BackgroundColor = ColorArgb.Black };
-            label.X = 24; label.Y = 10; label.Width = 1300; label.Height = 40;
+            const double labelX = 24, labelWidth = 1300;
+            label.X = labelX; label.Y = 10; label.Width = labelWidth; label.Height = 40;
             screen.Widgets.Add(label);
 
             var outPath = Path.Combine(Path.GetTempPath(), $"hmi_sizer_{Guid.NewGuid():N}.png");
             try
             {
-                ScreenImageRenderer.RenderToPng(screen, outPath);
-                var inkRight = GetTextInkRightEdge(outPath, textBlue: (45, 130, 210));
-                // 墨迹右缘相对文本起点的宽度（标签画在 x=24，文本框内左对齐）
-                var inkWidth = inkRight - 24;
+                // 2 倍出图：字形边缘的量化误差从 1 DIP 降到 0.5 DIP，跨 DPI/渲染模式更稳
+                const double scale = 2;
+                ScreenImageRenderer.RenderToPng(screen, outPath, scale);
 
-                Assert.True(inkWidth > 0, "渲染图上没有找到标题墨迹");
+                var inkRightPx = GetInkRightEdgePx(outPath);
+                Assert.True(inkRightPx > 0, "渲染图上没有找到标题墨迹");
+
+                // 像素 px 覆盖 [px, px+1)：取 px+1 才是"墨迹最远到达的坐标"（偏保守）
+                var inkWidth = (inkRightPx + 1) / scale - labelX;
+
+                // 墨迹必须落在标签宽度内，否则说明文字被裁了、这条用例就失去意义
+                Assert.True(inkWidth < labelWidth,
+                    $"墨迹宽 {inkWidth:F1} 已达标签宽 {labelWidth}——文字被裁剪，本用例无法判断测量口径");
+
+                // 墨迹天然比排版推进宽度窄一点点（末字形右侧留白 + 抗锯齿），给 2px 余量；
+                // 历史缺陷是量出来窄 15%~20%（≈100px），这个余量远拦不住它。
+                const double tolerance = 2.0;
                 Assert.True(
-                    measured!.Value.Width >= inkWidth,
-                    $"测量宽度 {measured.Value.Width:F0} 小于渲染墨迹宽度 {inkWidth}px —— autoFit 会截字");
+                    measured!.Value.Width + tolerance >= inkWidth,
+                    $"测量宽度 {measured.Value.Width:F1} 比渲染墨迹宽度 {inkWidth:F1}px 窄超过 {tolerance}px —— autoFit 会截字");
             }
             finally { if (File.Exists(outPath)) File.Delete(outPath); }
         });
     }
 
-    /// <summary>扫 PNG：找到最右侧「接近文本蓝」的像素 X（黑底 + 蓝字，逐通道容差 60）。</summary>
-    private static int GetTextInkRightEdge(string pngPath, (int R, int G, int B) textBlue)
+    /// <summary>
+    /// 扫 PNG 取「墨迹最右像素列」。黑底 + 彩字：任一通道明显高于黑（&gt;24）即算墨迹，
+    /// 因此抗锯齿边缘像素也算进去（比"只认接近纯色的像素"更靠外、更保守），不受具体文字颜色影响。
+    /// </summary>
+    private static int GetInkRightEdgePx(string pngPath)
     {
         using var fs = File.OpenRead(pngPath);
         using var bitmap = new Bitmap(Image.FromStream(fs));
-        var right = 0;
+        var right = -1;
         for (var y = 0; y < bitmap.Height; y++)
-        for (var x = 0; x < bitmap.Width; x++)
         {
-            var p = bitmap.GetPixel(x, y);
-            if (Math.Abs(p.R - textBlue.R) <= 60 && Math.Abs(p.G - textBlue.G) <= 60 && Math.Abs(p.B - textBlue.B) <= 60)
-                right = Math.Max(right, x);
+            // 自右向左扫，命中即止：省掉大部分空白列为零的遍历
+            for (var x = bitmap.Width - 1; x > right; x--)
+            {
+                var p = bitmap.GetPixel(x, y);
+                if (p.R > 24 || p.G > 24 || p.B > 24) { right = x; break; }
+            }
         }
         return right;
     }

@@ -98,7 +98,7 @@ Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
 
 `Id / Name / ScreenNumber / Width / Height / BackgroundColor / Widgets / MinSecurityLevel / Transition / TransitionMs`。
 
-**分层窗口引用**（所有窗口平等，靠引用决定运行时层级）：`BottomScreenId`、`TopScreenId`、`ShowOverlay`、`OverlayColor`。引用**只认画面自身**（无工程级默认兜底，见 `ScreenLayerResolver`）。
+**分层窗口引用**（所有窗口平等，靠引用决定运行时层级）：`BottomScreenId`、`MiddleScreenId`、`TopScreenId`、`ShowOverlay`、`OverlayColor`。层序对齐 EBPro：Bottom → 主背景 → Middle → 主控件 → 遮罩 → Top。引用**只认画面自身**（无工程级默认兜底，见 `ScreenLayerResolver`）。
 
 工具方法 `Screen.GetAllReferencedTagNames(screens)`：收集全部控件引用的变量名/地址（按 `DataSource` 路由，含多值 `TagNames`、`Slices`、`Bindings`，并递归 `GroupContainer` 子控件）——按需轮询的输入。
 
@@ -129,7 +129,7 @@ Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
 | `RecipeGroup` | 配方组（仓储 `IRecipeRepository`） |
 | `User` | PBKDF2+Salt `PasswordHash`；`SecurityLevel`（0 匿名 / 1 操作员 / 5 工程师 / 10 管理员）；`Permission` 位标志：`ViewScreen/EditScreen/WriteTag/AckAlarm/ManageRecipe/SystemConfig/ExitKiosk` |
 | `ScriptDef` | 脚本定义（触发类型见 §9） |
-| `DeviceConfig` | `PlcType / Host / Port / TimeoutMs / Options / SiemensSeries`（`TimeoutMs` 同时作为连接/接收超时，也是断线发现延迟的主要项；原 `RetryCount` 已移除——从未被驱动读取） |
+| `DeviceConfig` | `PlcType / Host / Port / TimeoutMs / Options / SiemensSeries / InovanceProtocol / InovanceSeries`（`TimeoutMs` 同时作为连接/接收超时，也是断线发现延迟的主要项；原 `RetryCount` 已移除——从未被驱动读取；汇川协议显式选择，选哪个就创建哪个驱动，不静默回退） |
 | `RuntimeSettings` | Kiosk/自启/密码退出/隐藏光标/屏保/会话超时/日志与数据目录；分层窗口降级值；**`AddressMergeGap`(5)**、**`WriteSuppressWindowMs`(300)**、**`SampleRetentionDays`(30)**、`ModbusPro`、`AgentSettings` |
 | `ModbusProSettings` | 本机 Modbus 内存区：`Enabled`（仅控制是否监听端口供外部主站访问，内存区恒启用）、`Port`(502)、`Station`(1) |
 | `AgentSettings` | `Endpoint`(默认 `https://token.sensenova.cn/v1`)、`ApiKey`、`Model`(默认 `sensenova-6.7-flash-lite`)、`AvailableModels`(`sensenova-6.7-flash-lite,deepseek-v4-flash`)、`ApiPath`(`/chat/completions`)、`Temperature`(0.7)、`MaxTokens`(4096)、`MaxHistoryRounds`(10)、`UseStrictJsonMode`(false) |

@@ -10,7 +10,7 @@
 ## 特性
 
 - **离线优先**：内置 `SimDriver` 仿真驱动，无需 PLC 即可开发、演示与跑测试
-- **7 种 PLC 协议**：信捷 XD/XDH/XDE、汇川 H3U/H5U（Modbus TCP）、三菱 FX3U/FX5U、松下 MEWTOCOL、西门子 S7-1200/1500、Modbus TCP
+- **7 种 PLC 协议**：信捷 XD/XDH/XDE、汇川 H3U/H5U（Modbus TCP）与 Easy（原生协议 12939）、三菱 FX3U/FX5U、松下 MEWTOCOL、西门子 S7-1200/1500、Modbus TCP
 - **52+ 种控件**：按钮 / 指示灯 / 数值输入 / 仪表 / 趋势图 / 报表 / 视频 / 网页 等；报警条支持静态/横向滚动/多条轮播三态，
   报警列表支持列显隐与列宽、排序/类别过滤、批量确认与行点击跳转，另有历史报警表（过滤 + 分页 + CSV 导出）
 - **分层画面**：每张画面可各自引用底层与上层画面（公共导航条、报警弹窗），设计预览、离线出图与运行端同一合成口径
@@ -23,7 +23,7 @@
 
 ```bash
 dotnet build -m:1     # 必须 -m:1：并行构建会触发 WPF _wpftmp 竞态
-dotnet test           # 基线 679 tests
+dotnet test           # 全量测试
 dotnet run --project Hmi.Studio
 ```
 
@@ -37,13 +37,29 @@ Hmi.Engine     轮询引擎 / 标签缓存 / 报警 / 趋势
 Hmi.Storage    工程存取（文件夹模式 + .hproj 打包）+ SQLite 记录
 Hmi.Scripting  Roslyn C# 脚本 + AvalonEdit
 Hmi.Agent      AI 自然语言生成控件（OpenAI 兼容接口）
+Hmi.ProjectGeneration  PLC 变量表/配置 → 完整工程（CLI 与 Studio MCP 共用）
 Hmi.Studio     设计器（Prism + AvalonDock）
 Hmi.Runtime    运行端（Prism）
 Hmi.Tests      xUnit（含端到端集成用例）
+tools/Hmi.ProjectDoctor  工程格式诊断与升级工具（离线，承载全部旧格式映射知识）
 ```
 
 核心约定：**Widget 是数据，不是控件** —— 设计器与运行端共用同一套 `IScreenRenderer`，
 保证"所见即所得"，且只有一条渲染代码路径需要维护。
+
+核心约定之二：**只认当前工程格式**。加载器不做"尽量兼容"：未知控件类型、未知字段、
+缺失必填项一律拒绝打开并给出精确诊断（哪一屏、哪个控件、哪个字段）。旧格式的转换
+职责在离线工具 `Hmi.ProjectDoctor`，详见 [docs/工程格式契约与升级流程.md](docs/工程格式契约与升级流程.md)。
+
+```bash
+# 旧工程打不开时（或升级前先体检）
+dotnet run --project tools/Hmi.ProjectDoctor -- inspect "工程.hproj"
+dotnet run --project tools/Hmi.ProjectDoctor -- fix     "工程.hproj"   # 确定性修复，输出 .upgraded.hproj
+dotnet run --project tools/Hmi.ProjectDoctor -- prompt  "工程.hproj"   # 导出已脱敏的 AI 修复材料
+```
+
+Studio 打开失败时会直接弹出诊断窗口，可「复制诊断摘要 / 复制 AI 修复指令 / 导出诊断包」，
+也可「一键 AI 升级」：AI 只回传片段补丁，改动先落在临时副本并通过严格校验，通过后才写出新工程。
 
 ## 安全提示
 
@@ -55,6 +71,8 @@ Hmi.Tests      xUnit（含端到端集成用例）
   `%APPDATA%\HmiStudio\automation-settings.runtime.json` 的 `permissions` 并重启运行端。
   两个角色的连接信息与设置**分别落盘、互不覆盖**，可同时被 AI 助手连接。
   详见 [docs/AUTOMATION.md](docs/AUTOMATION.md)；离线只读通道另见 [Hmi.Mcp/README.md](Hmi.Mcp/README.md)。
+  **行为变更（2026-11）**：已废弃的共用设置文件 `%APPDATA%\HmiStudio\automation-settings.json`
+  不再被采纳，升级后各角色回到安全默认（Studio 关闭、运行端开启但只读），请在设置页重新勾选。
 - **AI Agent API Key**：保存在工程配置中，会随工程一起序列化。
   **请勿把工程文件（`*.hproj`）或工程解包目录提交到版本库。**
 - **工程文件不加密**：`.hproj` 为明文 ZIP。口令派生密钥（AES-256-GCM + PBKDF2）方案已评估，

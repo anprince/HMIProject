@@ -1,6 +1,10 @@
 #if HAS_SHLIB
 extern alias shlib;
+#endif
+
 using Hmi.Core;
+
+#if HAS_SHLIB
 using MelsecMcServer = HslCommunication.Profinet.Melsec.MelsecMcServer;
 using SiemensS7Server = HslCommunication.Profinet.Siemens.SiemensS7Server;
 using XinjieServer = shlib::HslCommunication.Profinet.XINJE.XinjieServer;

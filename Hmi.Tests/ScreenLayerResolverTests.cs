@@ -4,7 +4,7 @@ namespace Hmi.Tests;
 
 /// <summary>
 /// 分层画面引用解析的契约：**只认画面自身的显式引用**（<see cref="Screen.BottomScreenId"/> /
-/// <see cref="Screen.TopScreenId"/>），未配置即"没有这一层"——没有工程级兜底；
+/// <see cref="Screen.MiddleScreenId"/> / <see cref="Screen.TopScreenId"/>），未配置即"没有这一层"——没有工程级兜底；
 /// 以及自引用 / 悬空 / 循环三类配置错误的判定。
 /// <para>
 /// 这条逻辑原先散在四处（运行端 <c>ResolveLayers</c>、Studio 设计画布、离线出图、工程检查）且口径不一：
@@ -16,7 +16,7 @@ public class ScreenLayerResolverTests
 {
     private static Screen NewScreen(string id, string name) => new() { Id = id, Name = name };
 
-    /// <summary>工程 + 三张画面：main（中层）、nav（被引用为底层）、other。</summary>
+    /// <summary>工程 + 三张画面：main（主画面）、nav（底层）、other（中层/顶层候选）。</summary>
     private static (Project Project, Screen Main, Screen Nav, Screen Other) Build()
     {
         var project = new Project { Name = "T" };
@@ -64,6 +64,39 @@ public class ScreenLayerResolverTests
         main.TopScreenId = null;
         Assert.Null(ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Top, out _));
         Assert.Same(nav, ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Bottom, out _));
+    }
+
+    [Fact]
+    public void Resolve_MiddleIsIndependentFromBottomAndTop()
+    {
+        var (project, main, nav, other) = Build();
+        main.BottomScreenId = "nav";
+        main.MiddleScreenId = "other";
+        main.TopScreenId = "nav";
+
+        Assert.Same(nav, ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Bottom, out _));
+        Assert.Same(other, ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Middle, out _));
+        Assert.Same(nav, ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Top, out _));
+
+        main.MiddleScreenId = null;
+        Assert.Null(ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Middle, out _));
+        Assert.Same(nav, ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Bottom, out _));
+        Assert.Same(nav, ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Top, out _));
+    }
+
+    [Fact]
+    public void Resolve_MiddleSelfReference_IsReportedWithMiddleLabel()
+    {
+        var (project, main, _, _) = Build();
+        main.MiddleScreenId = "main";
+
+        var resolved = ScreenLayerResolver.Resolve(project, main, ScreenLayerKind.Middle, out var diag);
+
+        Assert.Null(resolved);
+        Assert.NotNull(diag);
+        Assert.Equal(ScreenLayerKind.Middle, diag!.Kind);
+        Assert.Equal(ScreenLayerIssue.SelfReference, diag.Issue);
+        Assert.Contains("中层", diag.Message);
     }
 
     /// <summary>自引用是配置错误：必须报诊断（否则用户以为导航条在，实际是画面自己）。</summary>
@@ -121,6 +154,23 @@ public class ScreenLayerResolverTests
         Assert.DoesNotContain(issues, i => i.ScreenId == "main");
     }
 
+    [Fact]
+    public void Inspect_DetectsMiddleProblems()
+    {
+        var (project, main, nav, _) = Build();
+        main.MiddleScreenId = "ghost";
+        nav.MiddleScreenId = "nav";
+
+        var issues = ScreenLayerResolver.Inspect(project);
+
+        Assert.Contains(issues, i => i.Kind == ScreenLayerKind.Middle
+                                     && i.Issue == ScreenLayerIssue.Dangling
+                                     && i.ScreenId == "main");
+        Assert.Contains(issues, i => i.Kind == ScreenLayerKind.Middle
+                                     && i.Issue == ScreenLayerIssue.SelfReference
+                                     && i.ScreenId == "nav");
+    }
+
     /// <summary>
     /// 循环引用（A 的底层是 B、B 的底层是 A）：渲染只合成**一层**，所以今天不会无限递归，
     /// 但这是明确的配置错误（一旦支持多层就会爆栈，且用户意图无法解释），必须被体检拦下。
@@ -135,6 +185,19 @@ public class ScreenLayerResolverTests
         var issues = ScreenLayerResolver.Inspect(project);
 
         Assert.Contains(issues, i => i.Issue == ScreenLayerIssue.Cyclic);
+    }
+
+    [Fact]
+    public void Inspect_DetectsMiddleCycle()
+    {
+        var (project, main, nav, _) = Build();
+        main.MiddleScreenId = "nav";
+        nav.MiddleScreenId = "main";
+
+        var issues = ScreenLayerResolver.Inspect(project);
+
+        Assert.Contains(issues, i => i.Kind == ScreenLayerKind.Middle
+                                     && i.Issue == ScreenLayerIssue.Cyclic);
     }
 
     /// <summary>

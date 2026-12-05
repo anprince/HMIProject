@@ -17,7 +17,7 @@ public sealed record ProjectSummary(
 
 public sealed record ScreenSummary(
     string Id, string Name, int ScreenNumber, string Size, int WidgetCount,
-    string? BottomScreenId, string? TopScreenId);
+    string? BottomScreenId, string? MiddleScreenId, string? TopScreenId);
 
 public sealed record WidgetSummary(
     string Id, string Type, string Name,
@@ -38,7 +38,7 @@ public sealed record TagGroupSummary(string Name, int Count, IReadOnlyList<TagSu
 /// <summary>设备概览。Options 只导出键名，绝不导出值（可能含令牌/口令）。</summary>
 public sealed record DeviceSummary(
     string Id, string Name, string PlcType, string Host, int Port, int TimeoutMs,
-    IReadOnlyList<string> OptionKeys);
+    IReadOnlyList<string> OptionKeys, string? InovanceProtocol, string? InovanceSeries);
 
 public sealed record AlarmSummary(
     string Id, string Message, string DataSource, string Target,

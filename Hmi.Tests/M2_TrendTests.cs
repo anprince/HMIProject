@@ -82,16 +82,21 @@ public class M2_TrendTests
         buffer.Configure(new[] { "T1" });
         buffer.Start();
 
-        // Write a bad quality update
+        // 坏质量样本 + 紧随其后的好样本：通道有序，好样本出现即证明消费者已处理过坏样本，
+        // 否则"没消费"与"被过滤"无法区分（旧写法用固定延时 + 空集合断言，空集合恒真）
         channel.Writer.TryWrite(new BatchUpdate("T1", DataType.Double, null, 99.0, Quality.Bad, DateTime.UtcNow));
+        channel.Writer.TryWrite(new BatchUpdate("T1", DataType.Double, 1.0, 1.0, Quality.Good, DateTime.UtcNow));
 
-        // Give it time
-        await Task.Delay(50);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (buffer.SampleCount("T1") == 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
         buffer.Stop();
 
-        // Bad quality should be filtered
-        var data = buffer.Get("T1");
-        Assert.All(data, d => Assert.Equal(0, d));
+        Assert.Equal(1, buffer.SampleCount("T1"));
+        var last = buffer.GetLast("T1");
+        Assert.NotNull(last);
+        Assert.Equal(1.0, last!.Value.Value);
+        Assert.DoesNotContain(99.0, buffer.Get("T1"));   // 坏质量样本一个槽位都没占
     }
 
     [Fact]

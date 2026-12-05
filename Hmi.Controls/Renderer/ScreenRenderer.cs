@@ -246,6 +246,12 @@ public sealed class ScreenRenderer : IScreenRenderer
     private static Color ToMediaColor(ColorArgb c) =>
         new() { A = c.A, R = c.R, G = c.G, B = c.B };
 
+    /// <summary>
+    /// 画面 Id → 画面名（可选）。仅供设计期占位显示与提示使用：未注入时占位文案直接显示画面 Id。
+    /// 宿主（Studio 设计画布 / 运行端 / 离线出图）各注入一次即可。
+    /// </summary>
+    public Func<string, string?>? ScreenNameResolver { get; set; }
+
     /// <summary>解析 @lang:key 格式的文本</summary>
     internal string T(string? text) => _resolveText(text ?? "");
 
@@ -398,10 +404,11 @@ public sealed class ScreenRenderer : IScreenRenderer
         return canvas;
     }
 
-    /// <summary>分层渲染（底层 → 主背景 → 中层 → 主控件 → 可选遮罩 → 顶层）</summary>
+    /// <summary>分层渲染（主画面背景 → 底层 → 中层 → 主控件 → 可选遮罩 → 顶层）</summary>
     /// <remarks>
     /// 每层拆分为两个元素：背景 Rectangle（IsHitTestVisible=false，纯视觉）和控件 Canvas（Background=null，穿透空区域）。
-    /// 主画面必须拆开渲染：Middle 要落在主背景之上、主控件之下，不能把 Middle 当成第二张底层。
+    /// 主画面必须拆开渲染：它的背景色是整张画面的"画布底"，永远最先画；底层画面再压在它之上
+    /// （底层 = 主底色之上的第一内容层，可放公共底图/装饰），中层在其上、主控件之下。
     /// </remarks>
     public FrameworkElement RenderLayered(Screen? bottom, Screen? middle, Screen main, Screen? top,
         bool designMode = false)
@@ -412,16 +419,16 @@ public sealed class ScreenRenderer : IScreenRenderer
             Height = main.Height
         };
 
-        // 1) 底层（最下）
-        if (bottom != null)
-            rootGrid.Children.Add(RenderLayer(bottom, designMode, isLockedLayer: true));
-
-        // 2) 主画面背景（必须独立出来，Middle 在其上）
+        // 1) 主画面背景（最下：它是画布底，底层画面允许压在它上面）
         var mainBackground = RenderBackground(main);
         if (mainBackground != null)
             rootGrid.Children.Add(mainBackground);
 
-        // 3) 中层（主背景之上、主控件之下）
+        // 2) 底层（主底色之上、中层之下）
+        if (bottom != null)
+            rootGrid.Children.Add(RenderLayer(bottom, designMode, isLockedLayer: true));
+
+        // 3) 中层（底层之上、主控件之下）
         if (middle != null)
             rootGrid.Children.Add(RenderLayer(middle, designMode, isLockedLayer: true));
 
@@ -1885,6 +1892,43 @@ public sealed class ScreenRenderer : IScreenRenderer
         };
 
         // 字号 0 = 不设置：老画面沿用 Button 默认字号，外观零变化
+        if (w.FontSize > 0) button.FontSize = w.FontSize;
+
+        return SafeDesign(button, designMode);
+    }
+
+    /// <summary>
+    /// 弹出窗口元件的占位渲染。运行端由 <c>MainWindow.Popups</c> 接管点击并弹出真实窗口，
+    /// 设计画布 / 离线出图只需要一个"能看到、能选中、能拖动"的按钮。
+    /// </summary>
+    /// <remarks>
+    /// 设计期在文字后追加目标画面名，便于一眼看出这个元件弹的是哪张画面；
+    /// 未指定或画面已被删除时给出显式提示，避免"点了没反应"却看不出配置缺失。
+    /// </remarks>
+    internal FrameworkElement RenderPopupButton(PopupWindowWidget w, bool designMode)
+    {
+        var label = string.IsNullOrWhiteSpace(w.Label) ? "弹窗" : w.Label;
+        var content = T(label);
+
+        if (designMode)
+        {
+            var hint = string.IsNullOrWhiteSpace(w.TargetScreenId)
+                ? "(未指定画面)"
+                : ScreenNameResolver?.Invoke(w.TargetScreenId) ?? w.TargetScreenId;
+            content = $"{content} · {hint}";
+        }
+
+        var button = new System.Windows.Controls.Button
+        {
+            Content = content,
+            Background = w.BackgroundColor.HasValue
+                ? new SolidColorBrush(ToMediaColor(w.BackgroundColor.Value))
+                : Brushes.LightBlue,
+            Foreground = new SolidColorBrush(ToMediaColor(w.FontColor)),
+            Template = JumpButtonTemplate(4),
+            ToolTip = designMode && string.IsNullOrWhiteSpace(w.TargetScreenId) ? "未指定目标画面" : null,
+        };
+
         if (w.FontSize > 0) button.FontSize = w.FontSize;
 
         return SafeDesign(button, designMode);

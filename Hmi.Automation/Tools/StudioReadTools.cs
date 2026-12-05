@@ -113,7 +113,8 @@ public static class StudioReadTools
             target!, outPath, scale, ScreenImageRenderer.BuildTextResolver(project),
             ScreenLayerResolver.Resolve(project, target!, ScreenLayerKind.Bottom, out _),
             ScreenLayerResolver.Resolve(project, target!, ScreenLayerKind.Top, out _),
-            ScreenLayerResolver.Resolve(project, target!, ScreenLayerKind.Middle, out _)));
+            ScreenLayerResolver.Resolve(project, target!, ScreenLayerKind.Middle, out _),
+            resolveScreenName: id => project.FindScreen(id)?.Name));
     }
 
     /// <summary>画面键解析失败时统一返回的形状（与写工具的 Failure 同构）。</summary>

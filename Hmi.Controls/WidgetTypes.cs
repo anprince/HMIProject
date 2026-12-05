@@ -25,6 +25,8 @@ public enum WidgetType
     BarGraph, Clock, AnalogClock,
     // 系统 (1)
     ScreenJump,
+    // 弹出窗口（威纶通「弹出窗口」对象：把一张画面以浮动小窗口弹出来）
+    PopupWindow,
     // 图表类 (M2)
     RealtimeTrend, HistoricalTrend,
     // 表格
@@ -71,6 +73,7 @@ public static class WidgetTypeRegistration
         WidgetJsonConverter.Register(nameof(WidgetType.AnalogClock), typeof(AnalogClockWidget));
         // 系统
         WidgetJsonConverter.Register(nameof(WidgetType.ScreenJump), typeof(ScreenJumpWidget));
+        WidgetJsonConverter.Register(nameof(WidgetType.PopupWindow), typeof(PopupWindowWidget));
         // 图表类
         WidgetJsonConverter.Register(nameof(WidgetType.RealtimeTrend), typeof(RealtimeTrendWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.HistoricalTrend), typeof(HistoricalTrendWidget));

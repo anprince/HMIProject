@@ -142,6 +142,9 @@ public enum ScrollDirection { Left, Right, Up, Down }
 
 public sealed class StateImageWidget : ImageWidget, IHasDataBinding
 {
+    /// <summary>运行时偏移解析后的地址（不序列化、不可写）。</summary>
+    private string? _resolvedDirectAddress;
+
     [Category("数据"), DisplayName("绑定变量"), Description("绑定的PLC变量名（整数变量，如 D100）")]
     public string TagName { get; set; } = "";
     [Category("数据"), DisplayName("数据来源"), Description("数据来源：变量（从工程变量表读取）或直接地址（直连PLC）"), WidgetEditor("ComboBox", Options = new[] { "Variable:变量", "DirectAddress:直接地址" })]
@@ -152,6 +155,18 @@ public sealed class StateImageWidget : ImageWidget, IHasDataBinding
     public DataType? DirectDataType { get; set; }
     [Category("数据"), DisplayName("目标设备"), Description("直接地址模式下的目标设备ID（不填则使用工程首个设备）"), WidgetEditor("DeviceSelector")]
     public string? DirectDeviceId { get; set; }
+    [Category("数据"), DisplayName("地址偏移（元素）"), Description("直接地址模式下的固定元素偏移：最终地址 = 直接地址 +（偏移 + 索引变量值）× 元素宽度。0 表示不偏移"), WidgetEditor("Numeric", Min = -10000, Max = 10000)]
+    public int DirectAddressOffset { get; set; }
+    [Category("数据"), DisplayName("偏移索引变量"), Description("可选：绑定一个变量作为运行时索引，其整数值叠加到地址偏移上")]
+    [WidgetEditor("TagPicker")]
+    public string? DirectAddressOffsetTag { get; set; }
+
+    /// <summary>运行时生效的直接地址（含偏移）；尚未解析时退回基地址。</summary>
+    public string? EffectiveDirectAddress => _resolvedDirectAddress ?? DirectAddress;
+
+    /// <summary>由运行时写入偏移解析后的地址。</summary>
+    public void SetResolvedDirectAddress(string? address) => _resolvedDirectAddress = address;
+
     [Category("数据"), DisplayName("状态映射"), Description("状态值-图片路径映射列表")]
     public List<(int Value, string Image)> States { get; set; } = new();
 }

@@ -60,6 +60,29 @@ public interface IHasDataBinding
     string? DirectDeviceId { get; set; }
 
     /// <summary>
+    /// 直接地址模式下的固定元素偏移（0=不偏移）。最终地址 =
+    /// <see cref="DirectAddress"/> 按「固定偏移 + 索引变量值」个元素宽度移动。
+    /// </summary>
+    int DirectAddressOffset => 0;
+
+    /// <summary>
+    /// 直接地址模式下的索引变量（变量表 FullName）：运行时取它的整数值叠加到偏移上，
+    /// 让一组控件跟着同一个索引移动（威纶通索引寄存器风格）。
+    /// </summary>
+    string? DirectAddressOffsetTag => null;
+
+    /// <summary>
+    /// 运行时生效的直接地址：偏移解析后的地址；尚未解析（设计期/未启用偏移）时退回
+    /// <see cref="DirectAddress"/>。读写与轮询必须统一用这个值，否则会"显示对了但写错地址"。
+    /// </summary>
+    string? EffectiveDirectAddress => DirectAddress;
+
+    /// <summary>
+    /// 由运行时写入偏移解析后的地址。默认空实现：直接实现本接口的插件控件不启用偏移也能正常工作。
+    /// </summary>
+    void SetResolvedDirectAddress(string? address) { }
+
+    /// <summary>
     /// 获取运行时缓存 Key：按 DataSource 选择器路由——变量模式返回 TagName（FullName，已唯一），
     /// 直接地址模式返回复合 key "deviceId|address"（DirectDeviceId 为空时退化为 address）。
     /// 复合 key 保证相同 PLC 地址在不同设备上的控件能各自读到对应设备的值，
@@ -69,8 +92,9 @@ public interface IHasDataBinding
     {
         if (DataSource == DataSourceType.DirectAddress)
         {
-            if (string.IsNullOrEmpty(DirectAddress)) return null;
-            return string.IsNullOrEmpty(DirectDeviceId) ? DirectAddress : $"{DirectDeviceId}|{DirectAddress}";
+            var address = EffectiveDirectAddress;
+            if (string.IsNullOrEmpty(address)) return null;
+            return string.IsNullOrEmpty(DirectDeviceId) ? address : $"{DirectDeviceId}|{address}";
         }
         return !string.IsNullOrEmpty(TagName) ? TagName : null;
     }

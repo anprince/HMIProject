@@ -575,6 +575,169 @@ public sealed class ScreenJumpWidget : Widget, IHasBorder
     public ColorArgb? ActiveFontColor { get; set; }
 }
 
+// ---- 弹出窗口 ----
+
+/// <summary>弹窗触发方式（数值序列化，只允许在末尾追加）</summary>
+public enum PopupTriggerMode
+{
+    /// <summary>点击元件打开（由标题栏 ✕ / 点击窗外 / 超时关闭）</summary>
+    Click = 0,
+
+    /// <summary>绑定位电平：=1 显示、=0 关闭（对标威纶通「位地址触发」的电平语义）</summary>
+    BitLevel = 1,
+}
+
+/// <summary>弹窗位置（数值序列化，只允许在末尾追加）</summary>
+public enum PopupPositionMode
+{
+    /// <summary>跟随触发元件左上角，再用偏移微调</summary>
+    AlignToObject = 0,
+
+    /// <summary>在运行窗口可视区居中</summary>
+    Center = 1,
+
+    /// <summary>绝对坐标（相对画面左上角，随画面滚动一起移动）</summary>
+    Absolute = 2,
+}
+
+/// <summary>
+/// 弹出窗口元件——把一个「目标画面」以浮动小窗口的形式弹在运行画面上。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 对标威纶通 EBPro 的「弹出窗口」对象：本元件是**纯数据**，不含任何 WPF 代码；
+/// 弹窗内容就是工程里的一张普通画面（<see cref="TargetScreenId"/>），
+/// 运行端把它渲染进一个带遮罩的浮动框里（见 <c>Hmi.Runtime/Views/MainWindow.Popups.cs</c>）。
+/// </para>
+/// <para>
+/// 与「底层/中层/顶层画面」的区别：分层画面永远是整屏、每槽位只能有一张；
+/// 弹窗是**局部窗口**、可同时开多个、可跟随触发元件定位，且不占用任何层槽位。
+/// </para>
+/// </remarks>
+public sealed class PopupWindowWidget : DataBoundWidget
+{
+    public PopupWindowWidget()
+    {
+        Width = 100;
+        Height = 36;
+        Label = "弹窗";
+        BorderRadius = 8;
+        FrameBackgroundColor = null;
+        BorderColor = null;
+        ShowTitleBar = true;
+        ShowCloseButton = true;
+        AllowDrag = true;
+        ShowShadow = true;
+        DimBackground = true;
+        OverlayColor = new(128, 0, 0, 0);
+        CloseOnOutsideClick = true;
+    }
+
+    // ─── 内容 ───
+
+    [Category("内容"), DisplayName("目标画面"), Description("弹窗内容画面（建议单独建一张小尺寸画面，如 400×260）"),
+     WidgetEditor("ScreenSelector")]
+    public string TargetScreenId { get; set; } = "";
+
+    [Category("内容"), DisplayName("窗口标题"), Description("标题栏文字（空=目标画面名）")]
+    public string Title { get; set; } = "";
+
+    [Category("外观"), DisplayName("元件文字"), Description("触发元件上显示的文字")]
+    public string Label { get; set; }
+
+    // ─── 触发 ───
+
+    [Category("行为"), DisplayName("触发方式"), Description("点击元件打开 / 绑定位=1 显示、=0 关闭")]
+    public PopupTriggerMode TriggerMode { get; set; } = PopupTriggerMode.Click;
+
+    // ─── 位置与尺寸 ───
+
+    [Category("位置"), DisplayName("弹出位置"), Description("跟随元件 / 窗口居中 / 绝对坐标")]
+    public PopupPositionMode PositionMode { get; set; } = PopupPositionMode.AlignToObject;
+
+    [Category("位置"), DisplayName("水平偏移"), Description("相对对齐点的水平偏移（像素）"),
+     WidgetEditor("Numeric", Min = -4096, Max = 4096)]
+    public double OffsetX { get; set; }
+
+    [Category("位置"), DisplayName("垂直偏移"), Description("相对对齐点的垂直偏移（像素）"),
+     WidgetEditor("Numeric", Min = -4096, Max = 4096)]
+    public double OffsetY { get; set; }
+
+    [Category("位置"), DisplayName("绝对 X"), Description("「绝对坐标」模式的 X（相对画面左上角）"),
+     WidgetEditor("Numeric", Min = 0, Max = 8192)]
+    public double AbsoluteX { get; set; }
+
+    [Category("位置"), DisplayName("绝对 Y"), Description("「绝对坐标」模式的 Y（相对画面左上角）"),
+     WidgetEditor("Numeric", Min = 0, Max = 8192)]
+    public double AbsoluteY { get; set; }
+
+    [Category("位置"), DisplayName("内容区宽"), Description("弹窗内容区宽度（0=目标画面宽度），超出时等比缩放"),
+     WidgetEditor("Numeric", Min = 0, Max = 8192)]
+    public double PopupWidth { get; set; }
+
+    [Category("位置"), DisplayName("内容区高"), Description("弹窗内容区高度（0=目标画面高度），超出时等比缩放"),
+     WidgetEditor("Numeric", Min = 0, Max = 8192)]
+    public double PopupHeight { get; set; }
+
+    [Category("位置"), DisplayName("叠放次序"), Description("多弹窗叠加时的次序（大的在上）"),
+     WidgetEditor("Numeric", Min = 0, Max = 999)]
+    public int ZOrder { get; set; }
+
+    // ─── 外观 ───
+
+    [Category("外观"), DisplayName("标题栏"), Description("是否显示标题栏")]
+    public bool ShowTitleBar { get; set; }
+
+    [Category("外观"), DisplayName("关闭按钮"), Description("标题栏右上角是否显示关闭按钮")]
+    public bool ShowCloseButton { get; set; }
+
+    [Category("外观"), DisplayName("可拖动"), Description("是否允许拖动标题栏移动窗口")]
+    public bool AllowDrag { get; set; }
+
+    [Category("外观"), DisplayName("窗口底色"), Description("弹窗底色（空=跟随主题）"),
+     WidgetEditor("ColorPicker")]
+    public ColorArgb? FrameBackgroundColor { get; set; }
+
+    [Category("外观"), DisplayName("边框色"), Description("弹窗边框色（空=跟随主题强调色）"),
+     WidgetEditor("ColorPicker")]
+    public ColorArgb? BorderColor { get; set; }
+
+    [Category("外观"), DisplayName("圆角半径"), Description("弹窗圆角半径"),
+     WidgetEditor("Numeric", Min = 0, Max = 60)]
+    public double BorderRadius { get; set; }
+
+    [Category("外观"), DisplayName("投影"), Description("是否给弹窗加投影（浮起效果）")]
+    public bool ShowShadow { get; set; }
+
+    [Category("外观"), DisplayName("元件底色"), Description("触发元件底色（空=默认浅蓝）"),
+     WidgetEditor("ColorPicker")]
+    public ColorArgb? BackgroundColor { get; set; }
+
+    [Category("外观"), DisplayName("元件文字色"), Description("触发元件文字颜色"),
+     WidgetEditor("ColorPicker")]
+    public ColorArgb FontColor { get; set; } = new(255, 32, 32, 32);
+
+    [Category("外观"), DisplayName("元件字号"), Description("触发元件字号（0=沿用默认）"),
+     WidgetEditor("Numeric", Min = 0, Max = 72)]
+    public double FontSize { get; set; }
+
+    // ─── 遮罩与关闭 ───
+
+    [Category("行为"), DisplayName("背景遮罩"), Description("弹出时压暗下层并拦截下层点击")]
+    public bool DimBackground { get; set; }
+
+    [Category("行为"), DisplayName("遮罩色"), Description("背景遮罩颜色（含透明度）"),
+     WidgetEditor("ColorPicker")]
+    public ColorArgb? OverlayColor { get; set; }
+
+    [Category("行为"), DisplayName("点窗外关闭"), Description("点击遮罩（窗口外）时关闭")]
+    public bool CloseOnOutsideClick { get; set; }
+
+    [Category("行为"), DisplayName("自动关闭"), Description("打开后多少秒自动关闭（0=不自动关闭）"),
+     WidgetEditor("Numeric", Min = 0, Max = 86400)]
+    public int AutoCloseSeconds { get; set; }
+}
+
 /// <summary>用户登录元件的显示模式（对标威纶通：登录/登出元件 与 当前使用者显示元件）</summary>
 public enum UserLoginDisplayMode
 {

@@ -5,6 +5,7 @@
         xmlns:ctrl="clr-namespace:Hmi.Controls;assembly=Hmi.Controls"
         xmlns:vm="clr-namespace:Hmi.Studio.ViewModels"
         xmlns:v="clr-namespace:Hmi.Studio.Views"
+        xmlns:conv="clr-namespace:Hmi.Studio.Converters"
         xmlns:avalonDock="clr-namespace:AvalonDock;assembly=AvalonDock"
         xmlns:avalonDockControls="clr-namespace:AvalonDock.Controls;assembly=AvalonDock"
         xmlns:avalonDockLayout="clr-namespace:AvalonDock.Layout;assembly=AvalonDock"
@@ -17,13 +18,20 @@
         FontFamily="{DynamicResource ThemeFontFamily}"
         WindowStartupLocation="CenterScreen"
         StateChanged="Window_StateChanged"
-        Closing="Window_Closing">
+        Closing="Window_Closing"
+        Deactivated="Window_Deactivated"
+        PreviewMouseDown="Window_PreviewMouseDown">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome GlassFrameThickness="0" ResizeBorderThickness="5"
                             CaptionHeight="0" CornerRadius="0"/>
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <!-- 「最近打开方案」子菜单里要用 CompositeCollection 混装"集合 + 静态项"，
+             而 CollectionContainer 不在可视树、没有继承上下文，直接 {Binding} 拿不到 DataContext，
+             所以先把 VM 装进代理里再引用。 -->
+        <conv:BindingProxy x:Key="MenuData" Data="{Binding}"/>
+
         <!-- ═══════ 标题栏按钮样式 ═══════ -->
 
         <!-- 最小化按钮 -->
@@ -181,13 +189,85 @@
                         </Style>
                     </ToggleButton.Style>
                 </ToggleButton>
+                <!-- StaysOpen=True 是必须的：子菜单是另一个 HWND，若沿用 StaysOpen=False，
+                     点进子菜单会被判为"点在外面"，父级先关、子项永远收不到 Click。
+                     "点空白关闭"改由 Window_PreviewMouseDown 兜底（点弹层内部不会冒到窗口）。 -->
                 <Popup x:Name="popupFile" PlacementTarget="{Binding ElementName=btnFile}"
-                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                       Placement="Bottom" StaysOpen="True" AllowsTransparency="True">
                     <Border Background="{DynamicResource ThemeDropdownBackground}"
                             BorderBrush="{DynamicResource ThemeBorderColor}" BorderThickness="1" MinWidth="180">
                         <StackPanel>
                             <MenuItem Header="新建(_N)" Command="{Binding NewProjectCommand}" Click="ClosePopup"/>
                             <MenuItem Header="打开(_O)" Command="{Binding OpenProjectCommand}" Click="ClosePopup"/>
+
+                            <!-- 最近打开方案：二级子菜单，往右弹（模板见 Hmi.Controls/Themes/CommonControls.xaml） -->
+                            <MenuItem x:Name="menuRecent" Header="最近打开方案"
+                                      IsEnabled="{Binding HasRecentProjects}"
+                                      ToolTipService.ShowOnDisabled="True"
+                                      ToolTip="暂无最近打开的工程"
+                                      MouseEnter="MenuRecent_MouseEnter"
+                                      PreviewMouseLeftButtonDown="MenuRecent_PreviewMouseLeftButtonDown">
+                                <MenuItem.ItemsSource>
+                                    <CompositeCollection>
+                                        <CollectionContainer Collection="{Binding Data.RecentProjects, Source={StaticResource MenuData}}"/>
+                                        <Separator/>
+                                        <!-- ★ HeaderTemplate 必须显式置空：ItemContainerStyle 连"自己就是容器"的项
+                                             也会套上去，把上面的打勾模板塞给这一条；Header 是字符串，
+                                             模板里的 {Binding Name} 全落空，结果渲染成"只有一个勾、没有文字"的怪行。 -->
+                                        <MenuItem Header="清除最近记录"
+                                                  HeaderTemplate="{x:Null}"
+                                                  Command="{Binding Data.ClearRecentProjectsCommand, Source={StaticResource MenuData}}"
+                                                  Click="ClosePopup"/>
+                                    </CompositeCollection>
+                                </MenuItem.ItemsSource>
+                                <MenuItem.ItemContainerStyle>
+                                    <!-- BasedOn 必须写：这条样式还会被套到 CompositeCollection 里"自己就是容器"的
+                                         静态项（清除最近记录）上，不继承全局样式的话那一行会退回系统默认模板
+                                         （浅蓝高亮、方框边框），和同一张菜单里的其它行明显不是一套。 -->
+                                    <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                        <Setter Property="Header" Value="{Binding}"/>
+                                        <Setter Property="ToolTip" Value="{Binding FilePath}"/>
+                                        <Setter Property="Command"
+                                                Value="{Binding Data.OpenRecentProjectCommand, Source={StaticResource MenuData}}"/>
+                                        <Setter Property="CommandParameter" Value="{Binding FilePath}"/>
+                                        <EventSetter Event="Click" Handler="RecentItem_Click"/>
+                                        <Setter Property="HeaderTemplate">
+                                            <Setter.Value>
+                                                <DataTemplate>
+                                                    <!-- 勾选列固定占位，工程名长短不一致时不会左右跳 -->
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="14"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="&#xf00c;"
+                                                                   FontFamily="{DynamicResource FASolid}" FontSize="10"
+                                                                   VerticalAlignment="Center" Margin="0,0,4,0"
+                                                                   Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeAccentColor}"/>
+                                                                    <Style.Triggers>
+                                                                        <!-- 整行高亮时强调色会糊在强调色背景里，翻成白字 -->
+                                                                        <DataTrigger Binding="{Binding IsHighlighted, RelativeSource={RelativeSource AncestorType=MenuItem}}"
+                                                                                     Value="True">
+                                                                            <Setter Property="Foreground" Value="White"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}"
+                                                                   MaxWidth="220" TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </MenuItem.ItemContainerStyle>
+                            </MenuItem>
+
                             <MenuItem Header="保存(_S)" Command="{Binding SaveProjectCommand}" Click="ClosePopup"/>
                             <MenuItem Header="另存为(_A)" Command="{Binding SaveProjectAsCommand}" Click="ClosePopup"/>
                             <Separator/>
@@ -667,9 +747,76 @@
                                                                 <MenuItem Header="全选(_A)" Command="{Binding SelectAllCommand}" InputGestureText="Ctrl+A"/>
                                                                 <MenuItem Header="粘贴(_P)" Command="{Binding PasteWidgetsCommand}" InputGestureText="Ctrl+V"/>
                                                                 <Separator/>
-                                                                <MenuItem Header="放大" InputGestureText="Ctrl+滚轮"/>
-                                                                <MenuItem Header="缩小" InputGestureText="Ctrl+滚轮"/>
-                                                                <MenuItem Header="重置缩放(100%)" InputGestureText="Ctrl+0"/>
+                                                                <!-- 网格设置：吸附关闭后拖动完全自由（也可拖动时按住 Alt 临时跳过吸附）。
+                                                                     主题的 MenuItem 模板不绘制勾选标记，所以当前状态必须靠文案体现：开→「关闭网格吸附」，关→「开启网格吸附」。 -->
+                                                                <MenuItem Command="{Binding ToggleSnapToGridCommand}">
+                                                                    <MenuItem.Style>
+                                                                        <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                            <Setter Property="Header" Value="开启网格吸附"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding SnapToGrid}" Value="True">
+                                                                                    <Setter Property="Header" Value="关闭网格吸附"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </MenuItem.Style>
+                                                                </MenuItem>
+                                                                <MenuItem Header="网格大小">
+                                                                    <!-- 主题的叶子模板只渲染 Icon 槽，没有勾选列：每项先用空格占位保证文字对齐，
+                                                                         再用 ✓ 标出当前网格大小（GridSize 变化时自动跟着换）。 -->
+                                                                    <MenuItem Header="5 px" Command="{Binding SetGridSizeCommand}" CommandParameter="5">
+                                                                        <MenuItem.Style>
+                                                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                                <Setter Property="Icon" Value=" "/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding GridSize}" Value="5">
+                                                                                        <Setter Property="Icon" Value="✓"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </MenuItem.Style>
+                                                                    </MenuItem>
+                                                                    <MenuItem Header="10 px" Command="{Binding SetGridSizeCommand}" CommandParameter="10">
+                                                                        <MenuItem.Style>
+                                                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                                <Setter Property="Icon" Value=" "/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding GridSize}" Value="10">
+                                                                                        <Setter Property="Icon" Value="✓"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </MenuItem.Style>
+                                                                    </MenuItem>
+                                                                    <MenuItem Header="20 px" Command="{Binding SetGridSizeCommand}" CommandParameter="20">
+                                                                        <MenuItem.Style>
+                                                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                                <Setter Property="Icon" Value=" "/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding GridSize}" Value="20">
+                                                                                        <Setter Property="Icon" Value="✓"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </MenuItem.Style>
+                                                                    </MenuItem>
+                                                                    <MenuItem Header="50 px" Command="{Binding SetGridSizeCommand}" CommandParameter="50">
+                                                                        <MenuItem.Style>
+                                                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                                <Setter Property="Icon" Value=" "/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding GridSize}" Value="50">
+                                                                                        <Setter Property="Icon" Value="✓"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </MenuItem.Style>
+                                                                    </MenuItem>
+                                                                </MenuItem>
+                                                                <Separator/>
+                                                                <MenuItem Header="放大" Command="{Binding ZoomInCommand}" InputGestureText="Ctrl+滚轮"/>
+                                                                <MenuItem Header="缩小" Command="{Binding ZoomOutCommand}" InputGestureText="Ctrl+滚轮"/>
+                                                                <MenuItem Header="重置缩放(100%)" Command="{Binding ResetZoomCommand}" InputGestureText="Ctrl+0"/>
                                                             </ContextMenu>
                                                         </Canvas.ContextMenu>
                                                     </Canvas>
@@ -865,8 +1012,20 @@
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock FontSize="11" Margin="4,0" Foreground="{DynamicResource ThemePrimaryText}">
-                    <Run Text="吸附: "/><Run Text="{Binding SnapToGrid}"/>
+                <!-- 吸附状态：开着"吸附: 开"，右键画布空白处可开关（拖动时按住 Alt 亦临时跳过吸附） -->
+                <TextBlock FontSize="11" Margin="4,0"
+                           Foreground="{DynamicResource ThemePrimaryText}"
+                           ToolTip="右键画布空白处可开关网格吸附；拖动时按住 Alt 临时跳过吸附">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="吸附: 关"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SnapToGrid}" Value="True">
+                                    <Setter Property="Text" Value="吸附: 开"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
                 </TextBlock>
             </StatusBarItem>
             <Separator/>

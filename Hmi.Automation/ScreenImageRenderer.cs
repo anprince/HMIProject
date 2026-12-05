@@ -30,7 +30,7 @@ public static class ScreenImageRenderer
     /// <exception cref="InvalidOperationException">渲染过程失败（异常已包装，Message 含原始原因）。</exception>
     public static RenderResultDto RenderToPng(Screen screen, string outputPath, double scale = 1.0,
         Func<string, string>? resolveText = null, Screen? bottomScreen = null, Screen? topScreen = null,
-        Screen? middleScreen = null)
+        Screen? middleScreen = null, Func<string, string?>? resolveScreenName = null)
     {
         if (scale <= 0) throw new ArgumentOutOfRangeException(nameof(scale), scale, "缩放倍数必须为正数");
         if (string.IsNullOrWhiteSpace(outputPath)) throw new ArgumentException("输出路径为空", nameof(outputPath));
@@ -47,7 +47,11 @@ public static class ScreenImageRenderer
         using var done = new ManualResetEventSlim(false);
         var thread = new Thread(() =>
         {
-            try { result = RenderCore(screen, fullPath, scale, resolveText, bottomScreen, topScreen, middleScreen); }
+            try
+            {
+                result = RenderCore(screen, fullPath, scale, resolveText, bottomScreen, topScreen,
+                    middleScreen, resolveScreenName);
+            }
             catch (Exception ex) { failure = ex; }
             finally { done.Set(); }
         })
@@ -85,10 +89,14 @@ public static class ScreenImageRenderer
 
     private static RenderResultDto RenderCore(Screen screen, string fullPath, double scale,
         Func<string, string>? resolveText, Screen? bottomScreen = null, Screen? topScreen = null,
-        Screen? middleScreen = null)
+        Screen? middleScreen = null, Func<string, string?>? resolveScreenName = null)
     {
         // 解析器必须透传进来：这里原先是硬编码的恒等函数，于是 @lang:key 被原样画进了预览图
-        var renderer = new ScreenRenderer(WidgetRegistry.CreateDefault(), resolveText ?? (s => s));
+        var renderer = new ScreenRenderer(WidgetRegistry.CreateDefault(), resolveText ?? (s => s))
+        {
+            // 弹窗元件的占位文案要显示目标画面名（渲染器不持有工程，按 Id 查名由此注入）
+            ScreenNameResolver = resolveScreenName,
+        };
 
         // 分层画面：与运行端 / Studio 设计画布走同一个 RenderLayered，
         // 否则"出图看不出导航条"——agent 按图核对会得出错误结论。

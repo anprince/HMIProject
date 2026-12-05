@@ -30,11 +30,13 @@ public class DesignCanvasService : IDesignCanvasService
     private bool _isDragging;
     private Point _dragStart;
     private Point _widgetStartPos;
+    private bool _dragStarted;   // 位移已越过 CanvasDragMath.DragThreshold（纯点击不算拖动）
 
     // ─── 多选拖动状态 ───
     private bool _isMultiDragging;
     private Dictionary<Widget, Point>? _multiDragStartPositions;
     private bool _multiDragCommitted;
+    private bool _multiDragStarted;
 
     // ─── 框选状态 ───
     private bool _isRubberBanding;
@@ -48,12 +50,16 @@ public class DesignCanvasService : IDesignCanvasService
     private Dictionary<Widget, double>? _handleDragStartRotations; // 旋转手柄拖拽前的原始旋转角度
     private double _handleDragStartAngle; // 旋转手柄拖拽起始角度
     private Rect _handleDragStartBounds;
+    private Point _handleDragStartPoint;  // 手柄按下点（拖动阈值判定基准）
+    private bool _handleDragStarted;
 
     // ─── 顶点拖拽状态 ───
     private bool _isVertexDragging;
     private Widget? _vertexDragWidget;
     private int _vertexDragIndex = -1;
     private PointD _vertexDragStartPt;
+    private Point _vertexDragStartScreen; // 顶点手柄按下点（画布坐标，拖动阈值判定基准）
+    private bool _vertexDragStarted;
 
     // ─── 表格网格线拖拽状态 ───
     private bool _isGridLineDragging;
@@ -63,6 +69,8 @@ public class DesignCanvasService : IDesignCanvasService
     private List<double>? _gridLineDragOldColWidths;
     private List<double>? _gridLineDragOldRowHeights;
     private double _gridLineDragOldHeaderHeight;
+    private Point _gridLineDragStartPoint; // 分隔线按下点（拖动阈值判定基准）
+    private bool _gridLineDragStarted;
 
     public void Attach(Panel designCanvas, Canvas adornerCanvas, MainWindowViewModel viewModel)
     {
@@ -165,6 +173,8 @@ public class DesignCanvasService : IDesignCanvasService
                 _isVertexDragging = true;
                 _vertexDragWidget = vertexWidget;
                 _vertexDragIndex = vi;
+                _vertexDragStartScreen = pt;
+                _vertexDragStarted = false;
                 // 保存当前顶点位置以便 Undo
                 _vertexDragStartPt = GetVertexPoint(_vertexDragWidget, vi);
                 _designCanvas.CaptureMouse();
@@ -183,6 +193,8 @@ public class DesignCanvasService : IDesignCanvasService
                 _gridLineDragWidget = tw;
                 _gridLineIsColumn = gridHit.Value.isColumn;
                 _gridLineDragIndex = gridHit.Value.separatorIndex;
+                _gridLineDragStartPoint = pt;
+                _gridLineDragStarted = false;
 
                 // 将所有行列转换为显式像素值，并保存旧值用于 Undo
                 var (oldCol, oldRow) = _tableGridLineAdorner.ConvertAllToPixelValues();
@@ -202,6 +214,8 @@ public class DesignCanvasService : IDesignCanvasService
             _isHandleDragging = true;
             _handleDragType = handleType;
             _handleDragStartBounds = _adorner.Bounds;
+            _handleDragStartPoint = pt;
+            _handleDragStarted = false;
             _handleDragStartWidgets = _vm.SelectedWidgets
                 .Where(w => !w.Locked)
                 .ToDictionary(w => w, w => new Rect(w.X, w.Y, w.Width, w.Height));
@@ -233,6 +247,7 @@ public class DesignCanvasService : IDesignCanvasService
                     .Where(w => !w.Locked)
                     .ToDictionary(w => w, w => new Point(w.X, w.Y));
                 _multiDragCommitted = false;
+                _multiDragStarted = false;
                 _designCanvas.CaptureMouse();
             }
             else
@@ -247,6 +262,7 @@ public class DesignCanvasService : IDesignCanvasService
                 _isDragging = true;
                 _dragStart = pt;
                 _widgetStartPos = new Point(hit.X, hit.Y);
+                _dragStarted = false;
                 _designCanvas.CaptureMouse();
             }
             return;
@@ -282,6 +298,13 @@ public class DesignCanvasService : IDesignCanvasService
         // ─── 顶点拖拽 ───
         if (_isVertexDragging && _vertexDragWidget != null && _vertexDragIndex >= 0)
         {
+            // 纯点击（含 1~2px 抖动、捕获后的零位移事件）不得改动顶点几何
+            if (!_vertexDragStarted)
+            {
+                if (!CanvasDragMath.ExceedsThreshold(_vertexDragStartScreen, pt)) return;
+                _vertexDragStarted = true;
+            }
+
             // 世界坐标 → 控件局部坐标（先逆旋转变换，再在局部坐标系中 Snap）
             double wCx = _vertexDragWidget.Width / 2;
             double wCy = _vertexDragWidget.Height / 2;
@@ -307,6 +330,12 @@ public class DesignCanvasService : IDesignCanvasService
         // ─── 表格网格线拖拽 ───
         if (_isGridLineDragging && _gridLineDragWidget != null)
         {
+            // 纯点击不得改动行列尺寸
+            if (!_gridLineDragStarted)
+            {
+                if (!CanvasDragMath.ExceedsThreshold(_gridLineDragStartPoint, pt)) return;
+                _gridLineDragStarted = true;
+            }
             if (_gridLineIsColumn && _gridLineDragIndex >= 0)
             {
                 // 计算当前分隔线世界坐标（从 ColumnWidths 累积）
@@ -390,6 +419,12 @@ public class DesignCanvasService : IDesignCanvasService
         // ─── 手柄拖拽 ───
         if (_isHandleDragging && _handleDragType != null && _handleDragStartWidgets != null)
         {
+            // 纯点击手柄（含捕获后的零位移事件）不得改动尺寸/角度
+            if (!_handleDragStarted)
+            {
+                if (!CanvasDragMath.ExceedsThreshold(_handleDragStartPoint, pt)) return;
+                _handleDragStarted = true;
+            }
             HandleDragMove(pt, altDown);
             return;
         }
@@ -397,17 +432,22 @@ public class DesignCanvasService : IDesignCanvasService
         // ─── 多控件拖动 ───
         if (_isMultiDragging && _multiDragStartPositions != null && leftPressed)
         {
+            if (!_multiDragStarted)
+            {
+                if (!CanvasDragMath.ExceedsThreshold(_dragStart, pt)) return;
+                _multiDragStarted = true;
+            }
+
             double rawDx = pt.X - _dragStart.X;
             double rawDy = pt.Y - _dragStart.Y;
-            double dx = altDown ? rawDx : _vm.SnapValue(rawDx);
-            double dy = altDown ? rawDy : _vm.SnapValue(rawDy);
 
             foreach (var (w, startPos) in _multiDragStartPositions)
             {
-                double newX = altDown ? startPos.X + rawDx : _vm.SnapValue(startPos.X + rawDx);
-                double newY = altDown ? startPos.Y + rawDy : _vm.SnapValue(startPos.Y + rawDy);
-                w.X = newX;
-                w.Y = newY;
+                var moved = CanvasDragMath.ResolveDragPosition(
+                    startPos, new Vector(rawDx, rawDy), altDown, _vm.SnapToGrid, _vm.GridSize);
+                if (moved == null) continue;
+                w.X = moved.Value.X;
+                w.Y = moved.Value.Y;
             }
 
             RefreshCanvasLazy();
@@ -418,13 +458,19 @@ public class DesignCanvasService : IDesignCanvasService
         // ─── 单控件拖动 ───
         if (_isDragging && _dragWidget != null && leftPressed)
         {
-            double rawDx = pt.X - _dragStart.X;
-            double rawDy = pt.Y - _dragStart.Y;
-            double newX = altDown ? _widgetStartPos.X + rawDx : _vm.SnapValue(_widgetStartPos.X + rawDx);
-            double newY = altDown ? _widgetStartPos.Y + rawDy : _vm.SnapValue(_widgetStartPos.Y + rawDy);
+            if (!_dragStarted)
+            {
+                if (!CanvasDragMath.ExceedsThreshold(_dragStart, pt)) return;
+                _dragStarted = true;
+            }
 
-            _dragWidget.X = newX;
-            _dragWidget.Y = newY;
+            var moved = CanvasDragMath.ResolveDragPosition(
+                _widgetStartPos, new Vector(pt.X - _dragStart.X, pt.Y - _dragStart.Y),
+                altDown, _vm.SnapToGrid, _vm.GridSize);
+            if (moved == null) return;
+
+            _dragWidget.X = moved.Value.X;
+            _dragWidget.Y = moved.Value.Y;
             RefreshCanvasLazy();
             return;
         }
@@ -451,19 +497,24 @@ public class DesignCanvasService : IDesignCanvasService
         // ─── 顶点拖拽结束 ───
         if (_isVertexDragging && _vertexDragWidget != null && _vertexDragIndex >= 0)
         {
-            var newPt = GetVertexPoint(_vertexDragWidget, _vertexDragIndex);
-            if (Math.Abs(newPt.X - _vertexDragStartPt.X) > 0.5 || Math.Abs(newPt.Y - _vertexDragStartPt.Y) > 0.5)
+            // 没越过拖动阈值 = 只是点了顶点手柄，几何一动不动（也不写撤销栈、不重绘）
+            if (_vertexDragStarted)
             {
-                _vm.UndoRedo.Execute(new MoveVertexCommand(
-                    _vertexDragWidget, _vertexDragIndex, _vertexDragStartPt, newPt));
+                var newPt = GetVertexPoint(_vertexDragWidget, _vertexDragIndex);
+                if (Math.Abs(newPt.X - _vertexDragStartPt.X) > 0.5 || Math.Abs(newPt.Y - _vertexDragStartPt.Y) > 0.5)
+                {
+                    _vm.UndoRedo.Execute(new MoveVertexCommand(
+                        _vertexDragWidget, _vertexDragIndex, _vertexDragStartPt, newPt));
+                }
+                // 顶点拖拽后自动扩展包围盒，确保超出边界的顶点仍然可见
+                AutoExpandWidgetBounds(_vertexDragWidget);
+                RefreshCanvas();
             }
-            // 顶点拖拽后自动扩展包围盒，确保超出边界的顶点仍然可见
-            AutoExpandWidgetBounds(_vertexDragWidget);
             _isVertexDragging = false;
             _vertexDragWidget = null;
             _vertexDragIndex = -1;
+            _vertexDragStarted = false;
             _designCanvas?.ReleaseMouseCapture();
-            RefreshCanvas();
             return;
         }
 
@@ -476,9 +527,10 @@ public class DesignCanvasService : IDesignCanvasService
             var newRowHeights = new List<double>(tw.RowHeights);
             double newHeaderHeight = tw.HeaderHeight;
 
-            bool changed = !newColWidths.SequenceEqual(_gridLineDragOldColWidths)
-                        || !newRowHeights.SequenceEqual(_gridLineDragOldRowHeights)
-                        || Math.Abs(newHeaderHeight - _gridLineDragOldHeaderHeight) > 0.5;
+            bool changed = _gridLineDragStarted
+                        && (!newColWidths.SequenceEqual(_gridLineDragOldColWidths)
+                            || !newRowHeights.SequenceEqual(_gridLineDragOldRowHeights)
+                            || Math.Abs(newHeaderHeight - _gridLineDragOldHeaderHeight) > 0.5);
 
             if (changed)
             {
@@ -499,16 +551,19 @@ public class DesignCanvasService : IDesignCanvasService
             _gridLineDragOldColWidths = null;
             _gridLineDragOldRowHeights = null;
             _gridLineDragOldHeaderHeight = 0;
+            _gridLineDragStarted = false;
             _designCanvas?.ReleaseMouseCapture();
-            RefreshCanvas();
+            if (changed) RefreshCanvas();
             return;
         }
 
         // ─── 手柄拖拽结束 ───
         if (_isHandleDragging && _handleDragStartWidgets != null)
         {
-            CommitHandleDrag();
+            // 只按下手柄没拖动 → 不提交、不重绘
+            if (_handleDragStarted) CommitHandleDrag();
             _isHandleDragging = false;
+            _handleDragStarted = false;
             _handleDragType = null;
             _handleDragStartWidgets = null;
             _handleDragStartRotations = null;
@@ -520,7 +575,7 @@ public class DesignCanvasService : IDesignCanvasService
         // ─── 多控件拖动结束 ───
         if (_isMultiDragging && _multiDragStartPositions != null)
         {
-            if (_multiDragCommitted)
+            if (_multiDragStarted && _multiDragCommitted)
             {
                 var cmds = new List<IUndoableCommand>();
                 foreach (var (w, startPos) in _multiDragStartPositions)
@@ -535,19 +590,23 @@ public class DesignCanvasService : IDesignCanvasService
             _multiDragStartPositions = null;
             _multiDragCommitted = false;
             _designCanvas?.ReleaseMouseCapture();
-            RefreshCanvas();
+            if (_multiDragStarted) RefreshCanvas();
+            _multiDragStarted = false;
             return;
         }
 
         // ─── 单控件拖动结束 ───
         if (_isDragging && _dragWidget != null)
         {
-            if (Math.Abs(_dragWidget.X - _widgetStartPos.X) > 0.5 || Math.Abs(_dragWidget.Y - _widgetStartPos.Y) > 0.5)
+            if (_dragStarted
+                && (Math.Abs(_dragWidget.X - _widgetStartPos.X) > 0.5
+                    || Math.Abs(_dragWidget.Y - _widgetStartPos.Y) > 0.5))
                 _vm.MoveWidget(_dragWidget, _widgetStartPos.X, _widgetStartPos.Y, _dragWidget.X, _dragWidget.Y);
             _isDragging = false;
             _dragWidget = null;
             _designCanvas?.ReleaseMouseCapture();
-            RefreshCanvas();
+            if (_dragStarted) RefreshCanvas();
+            _dragStarted = false;
             return;
         }
 
@@ -580,8 +639,8 @@ public class DesignCanvasService : IDesignCanvasService
         if (_vm == null) return;
 
         double zoomDelta = delta > 0 ? 0.05 : -0.05;
-        double newZoom = _vm.ZoomLevel + zoomDelta;
-        newZoom = Math.Max(0.25, Math.Min(4.0, newZoom));
+        double newZoom = Math.Clamp(_vm.ZoomLevel + zoomDelta,
+            MainWindowViewModel.MinZoom, MainWindowViewModel.MaxZoom);
 
         double oldZoom = _vm.ZoomLevel;
         _vm.ZoomLevel = newZoom;
@@ -613,6 +672,9 @@ public class DesignCanvasService : IDesignCanvasService
         _adornerCanvas.Height = screen.Height;
 
         _designCanvas.Children.Clear();
+
+        // ── 主画面底色：棋盘格（表示透明）+ 底色矩形，与运行端同序（底色永远最下） ──
+        RenderScreenBackground(screen);
 
         // ── 底层/中层窗口：半透明锁样式显示，不可选中/拖动/编辑 ──
         RenderLockedLayerWidgets(ScreenLayerKind.Bottom, -2);
@@ -651,6 +713,38 @@ public class DesignCanvasService : IDesignCanvasService
         }
 
         RefreshOutOfBounds(screen);
+    }
+
+    /// <summary>
+    /// 设计画布垫底：棋盘格（表示"没有底色"）+ 当前画面底色矩形。
+    /// Z 序与运行端一致——底色永远最下，底层/中层/顶层画面都压在它上面；
+    /// 底色带 alpha 时会透出棋盘格，透明度一眼可见。
+    /// </summary>
+    private void RenderScreenBackground(Screen screen)
+    {
+        if (_designCanvas == null) return;
+
+        var board = new Rectangle
+        {
+            Width = screen.Width,
+            Height = screen.Height,
+            Fill = TransparencyBoard.Brush,
+            IsHitTestVisible = false
+        };
+        Panel.SetZIndex(board, -4);
+        _designCanvas.Children.Add(board);
+
+        if (screen.BackgroundColor is not { } bg) return;
+
+        var background = new Rectangle
+        {
+            Width = screen.Width,
+            Height = screen.Height,
+            Fill = new SolidColorBrush(Color.FromArgb(bg.A, bg.R, bg.G, bg.B)),
+            IsHitTestVisible = false
+        };
+        Panel.SetZIndex(background, -3);
+        _designCanvas.Children.Add(background);
     }
 
     /// <summary>刷新越界提示（视觉蒙层 + 警告角标）</summary>
@@ -1297,5 +1391,51 @@ public class DesignCanvasService : IDesignCanvasService
             },
             _ => null
         };
+    }
+}
+
+/// <summary>
+/// 画布拖动判定与吸附数学（纯函数，不依赖视觉树，便于单元测试）。
+/// <para>
+/// 不变式：位移小于 <see cref="DragThreshold"/> 一律视为「点击」——
+/// 调用方必须保持控件几何（X/Y/Width/Height/顶点）完全不变。
+/// 否则纯点击（含鼠标按下后紧随而来的零位移 <c>MouseMove</c>、1~2px 抖动）
+/// 就会触发一次吸附，把 Agent 生成的任意像素坐标（如 x=93、y=216）挪到 10 的整数倍。
+/// </para>
+/// </summary>
+internal static class CanvasDragMath
+{
+    /// <summary>拖动阈值（像素）。小于该位移视为点击，不产生任何几何变更。</summary>
+    internal const double DragThreshold = 3.0;
+
+    /// <summary>位移是否已达到拖动阈值（横、纵任一方向达标即可）。</summary>
+    internal static bool ExceedsThreshold(Vector delta)
+        => Math.Abs(delta.X) >= DragThreshold || Math.Abs(delta.Y) >= DragThreshold;
+
+    /// <summary>位移是否已达到拖动阈值（起点 → 当前点）。</summary>
+    internal static bool ExceedsThreshold(Point start, Point current)
+        => ExceedsThreshold(new Vector(current.X - start.X, current.Y - start.Y));
+
+    /// <summary>
+    /// 计算拖动后的控件左上角坐标；返回 <c>null</c> 表示「尚不构成拖动」，
+    /// 调用方必须保持控件几何不变。
+    /// </summary>
+    /// <param name="widgetStart">按下鼠标时的控件左上角</param>
+    /// <param name="rawDelta">鼠标位移（画布坐标，未吸附）</param>
+    /// <param name="bypassSnap">按住 Alt：跳过吸附</param>
+    /// <param name="snapEnabled">网格吸附开关</param>
+    /// <param name="gridSize">网格大小（&lt;= 0 视为关闭）</param>
+    internal static Point? ResolveDragPosition(
+        Point widgetStart, Vector rawDelta, bool bypassSnap, bool snapEnabled, double gridSize)
+    {
+        if (!ExceedsThreshold(rawDelta)) return null;
+
+        double x = widgetStart.X + rawDelta.X;
+        double y = widgetStart.Y + rawDelta.Y;
+
+        if (bypassSnap || !snapEnabled || gridSize <= 0)
+            return new Point(x, y);
+
+        return new Point(Math.Round(x / gridSize) * gridSize, Math.Round(y / gridSize) * gridSize);
     }
 }

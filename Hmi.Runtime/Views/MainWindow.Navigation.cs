@@ -69,6 +69,9 @@ public partial class MainWindow
 
         var oldScreenId = _currentMainScreen?.Id;
 
+        // 切画面 = 上一个画面的弹窗全部收起（与 EBPro 一致）；扫描组由下面的 RebuildPolling 统一重建
+        CloseAllPopups(PopupCloseReason.Navigation, rebuildPolling: false);
+
         _currentMainScreen = target;
         ResolveLayers(target);
         RebuildPolling();
@@ -124,18 +127,49 @@ public partial class MainWindow
         RefreshScreen();
     }
 
-    /// <summary>收集当前四层可见画面（主画面 + Bottom/Middle/Top）的所有 TagName / DirectAddress / Bindings 引用</summary>
-    private HashSet<string> CollectVisibleTagNames()
+    /// <summary>
+    /// 当前"会显示在屏幕上"的全部画面：主画面 + 底层/中层/顶层 + 打开中的弹窗内容。
+    /// </summary>
+    /// <remarks>
+    /// 变量收集与直接地址元数据收集必须共用这一份口径——两处各写一遍层列表，迟早会漏掉弹窗，
+    /// 表现就是"弹窗里的控件永远空白、写值也找不到设备"。
+    /// </remarks>
+    private List<Screen> VisibleScreens()
     {
         var screens = new List<Screen> { _currentMainScreen };
         if (_currentBottomScreen != null) screens.Add(_currentBottomScreen);
         if (_currentMiddleScreen != null) screens.Add(_currentMiddleScreen);
         if (_currentTopScreen != null) screens.Add(_currentTopScreen);
-        return Screen.GetAllReferencedTagNames(screens);
+
+        if (_project != null)
+        {
+            foreach (var popup in _popups)
+            {
+                var screen = _project.FindScreen(popup.ScreenId);
+                if (screen != null && !screens.Contains(screen)) screens.Add(screen);
+            }
+        }
+
+        return screens;
     }
+
+    /// <summary>收集当前可见画面（主画面 + 分层画面 + 打开中的弹窗）的所有 TagName / DirectAddress / Bindings 引用</summary>
+    private HashSet<string> CollectVisibleTagNames()
+        => Screen.GetAllReferencedTagNames(VisibleScreens());
 
     /// <summary>按当前可见 TagName 集合 + 报警常驻引用过滤变量表并重建扫描组</summary>
     private void RebuildPolling()
+    {
+        if (_project == null) return;
+
+        // 先解析地址偏移：CollectVisibleTagNames 收的是「生效地址」，
+        // 解析晚于收集会建出基地址的虚拟 Tag，偏移控件永远读不到值。
+        SyncAddressOffsets(rebuildIfChanged: false);
+        RebuildPollingCore();
+    }
+
+    /// <summary>扫描组重建本体（不做偏移解析，供 <see cref="SyncAddressOffsets"/> 复用避免递归）。</summary>
+    private void RebuildPollingCore()
     {
         if (_project == null) return;
         var visibleNames = CollectVisibleTagNames();
@@ -151,29 +185,29 @@ public partial class MainWindow
         var resolvedTags = ResolveVisibleTags(visibleNames, directAddressMeta);
         _engine.RebuildScanGroups(resolvedTags);
         _perf.SetTotalTags(_engine.TagCount);
+        _offsetRebuildPending = false;
     }
 
     /// <summary>
-    /// 扫描当前四层可见画面的所有控件，收集 DirectAddress → (deviceId, dataType) 元数据。
+    /// 扫描当前四层可见画面的所有控件（含组容器子控件），收集生效直接地址 → (deviceId, dataType) 元数据。
     /// 以 (address, deviceId) 复合维度聚合——相同 PLC 地址在不同设备上各保留一条，
     /// 供 ResolveVisibleTags 为每个设备分别创建虚拟 Tag，避免"先到先得"丢弃跨设备同名地址。
     /// </summary>
+    /// <remarks>
+    /// 必须用 <see cref="IHasDataBinding.EffectiveDirectAddress"/>（含地址偏移），
+    /// 且必须递归组容器：此前只扫顶层控件，组内直接地址控件会被兜底成默认设备/Int16，
+    /// 表现为"组里的控件读数全不对但单个控件正常"。
+    /// </remarks>
     private List<(string Address, string? DeviceId, DataType? DataType)> CollectDirectAddressMeta()
     {
         var meta = new List<(string, string?, DataType?)>();
-        var screens = new List<Screen> { _currentMainScreen };
-        if (_currentBottomScreen != null) screens.Add(_currentBottomScreen);
-        if (_currentMiddleScreen != null) screens.Add(_currentMiddleScreen);
-        if (_currentTopScreen != null) screens.Add(_currentTopScreen);
 
-        foreach (var screen in screens)
+        foreach (var w in CollectVisibleWidgets())
         {
-            if (screen == null) continue;
-            foreach (var w in screen.Widgets)
-            {
-                if (w is not IHasDataBinding d || string.IsNullOrEmpty(d.DirectAddress)) continue;
-                meta.Add((d.DirectAddress, d.DirectDeviceId, d.DirectDataType));
-            }
+            if (w is not IHasDataBinding d || d.DataSource != DataSourceType.DirectAddress) continue;
+            var address = d.EffectiveDirectAddress;
+            if (string.IsNullOrEmpty(address)) continue;
+            meta.Add((address, d.DirectDeviceId, d.DirectDataType));
         }
 
         return meta;
@@ -283,7 +317,7 @@ public partial class MainWindow
                     var tagName = string.IsNullOrEmpty(deviceKey) ? name : $"{deviceKey}|{name}";
                     if (!seenDirectKeys.Add(tagName)) continue;
 
-                    var resolvedType = dataType ?? DefaultDataTypeForAddress(name);
+                    var resolvedType = dataType ?? AddressParser.DefaultDataType(name);
                     resolved.Add(new Tag
                     {
                         Name = tagName,
@@ -299,7 +333,7 @@ public partial class MainWindow
                 // 没有任何元数据时退化为默认设备单份虚拟 Tag（旧行为）
                 var tagName = name;
                 if (!seenDirectKeys.Add(tagName)) continue;
-                var fallbackType = DefaultDataTypeForAddress(name);
+                var fallbackType = AddressParser.DefaultDataType(name);
                 resolved.Add(new Tag
                 {
                     Name = tagName,
@@ -313,14 +347,4 @@ public partial class MainWindow
 
         return resolved;
     }
-
-    /// <summary>
-    /// 直接地址模式未声明 DirectDataType 时虚拟 Tag 的默认数据类型。
-    /// 位区地址（X/Y/M 前缀）用 Bool，其余（D 字区、Siemens DBW 等）用 Int16。
-    /// 原因：ModbusPro 本地驱动对位区（X/Y/M）仅 Bool 能正确读取（ReadBoolValue），
-    /// Int16/数值类型读位区返回 null → Bad；若画面上所有绑该地址的控件都未设 DirectDataType，
-    /// 位区默认 Bool 可避免轮询读回失败导致 UI 自复位。
-    /// </summary>
-    private static DataType DefaultDataTypeForAddress(string address)
-        => AddressParser.IsBitArea(address) ? DataType.Bool : DataType.Int16;
 }

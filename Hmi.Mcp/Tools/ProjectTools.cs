@@ -66,15 +66,7 @@ public static class ProjectTools
     public static Task<string> script_check(
         [Description("工程路径：.hproj 文件，或含 project.json 的开发模式工程目录")] string path,
         CancellationToken ct = default)
-        => WithProjectAsync(path, ct, project => StudioReadTools.script_check(project, ResolveProjectDirectory(path)));
-
-    /// <summary>工程路径 → 工程目录（.hproj 文件取所在文件夹；目录原样返回），供脚本引用相对路径解析</summary>
-    private static string? ResolveProjectDirectory(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var full = Path.GetFullPath(path);
-        return Directory.Exists(full) ? full : Path.GetDirectoryName(full);
-    }
+        => WithProjectAsync(path, ct, project => StudioReadTools.script_check(project, ProjectPathHelper.DirectoryOf(path)));
 
     [McpServerTool, Description("画面布局分析：越界 / 零尺寸 / 负坐标 / 同层重叠（纯计算，不渲染，比截图更快）")]
     public static Task<string> analyze_layout(

@@ -94,6 +94,29 @@ public static class AutomationSettingsStore
     /// </remarks>
     public static AutomationOptions LoadForStartup(string role)
     {
+        var o = LoadPersistedOrDefaults(role);
+
+        // 无人值守启动（CLI 的 `hmi studio --wait-ready`）需要端点真的起来，而 Studio 默认关闭——
+        // 没有这个开关，干净机器上只能人工点设置，自动化脚本永远等不到 ready。
+        // 只影响本次进程：不写回设置文件；令牌仍然随机生成、仍然只绑回环。
+        if (IsForceEnabled()) o.Enable = true;
+
+        return o;
+    }
+
+    /// <summary>强制启用自动化的环境变量名（值为 <c>1</c> 或 <c>true</c> 时生效，仅本次进程）。</summary>
+    public const string ForceEnableEnvironmentVariable = "HMI_AUTOMATION_FORCE";
+
+    private static bool IsForceEnabled()
+    {
+        var value = Environment.GetEnvironmentVariable(ForceEnableEnvironmentVariable);
+        return value is not null
+            && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>读设置文件；缺失/损坏回退到该角色的安全默认值。</summary>
+    private static AutomationOptions LoadPersistedOrDefaults(string role)
+    {
         var normalized = AutomationRoles.Normalize(role)
             ?? throw new ArgumentException($"未知的自动化角色: {role}", nameof(role));
 

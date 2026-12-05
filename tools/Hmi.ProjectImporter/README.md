@@ -65,7 +65,7 @@ get_screen / list_tags / analyze_layout / render_screen
 3. 画面/报警规则不同时，在 `Hmi.ProjectGeneration/Profiles/` 增加 profile，并在配置里把 `project.profile` 指向它；
 4. 用 `--config` 指定新配置生成。
 
-当前内置 profile 为 `vietnam-screw`，负责现有 20 屏布局、报警/配方和关键扫描变量判定。后续若需要“零代码新增版式”，再单独把 `ScreenBuilder` 模板化为布局 DSL。
+当前内置 profile 为 `vietnam-screw`，负责现有 21 屏布局、报警/配方和关键扫描变量判定。后续若需要“零代码新增版式”，再单独把 `ScreenBuilder` 模板化为布局 DSL。
 
 ## 数据源
 
@@ -123,7 +123,7 @@ get_screen / list_tags / analyze_layout / render_screen
 - 报警：`Alarm_0..3` 逐位文本取 `Config/alarm-texts.json`（PLC 实际只定义 12/7/4/22 位，未定义位不生成报警定义）。
 - 默认 `Scan=Event`（不轮询）；画面/报警引用设 `Slow`（500ms），关键状态（报警位、轴当前位置、使能、模式）设 `Normal`（200ms）。
 - 变量裁剪：`tags.pruneUnreferenced=true` 时，画面/报警/配方/取样组都没引用的变量（含数组的未用元素）不写进工程，整组被清空的变量表一并移除。越南螺丝机2 开启后由 13443 条降到 281 条（源表照旧全量解析，统计与清单仍报「源表/工程」两个口径）。
-- 画面（1024×600，20 张）：首页、操作说明、自动操作、输入信号监控 ×2、输出信号监控 ×2、手动（轨道轴/顶升轴/气缸操作）、参数（轴/位置/时间/系统/调机专用）、配方、报警查询，另加 3 条中层导航条（手动/参数/IO 页族）。
+- 画面（1024×600，21 张）：首页、操作说明、自动操作、输入信号监控 ×2、输出信号监控 ×2、手动（轨道轴/顶升轴/气缸操作）、参数（轴/位置/时间/系统/调机专用）、配方、报警查询，另加 3 条中层导航条（手动/参数/IO 页族）和 1 张顶层公共状态条（2–17 号页共用）。
 - 变量表里没有的绑定不会建控件（`ScreenBuilder.Resolve` 返回 null），需要保留版式的位置用「—」占位或禁用按钮。
 
 ## 配置项速查（`Config/vietnam-screw.json`）

@@ -18,7 +18,7 @@ public sealed class Screen
 
     // ─── 重叠窗口引用（EBPro 三层语义，从下到上） ───
 
-    /// <summary>底层窗口 ID（可为 null）：位于主画面背景色之下</summary>
+    /// <summary>底层窗口 ID（可为 null）：位于主画面背景色之上、中层画面之下（公共底图/装饰等）</summary>
     public string? BottomScreenId { get; set; }
 
     /// <summary>中层窗口 ID（可为 null）：位于主画面背景色之上、主画面控件之下</summary>
@@ -34,6 +34,41 @@ public sealed class Screen
     public ColorArgb? OverlayColor { get; set; } = new ColorArgb(128, 0, 0, 0);
 
     // ─── 工具方法 ───
+
+    /// <summary>
+    /// 按画面顺序递归枚举全部控件（含 <c>GroupContainer</c> 内的子控件）。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="GetAllReferencedTagNames"/> 的收集口径一致：子控件靠反射读 <c>Children</c>，
+    /// 因为 Hmi.Core 不能引用 Hmi.Controls（控件具体类型在更上层）。
+    /// 运行时解析地址偏移、收集直接地址元数据都走这一份遍历，避免"组内控件被漏掉"。
+    /// </remarks>
+    public static IEnumerable<Widget> EnumerateWidgets(IEnumerable<Screen> screens)
+    {
+        foreach (var screen in screens)
+        {
+            if (screen == null) continue;
+            foreach (var w in EnumerateWidgets(screen.Widgets))
+                yield return w;
+        }
+    }
+
+    /// <summary>递归枚举控件集合（含组容器子控件）。</summary>
+    public static IEnumerable<Widget> EnumerateWidgets(IEnumerable<Widget> widgets)
+    {
+        foreach (var w in widgets)
+        {
+            if (w == null) continue;
+            yield return w;
+
+            var childrenProp = w.GetType().GetProperty("Children", BindingFlags.Public | BindingFlags.Instance);
+            if (childrenProp?.GetValue(w) is IEnumerable<Widget> children)
+            {
+                foreach (var child in EnumerateWidgets(children))
+                    yield return child;
+            }
+        }
+    }
 
     /// <summary>
     /// 收集指定画面列表中所有控件引用的 TagName / DirectAddress / Bindings.TagName。
@@ -58,13 +93,20 @@ public sealed class Screen
         {
             if (w == null) continue;
 
-            // 1. 按 DataSource 路由：直接地址模式 → 收 DirectAddress；变量模式 → 收 TagName
+            // 1. 按 DataSource 路由：直接地址模式 → 收生效地址（含偏移）；变量模式 → 收 TagName
             if (w is IHasDataBinding d)
             {
                 if (d.DataSource == DataSourceType.DirectAddress)
                 {
-                    if (!string.IsNullOrEmpty(d.DirectAddress))
-                        names.Add(d.DirectAddress);
+                    // 必须收「偏移解析后」的地址：控件运行时读的是这个 key，
+                    // 收基址会建出一个没人用的虚拟 Tag，控件永远读不到值。
+                    var effectiveAddress = d.EffectiveDirectAddress;
+                    if (!string.IsNullOrEmpty(effectiveAddress))
+                        names.Add(effectiveAddress);
+
+                    // 索引变量本身也要常驻轮询，否则运行时拿不到它的值，偏移永远不生效。
+                    if (!string.IsNullOrEmpty(d.DirectAddressOffsetTag))
+                        names.Add(d.DirectAddressOffsetTag);
                 }
                 else
                 {

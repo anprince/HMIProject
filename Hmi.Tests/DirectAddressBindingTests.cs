@@ -85,4 +85,92 @@ public class DirectAddressBindingTests
     {
         Assert.Equal(expected, AddressParser.IsBitArea(address));
     }
+
+    // ─── 地址偏移：有效地址 → 绑定 key / 收集口径 ───
+
+    [Fact]
+    public void GetBindingKey_DirectAddress_WithResolvedAddress_UsesResolved()
+    {
+        var w = new LampWidget
+        {
+            DataSource = DataSourceType.DirectAddress,
+            DirectAddress = "D100",
+            DirectDeviceId = "PLC1",
+        };
+
+        Assert.Equal("PLC1|D100", w.GetBindingKey());
+
+        w.SetResolvedDirectAddress("D103");
+        Assert.Equal("PLC1|D103", w.GetBindingKey());
+        Assert.Equal("D103", w.EffectiveDirectAddress);
+    }
+
+    [Fact]
+    public void EffectiveDirectAddress_FallsBackToBase_WhenNotResolved()
+    {
+        var w = new LampWidget
+        {
+            DataSource = DataSourceType.DirectAddress,
+            DirectAddress = "D100",
+            DirectAddressOffset = 4,
+            DirectAddressOffsetTag = "参数.索引",
+        };
+
+        // 设计期/尚未解析：偏移配置不改变基地址，避免 Studio 预览与保存结果不一致
+        Assert.Equal("D100", w.EffectiveDirectAddress);
+        Assert.Equal("D100", w.GetBindingKey());
+    }
+
+    [Fact]
+    public void Clone_KeepsOffsetConfiguration_DropsResolvedAddress()
+    {
+        var w = new LampWidget
+        {
+            DataSource = DataSourceType.DirectAddress,
+            DirectAddress = "D100",
+            DirectAddressOffset = 5,
+            DirectAddressOffsetTag = "参数.索引",
+        };
+        w.SetResolvedDirectAddress("D105");
+
+        var clone = (LampWidget)w.DeepClone();
+
+        Assert.Equal(5, clone.DirectAddressOffset);
+        Assert.Equal("参数.索引", clone.DirectAddressOffsetTag);
+        // 解析结果是运行时状态，不能跟着复制（否则换了索引变量还读旧地址）
+        Assert.Equal("D100", clone.EffectiveDirectAddress);
+    }
+
+    [Fact]
+    public void Screen_GetAllReferencedTagNames_CollectsEffectiveAddressAndIndexTag()
+    {
+        var widget = new LampWidget
+        {
+            DataSource = DataSourceType.DirectAddress,
+            DirectAddress = "D100",
+            DirectAddressOffsetTag = "参数.索引",
+        };
+        widget.SetResolvedDirectAddress("D105");
+
+        var screen = new Screen { Widgets = { widget } };
+        var names = Screen.GetAllReferencedTagNames(new[] { screen });
+
+        Assert.Contains("D105", names);       // 运行时实际轮询的是生效地址
+        Assert.DoesNotContain("D100", names);  // 基址不建无用的虚拟 Tag
+        Assert.Contains("参数.索引", names);    // 索引变量必须跟着轮询
+    }
+
+    [Fact]
+    public void Screen_EnumerateWidgets_RecursesGroupChildren()
+    {
+        var child = new LampWidget { DataSource = DataSourceType.DirectAddress, DirectAddress = "M1" };
+        var group = new Hmi.Controls.GroupContainerWidget();
+        group.Children.Add(child);
+        var screen = new Screen { Widgets = { group } };
+
+        var widgets = Screen.EnumerateWidgets(new[] { screen }).ToList();
+
+        Assert.Contains(group, widgets);
+        Assert.Contains(child, widgets);
+    }
 }

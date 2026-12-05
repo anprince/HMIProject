@@ -4,7 +4,7 @@ using Hmi.ProjectGeneration.Services;
 namespace Hmi.ProjectGeneration.Profiles;
 
 /// <summary>
-/// 越南螺丝机默认 profile：复用现有 19 屏版式、报警/配方规则与关键扫描变量判定。
+/// 越南螺丝机默认 profile：复用现有 21 屏版式、报警/配方规则与关键扫描变量判定。
 /// </summary>
 public sealed class VietnamScrewProfile : IProjectGenerationProfile
 {

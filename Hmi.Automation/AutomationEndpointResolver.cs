@@ -73,7 +73,8 @@ public static class AutomationEndpointResolver
     }
 
     /// <summary>某角色「怎么才能跑起来」的自救指引（各自成句、以句号结尾，便于直接拼接）。</summary>
-    private static string EnableHint(string role) => role switch
+    /// <remarks>CLI 的 <c>hmi studio --wait-ready</c> 超时提示也复用它——同一句指引只写一处。</remarks>
+    public static string EnableHint(string role) => role switch
     {
         AutomationRoles.Runtime =>
             $"请启动运行端：它的自动化默认开启且只读，配置文件 {AutomationSettingsStore.PathFor(AutomationRoles.Runtime)}"

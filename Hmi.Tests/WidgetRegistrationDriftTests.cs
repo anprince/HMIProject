@@ -332,4 +332,32 @@ public class WidgetRegistrationDriftTests
         Assert.True(restored.Loop);
         Assert.Equal(65, restored.Volume);
     }
+
+    /// <summary>
+    /// 每个数据绑定控件的 Schema 都要暴露「地址偏移 / 偏移索引变量」两行，且编辑器口径正确
+    /// （Numeric / TagPicker）。漏了的话：属性面板看不到、AI/自动化侧也生成不出来。
+    /// </summary>
+    [Fact]
+    public void DataBoundWidgetSchema_ExposesAddressOffsetRows()
+    {
+        var registry = WidgetRegistry.CreateDefault();
+        var dataBoundSchemas = registry.GetAllSchemas()
+            .Where(s => typeof(IHasDataBinding).IsAssignableFrom(s.WidgetType))
+            .ToList();
+
+        Assert.NotEmpty(dataBoundSchemas);
+
+        foreach (var schema in dataBoundSchemas)
+        {
+            var offset = schema.Properties.FirstOrDefault(p =>
+                p.Name == nameof(IHasDataBinding.DirectAddressOffset));
+            Assert.NotNull(offset);
+            Assert.Equal("Numeric", offset!.Editor);
+
+            var indexTag = schema.Properties.FirstOrDefault(p =>
+                p.Name == nameof(IHasDataBinding.DirectAddressOffsetTag));
+            Assert.NotNull(indexTag);
+            Assert.Equal("TagPicker", indexTag!.Editor);
+        }
+    }
 }

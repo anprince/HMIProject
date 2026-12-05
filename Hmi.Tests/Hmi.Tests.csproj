@@ -38,6 +38,8 @@
     <ProjectReference Include="..\Hmi.Runtime\Hmi.Runtime.csproj" />
     <!-- 离线诊断/升级工具的确定性修复规则必须被测试覆盖（工具是兼容知识的唯一存放处） -->
     <ProjectReference Include="..\tools\Hmi.ProjectDoctor\Hmi.ProjectDoctor.csproj" />
+    <!-- CLI 与 MCP 的 parity（同源输出）+ 退出码契约必须被测试锁住 -->
+    <ProjectReference Include="..\tools\Hmi.Cli\Hmi.Cli.csproj" />
   </ItemGroup>
 
 </Project>

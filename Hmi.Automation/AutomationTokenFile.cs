@@ -7,8 +7,14 @@ using System.Text.Json.Serialization;
 namespace Hmi.Automation;
 
 /// <summary>连接信息文件中对外暴露的连接信息（agent 读它拿端口与令牌，无需人工复制粘贴）。</summary>
+/// <param name="Ready">
+/// 目标是否已真正就绪（工程已打开 + 首帧渲染完成）。端点启动与工程加载是两件事：
+/// 只凭「文件存在」判断会让调用方在工程还没打开时就开始调工具。旧版本文件没有这个字段，
+/// 反序列化后为 false——语义仍是「不确定是否就绪」，符合保守预期。
+/// </param>
 public sealed record AutomationTokenFileDto(
-    int Pid, string Role, int Port, string Url, string Token, string? ProjectPath, string StartedAt);
+    int Pid, string Role, int Port, string Url, string Token, string? ProjectPath, string StartedAt,
+    bool Ready = false);
 
 /// <summary>
 /// 本机自动化连接信息文件：<c>%LOCALAPPDATA%\HmiStudio\automation.token.{role}.json</c>。
@@ -81,6 +87,46 @@ public static class AutomationTokenFile
             DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
 
         File.WriteAllText(PathFor(role), JsonSerializer.Serialize(dto, Options));
+    }
+
+    /// <summary>
+    /// 标记「目标已真正就绪」（工程打开完成、首帧已渲染），并顺带刷新工程路径。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 只在**本进程自己写的**那份连接信息上生效：文件不存在（自动化未启用）或文件属于别的 pid 时
+    /// 一律不动——否则会凭空造出一份"可连通"的假信号，或被上一个实例的残留文件误导。
+    /// </para>
+    /// <para>
+    /// 采用「写临时文件 + 原子替换」：调用方（CLI 的 <c>--wait-ready</c>）会高频轮询这份文件，
+    /// 直接原地覆盖会让它读到半截 JSON。<c>pid/port/token</c> 一律沿用原值，绝不重算。
+    /// </para>
+    /// </remarks>
+    public static void MarkReady(string role, string? projectPath)
+    {
+        var normalized = AutomationRoles.Normalize(role);
+        if (normalized is null) return;
+
+        var current = TryReadFile(PathFor(normalized));
+        if (current is null || current.Pid != Environment.ProcessId) return;
+
+        var updated = current with
+        {
+            Ready = true,
+            ProjectPath = string.IsNullOrWhiteSpace(projectPath) ? current.ProjectPath : projectPath,
+        };
+
+        try
+        {
+            var path = PathFor(normalized);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(updated, Options));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // 就绪标记失败不影响宿主运行；CLI 侧会因为等不到 ready 而超时，原因仍可从日志看出
+        }
     }
 
     /// <summary>读取某角色的连接信息；文件不存在或损坏（含半写状态）时返回 null。不判进程存活。</summary>

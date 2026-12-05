@@ -123,7 +123,33 @@
 - **F03** 行业模板库（水处理/包装/暖通/注塑/产线）
 - **F06** 数据记录报表与打印（Excel/PDF、班次/日报表）· **F07** 配方版本对比强化
 - **F18** 更多 PLC 品牌与串口变体（欧姆龙 FINS、台达、施耐德）
-- **F21** CLI/SDK 与二次开发样例（扩展 Hmi.Demo）· **F25** 趋势图交互增强 · **F26** AI 能力深化（基于 Hmi.Agent）· **F27** 软件更新与生命周期（差分更新/回退）
+- **F21** CLI/SDK 与二次开发样例（**已部分完成 2026-12-01**：`tools/Hmi.Cli` 落地离线命令 + `hmi studio/runtime --wait-ready`；
+  剩余两项见下方「F21 剩余部分」）· **F25** 趋势图交互增强 · **F26** AI 能力深化（基于 Hmi.Agent）· **F27** 软件更新与生命周期（差分更新/回退）
+
+### F21 剩余部分（2026-12-01 记录，暂不排期）
+
+**已完成**：`tools/Hmi.Cli` → `hmi.exe`，离线命令（info/screens/screen/tags/devices/alarms/check/script-check/
+layout/render）+ build/test + status/studio/runtime；stdout 与 MCP 工具结果逐字节一致（`Hmi.Tests/ProjectCliTests` 的 parity 用例）；
+就绪信号 `AutomationTokenFile.MarkReady` 两端接线，`hmi studio/runtime --wait-ready` 已实测（Studio 与 Runtime 均 exit 0）。
+详见 `tools/Hmi.Cli/README.md` 与 `docs/AUTOMATION.md` 第六节。
+
+**待办 1：三个命令行工具合并成单一 `hmi`**
+- 现状：`tools/Hmi.ProjectImporter`（PLC CSV → 工程）、`tools/Hmi.ProjectDoctor`（旧格式诊断/修复）、
+  `tools/Hmi.Cli`（工程查询与进程生命周期）三套参数解析各写一份，都是 `main(command, options)` 形状。
+- 目标：`hmi doctor <inspect|fix|report|schema>`、`hmi generate --config …` 成为子命令，旧 exe 退化成
+  「转调 + 打印已迁移提示」的薄壳（或直接删除，届时确认是否还有外部脚本依赖）。
+- 前置改造：`Hmi.ProjectDoctor/Program.cs` 是 `internal` + 私有 `Main`，需把命令分发改成可调用入口；
+  `Hmi.ProjectImporter` 已把逻辑放在 `Hmi.ProjectGeneration`，只需加 CLI 适配（`Hmi.Cli` 需引用 `Hmi.ProjectGeneration`）。
+- 风险：`docs`/`tools/*/README.md`、`.codebuddy/skills/*` 里引用的旧命令需要同步；`Hmi.Tests` 目前直接引用
+  ProjectDoctor 的 `FixRules`，合并时要保留可测入口。
+- 暂不做理由：三个工具各自稳定、无脚本依赖；合并不带来能力增量，只减少一处参数解析重复。
+
+**待办 2：二次开发 SDK 样例**
+- 目标：外部开发者能「不改本仓库源码」扩展：控件插件（`插件控件开发指南.md` 已有约定）、
+  驱动插件（`PlcType` + `HmiPlcFactory` 的扩展点）、脚本片段。
+- 形态建议：`samples/` 下三个最小工程 + 一份 `docs/SDK.md`（扩展点清单、版本兼容承诺、打包方式），
+  参考 `Hmi.Plugins.Sample`（已在 `Hmi.Studio` 的 ModuleCatalog 里挂载，可直接当模板）。
+- 暂不做理由：插件体系本身（F20）尚未定稿，SDK 文档会随接口变动反复重写——等 F20 落地后再写。
 
 ---
 

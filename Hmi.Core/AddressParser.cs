@@ -53,4 +53,16 @@ public static partial class AddressParser
             return false;
         return registerType is "X" or "Y" or "M" or "B" or "S";
     }
+
+    /// <summary>
+    /// 直接地址模式未声明 <c>DirectDataType</c> 时的默认数据类型：
+    /// 位区（X/Y/M/B/S）为 <see cref="DataType.Bool"/>，其余（D 字区、西门子 DBW 等）为 <see cref="DataType.Int16"/>。
+    /// </summary>
+    /// <remarks>
+    /// 位区必须默认 Bool：ModbusPro 本地驱动对位区仅 <c>ReadBool</c> 能正确读取，
+    /// 按 Int16 轮询会返回 Bad，导致控件显示自复位。虚轮询（直接地址自动建虚拟 Tag）与
+    /// 地址偏移的步长换算都必须用同一口径，故收敛到 Core 一处。
+    /// </remarks>
+    public static DataType DefaultDataType(string address)
+        => IsBitArea(address) ? DataType.Bool : DataType.Int16;
 }

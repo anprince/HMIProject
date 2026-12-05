@@ -273,6 +273,8 @@ public sealed class WidgetRegistry
         // ─── 系统 (8) ───
         RegisterWidget<ScreenJumpWidget>(r, nameof(WidgetType.ScreenJump), "画面跳转", "系统", "ArrowRight",
             static (rd, w, dm) => rd.RenderJump((ScreenJumpWidget)w, dm));
+        RegisterWidget<PopupWindowWidget>(r, nameof(WidgetType.PopupWindow), "弹出窗口", "系统", "WindowRestore",
+            static (rd, w, dm) => rd.RenderPopupButton((PopupWindowWidget)w, dm));
         RegisterWidget<BitStateSetWidget>(r, nameof(WidgetType.BitStateSet), "位状态设置", "系统", "Sliders",
             static (rd, w, dm) => rd.RenderBitStateSet((BitStateSetWidget)w, dm));
         RegisterWidget<GaugeWidget>(r, nameof(WidgetType.Gauge), "仪表盘", "图表", "Gauge",

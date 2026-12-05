@@ -3,7 +3,7 @@ namespace Hmi.Core;
 /// <summary>分层画面的层位（按 EBPro 的 z 序：底层 → 中层 → 顶层）</summary>
 public enum ScreenLayerKind
 {
-    /// <summary>底层：位于主画面背景色之下（背景图等；主画面背景不透明时会被盖住）</summary>
+    /// <summary>底层：位于主画面背景色之上、中层画面之下（公共底图/装饰等）</summary>
     Bottom = 0,
 
     /// <summary>中层：位于主画面背景色之上、主画面控件之下（导航条等）</summary>

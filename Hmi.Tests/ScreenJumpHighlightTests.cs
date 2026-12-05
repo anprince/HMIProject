@@ -143,7 +143,7 @@ public class ScreenJumpHighlightTests
 
         var design = (Grid)renderer.RenderLayered(bottom, null, main, null, designMode: true);
         Assert.Equal(ScreenRenderer.DesignDimmedOpacity, design.Children[0].Opacity);  // 底层
-        Assert.Equal(1.0, design.Children[1].Opacity);                                  // 主背景不降
+        Assert.Equal(1.0, design.Children[1].Opacity);                                  // 主控件不降
 
         var runtime = (Grid)renderer.RenderLayered(bottom, null, main, null, designMode: false);
         Assert.Equal(1.0, runtime.Children[0].Opacity);                                 // 运行端不降透明

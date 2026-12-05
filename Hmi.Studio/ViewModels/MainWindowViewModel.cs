@@ -43,6 +43,17 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string? _currentProjectPath;
     [ObservableProperty] private bool _isDirty;
 
+    // ─── 最近打开方案（「文件」下拉里的二级子菜单） ───
+
+    /// <summary>仓库读出来的原样快照（顺序即最近性）。UI 只看下面投影后的集合。</summary>
+    private List<RecentProjectInfo> _recentSnapshot = new();
+
+    /// <summary>最近打开方案（已投影成菜单条目，含「当前工程」标记）</summary>
+    public ObservableCollection<RecentProjectMenuItem> RecentProjects { get; } = new();
+
+    /// <summary>有没有最近记录：没有时子菜单置灰，免得点开一个空壳面板</summary>
+    public bool HasRecentProjects => RecentProjects.Count > 0;
+
     /// <summary>
     /// 最近一次打开工程时的格式诊断（成功时可能只有警告，失败时是阻断性报告）。
     /// 供自动化工具把"为什么打不开"原样回传给调用方，而不是一句笼统的失败。
@@ -130,7 +141,12 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private double _zoomLevel = 1.0;
     [ObservableProperty] private double _gridSize = 10.0;
     [ObservableProperty] private bool _isGridVisible;
-    [ObservableProperty] private bool _snapToGrid = true;
+
+    /// <summary>
+    /// 网格吸附开关。默认关闭：拖动/放置控件完全按像素自由移动（Agent 生成的任意像素布局不会被挪动）；
+    /// 只有显式开启（画布右键「开启网格吸附」/ 关闭时的「关闭网格吸附」）后，拖动才按 <see cref="GridSize"/> 对齐。
+    /// </summary>
+    [ObservableProperty] private bool _snapToGrid;
 
     /// <summary>画板深浅开关：true=深色画板（默认），false=浅色画板。仅影响设计器画布衬底，不改变画面纸 WYSIWYG。</summary>
     [ObservableProperty] private bool _isLightBoard;
@@ -231,7 +247,11 @@ public partial class MainWindowViewModel : ObservableObject
 
         // 传入文本解析器：否则画布上的 @lang:key 会原样显示成键名（报警条就是典型：设计预览里
         // 显示的是一串英文键，运行时才被替换成"无报警"）
-        Renderer = new ScreenRenderer(widgetRegistry, ResolveDesignText);
+        Renderer = new ScreenRenderer(widgetRegistry, ResolveDesignText)
+        {
+            // 弹窗元件在设计画布上要显示"弹的哪张画面"，渲染器本身不持有工程，这里注入查名委托
+            ScreenNameResolver = id => Project?.FindScreen(id)?.Name,
+        };
         Toolbox = new ToolboxViewModel(widgetRegistry);
         PropertyPanel = new PropertyPanelViewModel();
         ProjectTree = new ProjectTreeViewModel(widgetRegistry);
@@ -244,6 +264,11 @@ public partial class MainWindowViewModel : ObservableObject
         ScriptEditor.ScriptModified += MarkDirty;
 
         ProjectTree.ShowWelcomeHint();
+
+        // 构造函数不能 await：最近列表必须在这里先拉一次，否则重启后「文件 → 最近打开方案」
+        // 会一直是空的，直到用户自己保存/打开过一次。内部已吞掉异常，失败只降级为空列表。
+        _ = RefreshRecentProjectsAsync();
+
         Log("HMI Studio ready. 42 widgets available.");
     }
 
@@ -341,7 +366,7 @@ public partial class MainWindowViewModel : ObservableObject
                 && (System.IO.File.Exists(CurrentProjectPath) || System.IO.Directory.Exists(CurrentProjectPath)))
             {
                 await _projectService.SaveAsync(Project, CurrentProjectPath);
-                await _recentProjectRepository.AddOrUpdateAsync(CurrentProjectPath, System.IO.Path.GetFileNameWithoutExtension(CurrentProjectPath));
+                await RecordRecentProjectAsync(CurrentProjectPath);
                 Log($"工程已保存: {CurrentProjectPath}");
                 OnSaved();
             }
@@ -375,7 +400,7 @@ public partial class MainWindowViewModel : ObservableObject
 
             CurrentProjectPath = filePath;
             await _projectService.SaveAsync(Project, CurrentProjectPath);
-            await _recentProjectRepository.AddOrUpdateAsync(CurrentProjectPath, System.IO.Path.GetFileNameWithoutExtension(CurrentProjectPath));
+            await RecordRecentProjectAsync(CurrentProjectPath);
             Log($"工程已另存为: {CurrentProjectPath}");
             OnSaved();
         }
@@ -399,37 +424,78 @@ public partial class MainWindowViewModel : ObservableObject
         ValidateDirectAddressDeviceOnSave();
         CurrentProjectPath = path;
         await _projectService.SaveAsync(Project, path);
-        await _recentProjectRepository.AddOrUpdateAsync(path, System.IO.Path.GetFileNameWithoutExtension(path));
+        await RecordRecentProjectAsync(path);
         Log($"工程已保存: {path}");
         OnSaved();
     }
 
     /// <summary>
-    /// 保存前校验（不阻断）：直接地址模式但未选目标设备的控件，运行时绑定 Key 会退化为纯地址
-    /// （如 D20），而其它同地址控件若选了设备则为复合 Key（如 ModbusPro|D20）——两者指向不同
-    /// 缓存条目，写入控件更新后显示控件读不到值。此处输出警告日志与状态栏提示，提前暴露配置缺陷。
+    /// 保存前校验（不阻断）：
+    /// ① 直接地址模式但未选目标设备的控件，运行时绑定 Key 会退化为纯地址（如 D20），
+    ///    而其它同地址控件若选了设备则为复合 Key（如 ModbusPro|D20）——两者指向不同缓存条目，
+    ///    写入控件更新后显示控件读不到值；
+    /// ② 地址偏移配置问题（变量模式下误配、索引变量不在变量表、基地址不可偏移）。
+    /// 此处输出警告日志与状态栏提示，提前暴露配置缺陷。
     /// </summary>
     private void ValidateDirectAddressDeviceOnSave()
     {
         if (Project?.Screens == null) return;
 
         var missing = new List<string>();
+        var offsetIssues = new List<string>();
+        var tagNames = Project.AllTags.Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
+
         foreach (var screen in Project.Screens)
         {
             if (screen == null) continue;
             foreach (var w in EnumerateWidgetsDeep(screen.Widgets))
             {
                 if (w is not IHasDataBinding d) continue;
-                if (d.DataSource != DataSourceType.DirectAddress) continue;
+                var label = $"{screen.Name} : {(string.IsNullOrEmpty(w.Name) ? w.GetType().Name : w.Name)}";
+                var hasOffset = d.DirectAddressOffset != 0 || !string.IsNullOrEmpty(d.DirectAddressOffsetTag);
+
+                if (d.DataSource != DataSourceType.DirectAddress)
+                {
+                    if (hasOffset)
+                        offsetIssues.Add($"{label} 的数据来源是「变量」，地址偏移不会生效" +
+                                         $"（偏移 {d.DirectAddressOffset}，索引 {d.DirectAddressOffsetTag ?? "(空)"}）");
+                    continue;
+                }
+
                 if (!string.IsNullOrEmpty(d.DirectAddress) && string.IsNullOrEmpty(d.DirectDeviceId))
-                    missing.Add($"{screen.Name} : {(string.IsNullOrEmpty(w.Name) ? w.GetType().Name : w.Name)} @ {d.DirectAddress}");
+                    missing.Add($"{label} @ {d.DirectAddress}");
+
+                if (!hasOffset) continue;
+
+                if (!string.IsNullOrEmpty(d.DirectAddressOffsetTag) && !tagNames.Contains(d.DirectAddressOffsetTag!))
+                    offsetIssues.Add($"{label} 的偏移索引变量「{d.DirectAddressOffsetTag}」不在变量表中");
+
+                if (string.IsNullOrEmpty(d.DirectAddress)) continue;
+
+                var type = d.DirectDataType ?? AddressParser.DefaultDataType(d.DirectAddress);
+                var plcType = Project.Devices.FirstOrDefault(x => x.Id == d.DirectDeviceId)?.PlcType
+                              ?? Project.Devices.FirstOrDefault()?.PlcType;
+                // 只配了索引变量时静态偏移为 0，用 1 探测一次以校验地址本身可偏移（0 会短路成功）
+                var probeShift = d.DirectAddressOffset != 0 ? d.DirectAddressOffset : 1;
+                if (!PlcAddressOffset.TryApply(d.DirectAddress, probeShift, type, plcType, out _, out var addressError))
+                    offsetIssues.Add($"{label} @ {d.DirectAddress} 地址偏移不可用：{addressError}");
             }
         }
-        if (missing.Count == 0) return;
 
-        Logger.Warn("保存校验：{Count} 个直接地址控件未选目标设备: {Items}", missing.Count, string.Join("; ", missing));
-        Log($"[校验] {missing.Count} 个直接地址控件未选目标设备（运行时将兜底到首个设备/本机内存，可能与其它同地址控件的绑定 Key 不一致）：\n  {string.Join("\n  ", missing)}");
-        StatusText = $"已保存，但有 {missing.Count} 个直接地址控件未选目标设备（详见输出窗口）";
+        if (missing.Count > 0)
+        {
+            Logger.Warn("保存校验：{Count} 个直接地址控件未选目标设备: {Items}", missing.Count, string.Join("; ", missing));
+            Log($"[校验] {missing.Count} 个直接地址控件未选目标设备（运行时将兜底到首个设备/本机内存，可能与其它同地址控件的绑定 Key 不一致）：\n  {string.Join("\n  ", missing)}");
+        }
+
+        if (offsetIssues.Count > 0)
+        {
+            Logger.Warn("保存校验：{Count} 处地址偏移配置有问题: {Items}", offsetIssues.Count, string.Join("; ", offsetIssues));
+            Log($"[校验] {offsetIssues.Count} 处地址偏移配置有问题（运行时将退回基地址或忽略偏移）：\n  {string.Join("\n  ", offsetIssues)}");
+        }
+
+        if (missing.Count > 0 || offsetIssues.Count > 0)
+            StatusText = $"已保存，但有 {missing.Count} 个直接地址控件未选目标设备、{offsetIssues.Count} 处地址偏移配置问题（详见输出窗口）";
     }
 
     /// <summary>深度遍历画面控件（穿透分组容器 GroupContainerWidget.Children）。</summary>
@@ -545,20 +611,22 @@ public partial class MainWindowViewModel : ObservableObject
         RefreshCanvas();
         Mark("RefreshCanvas");
 
-        // 加入最近工程列表
-        await _recentProjectRepository.AddOrUpdateAsync(filePath, System.IO.Path.GetFileNameWithoutExtension(filePath));
+        // 加入最近工程列表（顺带刷新「文件 → 最近打开方案」子菜单）
+        await RecordRecentProjectAsync(filePath);
         Mark("RecentProject 写入");
         Log($"工程已打开: {filePath}");
+
+        // 就绪信号：自动化端点是在 OnStartup 里先于本方法启动的，连接信息文件早就存在，
+        // 只靠「文件出现」无法区分「端点起来了」和「工程真的打开了」——CLI 的
+        // `hmi studio --wait-ready` 就是在等这一句落盘。未启用自动化时 MarkReady 自己会跳过。
+        Hmi.Automation.AutomationTokenFile.MarkReady(Hmi.Automation.AutomationRoles.Studio, filePath);
+
         return ProjectOpenResult.Opened;
     }
 
     /// <summary>由工程路径解析工程目录（兼容 .hproj 文件与工程文件夹两种形态），无路径时返回 null</summary>
     private static string? ResolveProjectDirectory(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var full = System.IO.Path.GetFullPath(path);
-        return System.IO.Directory.Exists(full) ? full : System.IO.Path.GetDirectoryName(full);
-    }
+        => Hmi.Automation.ProjectPathHelper.DirectoryOf(path);
 
     // ─── 控件操作 ───
 
@@ -776,6 +844,54 @@ public partial class MainWindowViewModel : ObservableObject
     {
         if (!SnapToGrid || GridSize <= 0) return value;
         return Math.Round(value / GridSize) * GridSize;
+    }
+
+    /// <summary>切换网格吸附开关（画布右键菜单，文案为「开启网格吸附」/「关闭网格吸附」随状态切换）。</summary>
+    [RelayCommand]
+    private void ToggleSnapToGrid()
+    {
+        SnapToGrid = !SnapToGrid;
+        Log($"网格吸附: {(SnapToGrid ? "开" : "关")}");
+    }
+
+    /// <summary>设置网格大小（画布右键菜单「网格大小」，参数形如 "5"/"10"/"20"/"50"）</summary>
+    [RelayCommand]
+    private void SetGridSize(string? value)
+    {
+        if (!double.TryParse(value, out var size)) return;
+        GridSize = Math.Clamp(size, 1, 200);
+        Log($"网格大小: {GridSize:F0}px");
+    }
+
+    // ─── 画布缩放 ───
+
+    /// <summary>画布缩放下限（Ctrl+滚轮与右键菜单共用）。</summary>
+    public const double MinZoom = 0.25;
+
+    /// <summary>画布缩放上限（Ctrl+滚轮与右键菜单共用）。</summary>
+    public const double MaxZoom = 4.0;
+
+    /// <summary>右键菜单「放大/缩小」每次的缩放步长（Ctrl+滚轮一格为 5%，菜单点一次直接给 10%）。</summary>
+    private const double ZoomStep = 0.10;
+
+    /// <summary>放大画布（右键菜单「放大」，与 Ctrl+滚轮共用上下限）</summary>
+    [RelayCommand]
+    private void ZoomIn() => SetZoom(ZoomLevel + ZoomStep);
+
+    /// <summary>缩小画布（右键菜单「缩小」）</summary>
+    [RelayCommand]
+    private void ZoomOut() => SetZoom(ZoomLevel - ZoomStep);
+
+    /// <summary>重置缩放为 100%（右键菜单「重置缩放」，与 Ctrl+0 效果一致）</summary>
+    [RelayCommand]
+    private void ResetZoom() => SetZoom(1.0);
+
+    private void SetZoom(double zoom)
+    {
+        var clamped = Math.Clamp(zoom, MinZoom, MaxZoom);
+        if (Math.Abs(clamped - ZoomLevel) < 0.0001) return;
+        ZoomLevel = clamped;
+        Log($"缩放: {ZoomLevel:P0}");
     }
 
     /// <summary>复制选中控件到内存剪贴板</summary>
@@ -1211,6 +1327,129 @@ public partial class MainWindowViewModel : ObservableObject
     private void OpenSolutionList()
     {
         _studioDialogService.ShowSolutionList(_recentProjectRepository, this);
+    }
+
+    // ─── 最近打开方案（「文件」下拉里的二级子菜单） ───
+
+    /// <summary>当前工程一变，「最近打开方案」里那条的勾要跟着挪。</summary>
+    partial void OnCurrentProjectPathChanged(string? value) => RebuildRecentMenu();
+
+    /// <summary>读盘 → 更新快照 → 重建菜单。启动、写入、清除后各调一次。</summary>
+    private async Task RefreshRecentProjectsAsync()
+    {
+        try
+        {
+            _recentSnapshot = await _recentProjectRepository.LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            // 最近列表只是便捷入口，读不出来不能拖垮启动
+            Logger.Warn(ex, "读取最近工程列表失败");
+            _recentSnapshot = new List<RecentProjectInfo>();
+        }
+
+        RebuildRecentMenu();
+    }
+
+    /// <summary>按当前快照重建菜单集合（≤10 条，整体重建最省心，不会残留已删除的项）。</summary>
+    private void RebuildRecentMenu()
+    {
+        var items = RecentProjectMenuBuilder.Build(_recentSnapshot, CurrentProjectPath);
+
+        RecentProjects.Clear();
+        foreach (var item in items)
+            RecentProjects.Add(item);
+
+        OnPropertyChanged(nameof(HasRecentProjects));
+    }
+
+    /// <summary>
+    /// 记一次"打开/保存到某路径"，并把子菜单刷到最新。
+    /// 所有写最近记录的地方都走这里：散着写容易漏刷新，菜单和磁盘就对不上了。
+    /// </summary>
+    private async Task RecordRecentProjectAsync(string path)
+    {
+        try
+        {
+            await _recentProjectRepository.AddOrUpdateAsync(path, System.IO.Path.GetFileNameWithoutExtension(path));
+        }
+        catch (Exception ex)
+        {
+            // 记录失败不该影响保存/打开本身
+            Logger.Warn(ex, "写入最近工程记录失败: {Path}", path);
+        }
+
+        await RefreshRecentProjectsAsync();
+    }
+
+    /// <summary>摘掉一条失效记录（工程被删/改名）。</summary>
+    private async Task RemoveRecentProjectAsync(string path)
+    {
+        try
+        {
+            await _recentProjectRepository.RemoveAsync(path);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn(ex, "移除最近工程记录失败: {Path}", path);
+        }
+
+        await RefreshRecentProjectsAsync();
+    }
+
+    /// <summary>
+    /// 打开最近列表里的一条。
+    /// 参数必须是 <see cref="string"/> 路径：Menu 会在展开时按参数类型算 CanExecute，
+    /// 换成记录对象会直接抛强转异常（VM8 那边真机崩过）。
+    /// </summary>
+    [RelayCommand]
+    private async Task OpenRecentProject(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        try
+        {
+            // 记录可能是很久以前留下的：文件被删/移动后给明确提示，并顺手摘掉这条死记录
+            if (!System.IO.File.Exists(path) && !System.IO.Directory.Exists(path))
+            {
+                await RemoveRecentProjectAsync(path);
+                _dialogService.ShowWarning($"工程已不存在，已从最近列表移除:\n{path}", "打开工程失败");
+                return;
+            }
+
+            var result = await OpenProjectFromPathAsync(path);
+            if (result == ProjectOpenResult.PathNotFound)
+            {
+                await RemoveRecentProjectAsync(path);
+                _dialogService.ShowWarning($"工程路径不存在:\n{path}", "打开工程失败");
+            }
+            // FormatIncompatible 已在 OpenProjectFromPathAsync 内部弹过带诊断的窗口，这里不再补提示
+        }
+        catch (Exception ex)
+        {
+            Log($"打开最近工程失败: {ex.Message}");
+            Logger.Error(ex, "打开最近工程失败: {Path}", path);
+            _dialogService.ShowError($"打开工程失败:\n{ex.Message}", "错误");
+        }
+    }
+
+    /// <summary>清空最近记录（连带把磁盘上的 recent.json 一起清掉）。</summary>
+    [RelayCommand]
+    private async Task ClearRecentProjects()
+    {
+        try
+        {
+            await _recentProjectRepository.SaveAsync(new List<RecentProjectInfo>());
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn(ex, "清空最近工程记录失败");
+        }
+
+        _recentSnapshot = new List<RecentProjectInfo>();
+        RebuildRecentMenu();
+        Log("最近打开记录已清除");
+        StatusText = "最近打开记录已清除";
     }
 
     [RelayCommand]
@@ -1736,8 +1975,8 @@ public partial class MainWindowViewModel : ObservableObject
 
         // 引用检查：控件/报警/脚本/配方/采样组是否引用该变量 FullName
         string fullName = tag.FullName;
-        int widgetRefs = Project.Screens.Sum(s => s.Widgets.Count(w =>
-            w is IHasDataBinding b && b.TagName == fullName));
+        int widgetRefs = Project.Screens.Sum(s => EnumerateWidgetsDeep(s.Widgets).Count(w =>
+            w is IHasDataBinding b && (b.TagName == fullName || b.DirectAddressOffsetTag == fullName)));
         int alarmRefs = Project.AllAlarms.Count(a => a.TagName == fullName);
         int sampleRefs = Project.SampleGroups.Sum(sg => sg.TagNames.Count(n => n == fullName));
         int totalRefs = widgetRefs + alarmRefs + sampleRefs;

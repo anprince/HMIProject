@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Hmi.Controls;
 using Hmi.Core;
 using Hmi.Studio.Services;
@@ -65,6 +66,10 @@ public partial class MainWindow : Window
                 {
                     _vm.OpenSolutionListCommand.Execute(null);
                 }), System.Windows.Threading.DispatcherPriority.Loaded);
+
+                // 交互式启动（无命令行工程）也要给出就绪信号：此时 shell 已上屏、没有待加载的工程，
+                // 对 CLI 而言就是「可以连了」。带工程启动时由 OpenProjectFromPathAsync 在加载完成后标记。
+                Hmi.Automation.AutomationTokenFile.MarkReady(Hmi.Automation.AutomationRoles.Studio, null);
             }
         };
 
@@ -520,9 +525,71 @@ public partial class MainWindow : Window
         iconRestore.Visibility = WindowState == WindowState.Maximized ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // ═══════════════════════════════════════════
+    //  「文件 → 最近打开方案」子菜单
+    // ═══════════════════════════════════════════
+
+    /// <summary>悬停即展开（模板换过之后，WPF 原生菜单那套 hover 语义不再生效，这里显式处理）。</summary>
+    private void MenuRecent_MouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is MenuItem item && item.IsEnabled)
+            item.IsSubmenuOpen = true;
+    }
+
+    private void MenuRecent_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not MenuItem item) return;
+
+        // MenuItem 的默认行为是"点击切换"：悬停已经展开后再点一下会收起来，
+        // 用户感觉是"点不动"。这里统一成"点击只展开"。
+        item.IsSubmenuOpen = true;
+        e.Handled = true;
+    }
+
+    private void RecentItem_Click(object sender, RoutedEventArgs e)
+    {
+        // 命令由 MenuItem 在 Click 之后自己执行：这里延后一拍再收弹层，
+        // 否则先拆掉 Popup 有可能连命令一起丢掉。
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,
+            new Action(() => ClosePopup(sender, e)));
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e)
+    {
+        // 失焦时弹层还挂在最上层会很别扭（StaysOpen=True 后没人替我们关了）
+        if (popupFile.IsOpen) popupFile.IsOpen = false;
+    }
+
+    private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // popupFile 用的是 StaysOpen=True（原因见 XAML 注释），"点空白关闭"由这里兜底。
+        // 点弹层内部不会走到这里——弹层在独立 HWND 里。点 btnFile 要放行，
+        // 否则 ToggleButton 的"展开/收起"会被先关一次再重新打开。
+        if (!popupFile.IsOpen) return;
+        if (e.OriginalSource is DependencyObject source && IsInside(source, btnFile)) return;
+
+        popupFile.IsOpen = false;
+    }
+
+    /// <summary>沿可视树/逻辑树判断 <paramref name="node"/> 是否位于 <paramref name="ancestor"/> 之内。</summary>
+    private static bool IsInside(DependencyObject? node, DependencyObject ancestor)
+    {
+        while (node != null)
+        {
+            if (ReferenceEquals(node, ancestor)) return true;
+            node = node is Visual
+                ? VisualTreeHelper.GetParent(node)
+                : LogicalTreeHelper.GetParent(node);
+        }
+
+        return false;
+    }
+
     private void ClosePopup(object sender, RoutedEventArgs e)
     {
         popupFile.IsOpen = false;
+        // 子菜单是独立 HWND，父级关了它不会自己收，必须显式收起
+        if (menuRecent != null) menuRecent.IsSubmenuOpen = false;
         popupEdit.IsOpen = false;
         popupProject.IsOpen = false;
         popupHelp.IsOpen = false;

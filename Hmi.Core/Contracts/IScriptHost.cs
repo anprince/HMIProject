@@ -25,6 +25,20 @@ public interface IScriptHost
     /// <summary>切换到指定画面（通过 ScreenId）</summary>
     void NavigateTo(string screenId);
 
+    // ─── 弹窗 ───
+
+    /// <summary>
+    /// 把画面以浮动弹窗弹出（居中、带遮罩、可关闭），与画面上的「弹出窗口」元件走同一条路径。
+    /// </summary>
+    /// <remarks>
+    /// 默认空实现：只有运行端注入了弹窗委托的宿主才会真正开窗，
+    /// 这样插件/测试里的自定义宿主实现不会因为接口新增成员而编译失败。
+    /// </remarks>
+    void OpenPopup(string screenId) { }
+
+    /// <summary>关闭弹窗（按画面 Id）；<paramref name="screenId"/> 为 null 时关闭全部。默认空实现，同 <see cref="OpenPopup"/>。</summary>
+    void ClosePopup(string? screenId = null) { }
+
     // ─── 日志 ───
 
     /// <summary>输出日志消息（脚本调试用，写入 NLog Info 级别）</summary>

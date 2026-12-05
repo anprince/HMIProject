@@ -6,8 +6,8 @@ using System.Windows.Controls;
 namespace Hmi.Tests;
 
 /// <summary>
-/// 三层合成的 z 序契约：Bottom → 主背景 → Middle → 主控件 → 遮罩 → Top。
-/// 这里直接检查 RenderLayered 的子元素顺序，防止把 Middle 错当成第二张底层。
+/// 分层合成的 z 序契约：主背景 → Bottom → Middle → 主控件 → 遮罩 → Top。
+/// 这里直接检查 RenderLayered 的子元素顺序，防止把 Middle 错当成第二张底层、或把底色压到共享层之上。
 /// </summary>
 public class ScreenRendererLayerTests
 {
@@ -38,7 +38,7 @@ public class ScreenRendererLayerTests
     }
 
     [Fact]
-    public void RenderLayered_MiddleSitsBetweenMainBackgroundAndMainWidgets() => RunInSta(() =>
+    public void RenderLayered_MainBackgroundSitsUnderBottomAndMiddle() => RunInSta(() =>
     {
         var bottom = NewLayer("bottom", "底层");
         var middle = NewLayer("middle", "中层");
@@ -49,13 +49,13 @@ public class ScreenRendererLayerTests
         var grid = (Grid)renderer.RenderLayered(bottom, middle, main, top, designMode: true);
 
         Assert.Equal(5, grid.Children.Count);
-        Assert.Equal(ScreenRenderer.DesignDimmedOpacity, ((FrameworkElement)grid.Children[0]).Opacity); // Bottom
-        Assert.IsType<System.Windows.Shapes.Rectangle>(grid.Children[1]);                              // 主背景
-        Assert.Equal(1.0, ((FrameworkElement)grid.Children[1]).Opacity);
-        Assert.Equal(ScreenRenderer.DesignDimmedOpacity, ((FrameworkElement)grid.Children[2]).Opacity); // Middle
+        Assert.IsType<System.Windows.Shapes.Rectangle>(grid.Children[0]);                              // 主底色：最下
+        Assert.Equal(1.0, ((FrameworkElement)grid.Children[0]).Opacity);
+        Assert.Equal(ScreenRenderer.DesignDimmedOpacity, ((FrameworkElement)grid.Children[1]).Opacity); // 底层：压在底色之上
+        Assert.Equal(ScreenRenderer.DesignDimmedOpacity, ((FrameworkElement)grid.Children[2]).Opacity); // 中层
         Assert.IsType<Canvas>(grid.Children[3]);                                                       // 主控件
         Assert.Equal(1.0, ((FrameworkElement)grid.Children[3]).Opacity);
-        Assert.Equal(ScreenRenderer.DesignDimmedOpacity, ((FrameworkElement)grid.Children[4]).Opacity); // Top
+        Assert.Equal(ScreenRenderer.DesignDimmedOpacity, ((FrameworkElement)grid.Children[4]).Opacity); // 顶层
     });
 
     [Fact]

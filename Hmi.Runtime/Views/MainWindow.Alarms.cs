@@ -101,23 +101,26 @@ public partial class MainWindow
         var activeAlarms = _alarmService.GetActiveAlarms();
         var blink = _alarmService.IsBlinkActive;
 
-        foreach (var (actual, w) in EnumerateWidgets(ScreenHost))
+        foreach (var root in VisibleRenderRoots())
         {
-            switch (w)
+            foreach (var (actual, w) in EnumerateWidgets(root))
             {
-                case AlarmBarWidget abw:
-                    UpdateAlarmBar(actual, activeAlarms, blink, abw);
-                    break;
-                case AlarmDisplayWidget adw:
-                    UpdateAlarmDisplay(actual, activeAlarms, adw);
-                    break;
-                case AlarmHistoryWidget ahw:
-                    // 只做周期性的"该不该查"判定，真正的查询是事件驱动 + 去抖的（见 MainWindow.AlarmHistory.cs）
-                    UpdateAlarmHistory(actual, ahw);
-                    break;
-                case EventDisplayWidget edw:
-                    UpdateEventDisplay(actual, edw);
-                    break;
+                switch (w)
+                {
+                    case AlarmBarWidget abw:
+                        UpdateAlarmBar(actual, activeAlarms, blink, abw);
+                        break;
+                    case AlarmDisplayWidget adw:
+                        UpdateAlarmDisplay(actual, activeAlarms, adw);
+                        break;
+                    case AlarmHistoryWidget ahw:
+                        // 只做周期性的"该不该查"判定，真正的查询是事件驱动 + 去抖的（见 MainWindow.AlarmHistory.cs）
+                        UpdateAlarmHistory(actual, ahw);
+                        break;
+                    case EventDisplayWidget edw:
+                        UpdateEventDisplay(actual, edw);
+                        break;
+                }
             }
         }
     }
@@ -126,10 +129,13 @@ public partial class MainWindow
     private void RefreshEventDisplays()
     {
         if (_currentMainScreen == null) return;
-        foreach (var (actual, w) in EnumerateWidgets(ScreenHost))
+        foreach (var root in VisibleRenderRoots())
         {
-            if (w is EventDisplayWidget edw)
-                UpdateEventDisplay(actual, edw);
+            foreach (var (actual, w) in EnumerateWidgets(root))
+            {
+                if (w is EventDisplayWidget edw)
+                    UpdateEventDisplay(actual, edw);
+            }
         }
     }
 
@@ -611,6 +617,9 @@ public partial class MainWindow
         _uiTimer.Tick += (_, _) =>
         {
             UpdateStatusBar();
+            // 先按索引变量刷新控件地址偏移，再刷新画面：索引变化后本帧就能读到新地址的值
+            // （地址集合变了会在这里重建扫描组，内部有 ≥300ms 节流）
+            SyncAddressOffsets();
             RefreshScreen();
             // 周期兜底刷新报警条/报警列表：与 OnAlarmChanged 事件并行，
             // 确保冷启动后 PLC 已产生的报警（TagCache 收第一条 BatchUpdate 后）

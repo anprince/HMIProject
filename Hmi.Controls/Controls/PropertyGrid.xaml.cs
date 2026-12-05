@@ -274,6 +274,8 @@ public partial class PropertyGrid : UserControl, IPropertyGridOwner
         { nameof(IHasDataBinding.DirectAddress),   w => w is IHasDataBinding d && d.DataSource == DataSourceType.DirectAddress },
         { nameof(IHasDataBinding.DirectDataType),  w => w is IHasDataBinding d && d.DataSource == DataSourceType.DirectAddress },
         { nameof(IHasDataBinding.DirectDeviceId),  w => w is IHasDataBinding d && d.DataSource == DataSourceType.DirectAddress },
+        { nameof(IHasDataBinding.DirectAddressOffset),    w => w is IHasDataBinding d && d.DataSource == DataSourceType.DirectAddress },
+        { nameof(IHasDataBinding.DirectAddressOffsetTag), w => w is IHasDataBinding d && d.DataSource == DataSourceType.DirectAddress },
         { nameof(IHasDataBinding.TagName),         w => w is IHasDataBinding d && d.DataSource == DataSourceType.Variable },
 
         // ── ImageWidget SourceType 联动 ──

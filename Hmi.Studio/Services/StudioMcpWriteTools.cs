@@ -181,7 +181,7 @@ public sealed class StudioMcpWriteTools
         [Description("可选：新名称（不得与其他画面重名）")] string? name = null,
         [Description("可选：新宽度（像素，须 > 0）")] double? width = null,
         [Description("可选：新高度（像素，须 > 0）")] double? height = null,
-        [Description("可选：底层画面（背景图等），传 \"none\" 清除")] string? bottomScreen = null,
+        [Description("可选：底层画面（公共底图/装饰等，位于主底色之上），传 \"none\" 清除")] string? bottomScreen = null,
         [Description("可选：中层画面（导航条等，位于主背景之上、主控件之下），传 \"none\" 清除")] string? middleScreen = null,
         [Description("可选：顶层画面（报警弹窗等），传 \"none\" 清除")] string? topScreen = null,
         [Description("可选：顶层画面是否显示遮罩")] bool? showOverlay = null,

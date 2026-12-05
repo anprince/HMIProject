@@ -56,6 +56,10 @@ public partial class MainWindow
             ScreenHost.Height = _currentMainScreen.Height;
             ScreenHost.Children.Add(layered);
 
+            // 画面重建 = 旧画面的音频元件随之消失（没有"停止"入口可点），先把全部播放停掉。
+            // 放在这里而不是 RegisterWidgetEvents 里：弹窗打开也复用后者，不该掐断主画面背景音。
+            StopAllSoundPlayback();
+
             // 注册控件的交互事件（仅重建时执行一次，避免重复注册）
             RegisterWidgetEvents(ScreenHost);
 
@@ -68,6 +72,9 @@ public partial class MainWindow
         // 每周期更新数据绑定：直接传缓存（只读字典视图）按需查值。
         // 此前每帧 _cache.Snapshot() 会整表拷贝一次（5000 变量 × 5 次/秒），纯 GC 开销。
         UpdateDisplayValues(ScreenHost, _cache);
+
+        // 弹窗：内容数值回填 + 自动关闭 + 位触发（同一 200ms 节拍）
+        RefreshPopups();
     }
 
     /// <summary>
@@ -98,7 +105,13 @@ public partial class MainWindow
     /// 高亮只在切画面时变化，放进 200ms tick 是纯浪费。
     /// </remarks>
     private void RefreshScreenJumpHighlights()
-        => ScreenRenderer.RefreshJumpHighlights(ScreenHost, _currentMainScreen?.Id);
+    {
+        ScreenRenderer.RefreshJumpHighlights(ScreenHost, _currentMainScreen?.Id);
+
+        // 弹窗里的导航按钮同样标出"你在这里"（弹窗内容也是画面）
+        foreach (var popup in _popups)
+            ScreenRenderer.RefreshJumpHighlights(popup.Content, _currentMainScreen?.Id);
+    }
 
     private static IEnumerable<(FrameworkElement actual, Widget w)> EnumerateWidgets(FrameworkElement root)
     {
@@ -180,9 +193,11 @@ public partial class MainWindow
         if (!_bindingMissWarned.Add((w.GetType(), bindingKey))) return;
 
         if (w is not IHasDataBinding d) return;
-        Logger.Warn("[Bind] 控件绑定未命中缓存快照（运行时将读不到值）: widget={Widget}, key={Key}, dataSource={Source}, directAddress={Addr}, device={Device}。" +
-                    "请核对控件的数据来源/直接地址/目标设备与画面轮询虚拟 Tag 是否一致",
-            w.GetType().Name, bindingKey, d.DataSource, d.DirectAddress, d.DirectDeviceId);
+        Logger.Warn("[Bind] 控件绑定未命中缓存快照（运行时将读不到值）: widget={Widget}, key={Key}, dataSource={Source}, " +
+                    "directAddress={Addr}, offset={Offset}, indexTag={IndexTag}, device={Device}。" +
+                    "请核对控件的数据来源/直接地址/地址偏移/目标设备与画面轮询虚拟 Tag 是否一致",
+            w.GetType().Name, bindingKey, d.DataSource, d.EffectiveDirectAddress,
+            d.DirectAddressOffset, d.DirectAddressOffsetTag, d.DirectDeviceId);
     }
 
     /// <summary>
@@ -1084,16 +1099,19 @@ public partial class MainWindow
     /// </summary>
     private void UpdateAnimations(double dt)
     {
-        foreach (var (actual, w) in EnumerateWidgets(ScreenHost))
+        foreach (var root in VisibleRenderRoots())
         {
-            switch (w)
+            foreach (var (actual, w) in EnumerateWidgets(root))
             {
-                case BlowerWidget blower when ShouldRun(blower.Running, blower.Speed * blower.SpeedScale):
-                    AnimateBlower(actual, blower, dt);
-                    break;
-                case ConveyorWidget conveyor when ShouldRun(conveyor.Running, conveyor.Speed * conveyor.SpeedScale):
-                    AnimateConveyor(actual, conveyor, dt);
-                    break;
+                switch (w)
+                {
+                    case BlowerWidget blower when ShouldRun(blower.Running, blower.Speed * blower.SpeedScale):
+                        AnimateBlower(actual, blower, dt);
+                        break;
+                    case ConveyorWidget conveyor when ShouldRun(conveyor.Running, conveyor.Speed * conveyor.SpeedScale):
+                        AnimateConveyor(actual, conveyor, dt);
+                        break;
+                }
             }
         }
     }

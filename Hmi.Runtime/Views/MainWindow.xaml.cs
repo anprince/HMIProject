@@ -107,6 +107,8 @@ public partial class MainWindow : Window, IDisposable
         _alarmService = alarmService;
         _trendBuffer = trendBuffer;
         _renderer = renderer;
+        // 弹窗元件的占位文案需要「画面 Id → 画面名」；渲染器不持有工程，用闭包取当前工程（工程可重复加载）
+        _renderer.ScreenNameResolver = id => _project?.FindScreen(id)?.Name;
         _widgetRegistry = widgetRegistry;
         _auth = authService;
         _auditRepo = auditRepository;
@@ -388,6 +390,14 @@ public partial class MainWindow : Window, IDisposable
         // 按需轮询：收集当前可见画面的 TagName/DirectAddress + 报警常驻引用的变量/直接地址，重建扫描组
         progress?.Report("正在重建扫描组…");
         await Task.Yield();
+
+        // 换工程：变量名解析缓存与偏移解析状态（上次索引值）都属于旧工程，必须先清
+        _cacheKeyByTypedName.Clear();
+        ResetAddressOffsetState();
+
+        // 偏移要在收集之前解析：CollectVisibleTagNames 收的是控件的生效地址
+        SyncAddressOffsets(rebuildIfChanged: false);
+
         var visibleTags = CollectVisibleTagNames();
         CollectAlarmRefs(visibleTags, out var alarmNames);
         visibleTags.UnionWith(alarmNames);
@@ -407,9 +417,8 @@ public partial class MainWindow : Window, IDisposable
         // 解析不到的变量会被丢弃，于是 tracked=false 正好成为"变量名不对"的明确信号。
         //
         // 必须判空再启动：追踪集为空时 TrendBuffer 会记录**所有**变量（见其 Configure 注释）。
-        // 图表控件（历史趋势 / 饼图）的"用户填的变量名 → 缓存键"解析缓存：变量表换了，旧解析结果作废
-        _cacheKeyByTypedName.Clear();
-
+        // 图表控件（历史趋势 / 饼图）的"用户填的变量名 → 缓存键"解析缓存已在上面（换工程时）清空，
+        // 这里不能再清：偏移解析刚用它建好索引变量映射，清掉只会让下一帧重算。
         var trendTags = Screen.GetTrendTagNames(_project.Screens);
         var trendKeys = ResolveVisibleTags(trendTags)
             .Select(t => string.IsNullOrEmpty(t.FullName) ? t.Name : t.FullName)
@@ -509,7 +518,10 @@ public partial class MainWindow : Window, IDisposable
             tagDefs: _project.AllTags.ToList(),
             // 脚本写入成功后注入更新通道：与操作员写入走同一条路，
             // 否则报警评估与其他脚本的 OnTagChange 看不到脚本写入（脚本联动链是断的）
-            publishAction: _engine.PublishValue);
+            publishAction: _engine.PublishValue,
+            // 弹窗：脚本在后台队列执行，建窗口必须回 UI 线程（与 navigateAction 同款编组）
+            popupOpenAction: screenId => Dispatcher.InvokeAsync(() => AutomationOpenPopupForScript(screenId)).Task,
+            popupCloseAction: screenId => Dispatcher.InvokeAsync(() => AutomationClosePopupForScript(screenId)).Task);
 
         // 更新占位 Host 为真实上下文
         _scriptExecutor.SetHost(host);

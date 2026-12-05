@@ -15,6 +15,8 @@ public sealed class ScriptContext : IScriptHost
     private readonly TagCache? _tagCache;
     private readonly DeviceManager? _deviceManager;
     private readonly Func<string, Task>? _navigateAction;
+    private readonly Func<string, Task>? _popupOpenAction;
+    private readonly Func<string?, Task>? _popupCloseAction;
     private readonly Func<string?>? _currentScreenGetter;
     /// <summary>Tag 名 → 设备 ID 映射（用于 WriteTag 定位驱动）</summary>
     private readonly IReadOnlyDictionary<string, string>? _tagDeviceMap;
@@ -37,11 +39,15 @@ public sealed class ScriptContext : IScriptHost
         Func<string?>? currentScreenGetter = null,
         IReadOnlyDictionary<string, string>? tagDeviceMap = null,
         IReadOnlyList<Tag>? tagDefs = null,
-        Action<BatchUpdate>? publishAction = null)
+        Action<BatchUpdate>? publishAction = null,
+        Func<string, Task>? popupOpenAction = null,
+        Func<string?, Task>? popupCloseAction = null)
     {
         _tagCache = tagCache;
         _deviceManager = deviceManager;
         _navigateAction = navigateAction;
+        _popupOpenAction = popupOpenAction;
+        _popupCloseAction = popupCloseAction;
         _currentScreenGetter = currentScreenGetter;
         _tagDeviceMap = tagDeviceMap;
         _publishAction = publishAction;
@@ -191,6 +197,31 @@ public sealed class ScriptContext : IScriptHost
     {
         if (_navigateAction != null)
             _ = _navigateAction(screenId);
+    }
+
+    /// <summary>
+    /// 把画面以浮动弹窗弹出（居中、遮罩、可关闭）。与画面上的「弹出窗口」元件共用同一条运行端路径，
+    /// 因此目标画面的 OnScreenLoad 脚本钩子同样会触发。
+    /// </summary>
+    public void OpenPopup(string screenId)
+    {
+        if (_popupOpenAction == null)
+        {
+            Logger.Warn("[Script] OpenPopup 未生效：脚本宿主未注入弹窗能力（仅有运行端支持，Studio 预览不弹窗）");
+            return;
+        }
+        _ = _popupOpenAction(screenId);
+    }
+
+    /// <summary>关闭弹窗；<paramref name="screenId"/> 为 null 时关闭全部。</summary>
+    public void ClosePopup(string? screenId = null)
+    {
+        if (_popupCloseAction == null)
+        {
+            Logger.Warn("[Script] ClosePopup 未生效：脚本宿主未注入弹窗能力");
+            return;
+        }
+        _ = _popupCloseAction(screenId);
     }
 
     /// <summary>输出日志</summary>

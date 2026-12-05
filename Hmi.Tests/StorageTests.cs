@@ -52,6 +52,47 @@ public class StorageTests
         }
     }
 
+    /// <summary>
+    /// 地址偏移是新增的可缺省字段：必须能随工程往返保存，且加载后不携带运行期解析结果
+    /// （否则换了索引变量仍读旧地址）。
+    /// </summary>
+    [Fact]
+    public async Task RoundTrip_WidgetDirectAddressOffset_Preserved()
+    {
+        var project = new Project { Name = "OffsetProj" };
+        var screen = new Screen { Name = "S1", ScreenNumber = 1 };
+        var widget = new Hmi.Controls.LampWidget
+        {
+            Name = "数组元件",
+            DataSource = DataSourceType.DirectAddress,
+            DirectAddress = "D100",
+            DirectDataType = DataType.Int16,
+            DirectAddressOffset = 4,
+            DirectAddressOffsetTag = "参数.索引",
+        };
+        widget.SetResolvedDirectAddress("D104");
+        screen.Widgets.Add(widget);
+        project.Screens.Add(screen);
+
+        var service = new ProjectService();
+        var dir = Path.Combine(Path.GetTempPath(), $"HmiTest_{Guid.NewGuid():N}");
+
+        try
+        {
+            await service.SaveAsync(project, dir);
+            var loaded = await service.LoadAsync(dir);
+
+            var loadedWidget = Assert.IsType<Hmi.Controls.LampWidget>(loaded.Screens[0].Widgets[0]);
+            Assert.Equal(4, loadedWidget.DirectAddressOffset);
+            Assert.Equal("参数.索引", loadedWidget.DirectAddressOffsetTag);
+            Assert.Equal("D100", loadedWidget.EffectiveDirectAddress); // 解析结果是运行期状态，不落盘
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
 
 
     [Fact]

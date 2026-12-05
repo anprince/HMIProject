@@ -1,5 +1,8 @@
 # Hmi.Mcp — MCP 入口
 
+> 纯离线只读、只想在脚本/CI 里用的场景，可以不配 MCP 客户端，直接用命令行入口
+> `hmi.exe`（`tools/Hmi.Cli`）——输出与本 server 的工具结果逐字节一致。
+
 同一个 exe，两种模式：
 
 | 模式 | 命令 | 作用 | 前提 |
@@ -82,8 +85,8 @@ dotnet build Hmi.Mcp/Hmi.Mcp.csproj -c Release
 
 联机模式（`--http-bridge`）：工具由目标进程提供——Studio 侧 30 个（`studio_status` / `list_widget_types` /
 `add_widget` / `update_widget` / `new_project` / `open_project` / `generate_project_from_config` / `save_project` …），
-Runtime 侧 21 个（`runtime_status` / `script_status` / `dump_tag_quality` / `write_tag` / `set_sim_value` /
-`dump_history` / `screenshot` …）。完整清单见 `docs/AUTOMATION.md`。
+Runtime 侧 27 个（`runtime_status` / `script_status` / `dump_tag_quality` / `write_tag` / `set_sim_value` /
+`dump_history` / `open_popup` / `list_widgets` / `click_widget` / `screenshot` …）。完整清单见 `docs/AUTOMATION.md`。
 
 ## 标准工作流
 

@@ -189,6 +189,143 @@ public sealed class RuntimeMcpTools
             }
         }));
 
+    [McpServerTool, Description("列出当前打开的弹窗（画面/标题/打开时刻/是否模态/来源）。排查「弹窗为什么没出来 / 为什么关不掉」的第一步")]
+    public string list_popups() => Guard("list_popups", null, () => AutomationJson.Serialize(_host.OnUi(() =>
+        _host.Window.AutomationPopupList().Select(p => new
+        {
+            screenId = p.ScreenId,
+            screenName = p.ScreenName,
+            title = p.Title,
+            openedAt = p.OpenedAt,
+            modal = p.Modal,
+            fromAutomation = p.FromAutomation,
+            autoCloseSeconds = p.AutoCloseSeconds,
+        }).ToList())));
+
+    [McpServerTool, Description("打开弹窗：把画面以浮动窗口弹出（居中、可带遮罩，与画面上的「弹出窗口」元件同一条路径）。screen 传画面 Id / 名称 / 编号任一；同画面已打开时返回 ok=true, alreadyOpen=true（不会叠第二个）")]
+    public string open_popup(
+        [Description("画面：Id / 名称 / 编号（任一）")] string screen,
+        [Description("可选：窗口宽度（0=画面宽度）")] double width = 0,
+        [Description("可选：窗口高度（0=画面高度）")] double height = 0,
+        [Description("是否加半透明遮罩并拦截下层点击（默认 true）")] bool modal = true,
+        [Description("可选：多少秒后自动关闭（0=不自动关闭，上限 86400）")] int autoCloseSeconds = 0,
+        [Description("可选：窗口标题（空=画面名）")] string? title = null)
+        => GuardWrite("open_popup", new { screen, width, height, modal, autoCloseSeconds, title }, () => _host.OnUi(() =>
+        {
+            var result = _host.Window.AutomationOpenPopup(screen, width, height, modal, autoCloseSeconds, title);
+
+            if (!result.Ok)
+                return AutomationJson.Serialize(new { ok = false, screen, error = result.Error });
+
+            return AutomationJson.Serialize(new
+            {
+                ok = true,
+                opened = !result.AlreadyOpen,
+                alreadyOpen = result.AlreadyOpen,
+                screenId = result.ScreenId,
+                name = result.ScreenName,
+                width,
+                height,
+                modal,
+                autoCloseSeconds,
+                openPopups = _host.Window.AutomationPopupList().Count,
+            });
+        }));
+
+    [McpServerTool, Description("关闭弹窗：传画面（Id / 名称 / 编号）关它开出的窗口；不传则关闭全部。位触发打开的窗口被关掉后会压住，直到绑定位归零才允许再次自动弹出")]
+    public string close_popup([Description("可选：要关闭的弹窗画面；省略=全部关闭")] string? screen = null)
+        => GuardWrite("close_popup", new { screen }, () => _host.OnUi(() =>
+        {
+            var closed = _host.Window.AutomationClosePopup(screen, out var error);
+
+            return error != null
+                ? AutomationJson.Serialize(new { ok = false, closed = 0, error })
+                : AutomationJson.Serialize(new { ok = true, closed, remaining = _host.Window.AutomationPopupList().Count });
+        }));
+
+    // ─── 控件与点击 ───
+
+    [McpServerTool, Description("列出画面上的控件（Id/类型/名称/位置尺寸/是否可点击/绑定变量/所属图层），是 click_widget 取目标的入口。默认返回当前画面 + 打开中的弹窗")]
+    public string list_widgets(
+        [Description("可选：画面（Id / 名称 / 编号）；省略 = 当前画面的可见控件")] string? screen = null,
+        [Description("是否包含打开中的弹窗里的控件（默认 true）")] bool includePopups = true)
+        => Guard("list_widgets", new { screen, includePopups }, () => _host.OnUi(() =>
+        {
+            var widgets = _host.Window.AutomationListWidgets(screen, includePopups, out var error);
+            if (error != null)
+                return AutomationJson.Serialize(new { ok = false, error });
+
+            return AutomationJson.Serialize(new
+            {
+                ok = true,
+                count = widgets.Count,
+                widgets = widgets.Select(w => new
+                {
+                    id = w.Id,
+                    type = w.Type,
+                    name = w.Name,
+                    x = Math.Round(w.X, 1),
+                    y = Math.Round(w.Y, 1),
+                    width = Math.Round(w.Width, 1),
+                    height = Math.Round(w.Height, 1),
+                    clickable = w.Clickable,
+                    bindingKey = w.BindingKey,
+                    layer = w.Layer,
+                    screenId = w.ScreenId,
+                    screenName = w.ScreenName,
+                }).ToList(),
+            });
+        }));
+
+    [McpServerTool, Description("点击画面元件（等价于操作员点一下）。mode=invoke（默认）直接触发该元件自己的点击事件：不动鼠标、不要求前台，验的是控件接线；mode=input 在元件中心发送真实鼠标点击：验命中/Z序/遮挡，但要求运行端在前台（否则拒绝发送）。返回点击前后的画面与弹窗差异")]
+    public string click_widget(
+        [Description("控件 Id（精确）或名称（大小写不敏感；重名会报错并给出候选 Id）")] string widget,
+        [Description("invoke（默认，派发事件）/ input（真实鼠标点击，需运行端在前台）")] string mode = "invoke")
+        => GuardWrite("click_widget", new { widget, mode }, () => _host.OnUi(() =>
+        {
+            var result = _host.Window.AutomationClickWidget(widget, mode);
+
+            return result.Ok
+                ? AutomationJson.Serialize(new
+                {
+                    ok = true,
+                    widget = new { id = result.WidgetId, type = result.WidgetType, name = result.WidgetName },
+                    mode = result.Mode,
+                    hitType = result.HitType,
+                    navigatedTo = result.Navigated ? result.ScreenAfter : null,
+                    popupOpened = result.PopupOpened,
+                    popupCount = result.PopupCountAfter,
+                })
+                : AutomationJson.Serialize(new { ok = false, error = result.Error });
+        }));
+
+    [McpServerTool, Description("按坐标点击：先做真实命中测试（弹窗遮罩优先，其次画面），再对命中的元素派发点击。用于验证「弹窗遮罩是否吃掉下层点击」「层级谁在上」，不移动鼠标")]
+    public string click_at(
+        [Description("X 坐标")] double x,
+        [Description("Y 坐标")] double y,
+        [Description("坐标系：viewport（默认，可视区坐标）/ screen（画面设计坐标，自动处理滚动）")] string space = "viewport")
+        => GuardWrite("click_at", new { x, y, space }, () => _host.OnUi(() =>
+        {
+            var result = _host.Window.AutomationClickAt(x, y, space);
+
+            return result.Ok
+                ? AutomationJson.Serialize(new
+                {
+                    ok = true,
+                    hit = new
+                    {
+                        type = result.HitType,
+                        widget = result.WidgetId,
+                        widgetType = result.WidgetType,
+                        name = result.WidgetName,
+                    },
+                    navigatedTo = result.Navigated ? result.ScreenAfter : null,
+                    popupOpened = result.PopupOpened,
+                    popupCount = result.PopupCountAfter,
+                })
+                : AutomationJson.Serialize(new { ok = false, error = result.Error });
+        }));
+
     [McpServerTool, Description("列出当前活动报警（Id/消息/优先级/变量/触发时间/事件类型/确认人）")]
     public string list_active_alarms() => Guard("list_active_alarms", null, () => AutomationJson.Serialize(
         _host.OnUi(() => _host.Window.AutomationActiveAlarms().Select(a => new

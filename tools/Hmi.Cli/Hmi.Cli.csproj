@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041</TargetFramework>
+    <!-- 需要 WPF：复用 Hmi.Controls 的离屏渲染（进程本身不创建任何窗口） -->
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- 产物 hmi.exe：命令行入口，便于脚本与 agent 直接调用 -->
+    <AssemblyName>hmi</AssemblyName>
+    <RootNamespace>Hmi.Cli</RootNamespace>
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 全部业务逻辑都在这里（与 Hmi.Mcp / Studio / Runtime 共用同一批纯函数） -->
+    <ProjectReference Include="..\..\Hmi.Automation\Hmi.Automation.csproj" />
+    <!-- 直接调 RenderToPng 之外的 DTO/枚举时需要；随 Automation 传递也稳妥 -->
+    <ProjectReference Include="..\..\Hmi.Core\Hmi.Core.csproj" />
+  </ItemGroup>
+
+</Project>

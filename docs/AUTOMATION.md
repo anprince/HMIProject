@@ -9,6 +9,9 @@
 | **离线** | `Hmi.Mcp.exe`（stdio） | 无（不需要软件在运行） | 只读：工程结构、布局分析、静态检查、画面渲染 |
 | **联机** | Studio / Runtime 内嵌（Streamable HTTP） | 软件已运行且开启自动化服务 | 读 + 写：改控件（可撤销）、运行端导航/读写变量/仿真/截图 |
 
+另有**命令行入口** `hmi.exe`（`tools/Hmi.Cli`）：给脚本/CI 用的非 MCP 通道，覆盖上表的离线能力
+外加进程启停，见[第六节](#六命令行入口hmiexe)。
+
 ---
 
 ## 一、离线通道（Hmi.Mcp）
@@ -133,9 +136,9 @@ Studio（30 个）：
 `open_project(path)`：无对话框打开已有 `.hproj` 或开发目录；当前工程脏时拒绝。
 用户手改保存后，继续用 `get_screen` / `update_widget` / `save_project` 修改当前工程，不要重跑生成器。
 
-Runtime（21 个）：
-- 读：`runtime_status` / `dump_tag_quality` / `read_tag` / `dump_trend` / `dump_history` / `list_screens` / `navigate` / `list_active_alarms` / `screenshot` / `script_status`
-- 写：`write_tag` / `set_sim_value` / `set_sim_behavior` / `ack_alarm`
+Runtime（27 个）：
+- 读：`runtime_status` / `dump_tag_quality` / `read_tag` / `dump_trend` / `dump_history` / `list_screens` / `navigate` / `list_widgets` / `list_popups` / `list_active_alarms` / `screenshot` / `script_status`
+- 写：`write_tag` / `set_sim_value` / `set_sim_behavior` / `ack_alarm` / `open_popup` / `close_popup` / `click_widget` / `click_at`
 - 用户与会话：`list_users` / `current_user` / `check_permission`（读）；`login` / `logout` / `change_password`（需 WriteRuntime——登录改的是操作员会话，不碰变量，但通道上仍按写权限闸门管理；**只读部署下无法远程登录**，被画面安全级别拦住的 navigate 会提示这一点）
 - 探针：`automation_probe`
 
@@ -162,6 +165,32 @@ Runtime（21 个）：
 远程导航的用法：先 `list_screens` 取目标，再 `navigate` 切换。`navigate` 的 `screen` 与 Studio 侧一样接受
 **Id / 名称 / 编号**任一（三处复用同一个解析器，报错都带可用画面清单）；找不到目标时返回
 `{ "ok": false, "error": "..." }` 而不是静默成功。
+
+弹窗（`open_popup` / `list_popups` / `close_popup`）：`open_popup` 把任意画面以浮动窗口弹在运行画面上，
+与画面上的「弹出窗口」元件走同一条路径（居中、可带遮罩/标题栏/✕，尺寸缺省用画面自身尺寸）。
+三处口径要注意：
+
+- **同画面已打开时不会叠第二个**：返回 `ok=true, alreadyOpen=true`。要换形态（尺寸/遮罩）先 `close_popup` 再开。
+- **`close_popup` 不带参数 = 关闭全部**（含操作员手动开的窗口）。位触发打开的窗口被关掉后会**压住**，
+  直到绑定位归零才允许再次自动弹出——所以"关掉后 200ms 又弹回来"不是 bug；此时检查该位是否仍为 1。
+- **`open_popup`/`close_popup` 需 WriteRuntime**：只读部署下无法远程开窗（与 `login` 同口径）。
+
+`list_popups` 的 `fromAutomation=true` 表示窗口是 agent/脚本开的（工程里找不到对应元件是正常的），
+`false` 表示由画面元件打开。
+
+点击（`list_widgets` / `click_widget` / `click_at`）：点画面元件等价于操作员点一下，两条路各有分工——
+
+- `click_widget(id)`（默认 `mode:"invoke"`）直接触发元件自己的点击事件：**不动鼠标、不要求前台**，
+  验的是"控件接线对不对"（点按钮是否写值/跳画面/开弹窗/触发脚本）。返回点击前后的画面与弹窗差异。
+- `click_widget(id, mode:"input")` 在元件中心发真实鼠标点击：验命中测试、Z 序、遮挡；
+  要求运行端在前台，**否则直接拒绝发送**（避免把点击打到别的程序上）。
+- `click_at(x, y)` 先做真实命中测试（弹窗遮罩优先，其次画面）再对命中元素派发：专门验
+  "弹窗遮罩是否吃掉下层点击""层级谁在上"，不移动鼠标。
+
+注意 `invoke` 通过 ≠ 真机能点到（可能被弹窗/遮罩挡住），验遮挡请用 `click_at` 或 `mode:"input"`；
+只读显示类控件（文本/指示灯/趋势等）不支持点击，改用 `write_tag`。
+
+典型验收套路：`list_widgets` 取 Id → `click_widget(id)` → `screenshot` 看图确认 → 需要时再点弹窗里的按钮。
 
 Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 
@@ -220,3 +249,29 @@ Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 - MCP 宿主用的是自己的 `WebApplication` 容器：实例工具类必须经 `AutomationMcpHost.Start` 的 `configureServices` 回调注册，宿主应用（Prism）的注册**不会流入**。
 - 所有对 ViewModel / 窗口的访问必须经 `OnUi` / `OnUiAsync` 回到 UI 线程。
 - 运行端门面是 `MainWindow.Automation.cs`（partial），通过转发私有成员实现，**不改动任何既有代码**。
+
+---
+
+## 六、命令行入口（`hmi.exe`）
+
+MCP 之外的第二条**非 LLM** 通道：`tools/Hmi.Cli` → 产物 `hmi.exe`。它同样只是
+`Hmi.Automation` 纯函数的薄包装，**stdout 与 MCP 工具结果逐字节一致**（`Hmi.Tests/ProjectCliTests`
+的 parity 用例锁住这一点），区别只在于有进程退出码、无需 MCP 客户端配置、可进 CI。
+
+| 能力 | 命令 |
+|---|---|
+| 工程只读查询 | `hmi info` / `screens` / `screen` / `tags` / `devices` / `alarms` |
+| 静态检查与出图 | `hmi check` / `script-check` / `layout --all` / `render --all` |
+| 构建与测试 | `hmi build` / `hmi test`（与 MCP 的 `build` / `run_tests` 共用 `BuildRunner`） |
+| 进程生命周期 | `hmi status` / `hmi studio -p <工程>` / `hmi runtime -p <工程>` |
+
+**就绪语义**：连接信息文件里的 `ready: true`（`AutomationTokenFile.MarkReady`）。Studio 的端点在
+`OnStartup` 里先于工程加载启动，因此「文件存在」并不等于「可调工具」——`hmi studio --wait-ready`
+等的就是工程打开后的这句标记。运行端的 `Start` 已在首帧渲染之后，所以它标记即真就绪。
+
+**强制启用**：`hmi studio` / `hmi runtime` 会给子进程设置 `HMI_AUTOMATION_FORCE=1`
+（`AutomationSettingsStore.LoadForStartup` 读它，仅本次进程、不写回设置文件），
+保证无人值守启动能拿到端点；手动启动 Studio 仍走「设置页显式开启」的默认边界。
+
+详见 `tools/Hmi.Cli/README.md`（命令清单）与 `docs/CLI.md`（场景剧本 + 排障表）。
+**改控件/点击/截图仍只能用 MCP**——那些需要 UI 线程亲和性。

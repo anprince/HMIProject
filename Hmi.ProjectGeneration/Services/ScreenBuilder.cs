@@ -6,7 +6,11 @@ namespace Hmi.ProjectGeneration.Services;
 
 /// <summary>
 /// 按 EBpro 原版参考图（1024×600）重建画面：公共骨架（顶部状态条 + 左侧竖排导航 + 底部故障复位）
-/// 由模板方法统一绘制，各页只填内容，保证 16 屏视觉完全一致。
+/// 由模板方法统一绘制，各页只填内容，保证各屏视觉完全一致。
+/// <para>
+/// 顶部状态条**不再逐页绘制**：它是一张独立的顶层公共画面（<see cref="CommonStatusBarId"/>，编号 90），
+/// 16 张内容页通过 <see cref="Screen.TopScreenId"/> 共用；左侧竖排导航同理走中层（编号 91–93）。
+/// </para>
 /// <para>
 /// 所有绑定都经 <see cref="Resolve"/>：变量表里没有的变量不会建控件（等效于删除绑定），
 /// 需要保留版式的位置改用 <see cref="Placeholder"/> 显示「—」或禁用按钮。
@@ -37,6 +41,9 @@ public sealed class ScreenBuilder
     public const string NavManualId = "scr-nav-manual";
     public const string NavParamId = "scr-nav-param";
     public const string NavIoId = "scr-nav-io";
+
+    // ─── 公共状态条（顶层）ID ───
+    public const string CommonStatusBarId = "scr-status-bar";
 
     // ─── 版式 ───
     private const double W = 1024;
@@ -115,6 +122,17 @@ public sealed class ScreenBuilder
 
         // 导航条作为中层：位于主画面背景色之上、主画面控件之下（与 EBPro 的 Middle underlay 对齐）
         screens.AddRange(new[] { BuildManualRail(), BuildParamRail(), BuildIoRail() });
+
+        // 顶部状态条作为顶层公共画面：16 张内容页共用一份，页面里不再各画一条。
+        // 只按编号 2..17 接线——1 号首页自带抬头，91–93 只作为中层被引用、不作为主画面显示。
+        var statusBar = BuildCommonStatusBar();
+        screens.Add(statusBar);
+        foreach (var screen in screens)
+        {
+            if (screen.ScreenNumber is >= 2 and <= 17)
+                screen.TopScreenId = CommonStatusBarId;
+        }
+
         return screens;
     }
 
@@ -173,7 +191,6 @@ public sealed class ScreenBuilder
     private Screen BuildHelp()
     {
         var s = NewScreen(HelpId, "操作说明", 2);
-        AddStatusBar(s);
         AddTitleBar(s, "操作说明", FullContentX, FullContentW);
         AddFaultReset(s);
 
@@ -226,7 +243,6 @@ public sealed class ScreenBuilder
     private Screen BuildAuto()
     {
         var s = NewScreen(AutoId, "自动操作", 3);
-        AddStatusBar(s);
         AddTitleBar(s, "自动操作界面", FullContentX, FullContentW);
 
         // 标题条右侧：直通模式 / 蜂鸣器 / 照明
@@ -359,7 +375,6 @@ public sealed class ScreenBuilder
         var count = id is IoIn1Id or IoOut1Id ? 32 : 24;
         var range = $"{prefix}{Oct(startIndex)}-{prefix}{Oct(startIndex + count - 1)}";
         var s = NewScreen(id, $"{title} {range}", number);
-        AddStatusBar(s);
         AddTitleBar(s, $"{title}　{range}", RailContentX, RailContentW);
         AddFaultReset(s);
         var perColumn = 16;
@@ -417,7 +432,6 @@ public sealed class ScreenBuilder
     private Screen BuildManualAxis()
     {
         var s = NewScreen(ManualAxisId, "轨道轴", 8);
-        AddStatusBar(s);
         AddTitleBar(s, "产品取放模组操作界面 · 轨道轴", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -438,7 +452,6 @@ public sealed class ScreenBuilder
     private Screen BuildManualLift()
     {
         var s = NewScreen(ManualLiftId, "顶升轴", 9);
-        AddStatusBar(s);
         AddTitleBar(s, "产品取放模组操作界面 · 顶升轴", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -543,7 +556,6 @@ public sealed class ScreenBuilder
     private Screen BuildManualCylinder()
     {
         var s = NewScreen(ManualCylinderId, "气缸操作", 10);
-        AddStatusBar(s);
         AddTitleBar(s, "轨道输送模组操作界面 · 气缸操作", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -614,7 +626,6 @@ public sealed class ScreenBuilder
     private Screen BuildParamAxis()
     {
         var s = NewScreen(ParamAxisId, "轴参数", 11);
-        AddStatusBar(s);
         AddTitleBar(s, "轴运动参数设置界面", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -688,7 +699,6 @@ public sealed class ScreenBuilder
     private Screen BuildParamPosition()
     {
         var s = NewScreen(ParamPositionId, "位置参数", 12);
-        AddStatusBar(s);
         AddTitleBar(s, "位置参数设置界面（Unit: mm）", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -732,7 +742,6 @@ public sealed class ScreenBuilder
     private Screen BuildParamTime()
     {
         var s = NewScreen(ParamTimeId, "时间参数", 13);
-        AddStatusBar(s);
         AddTitleBar(s, "时间参数设置界面（单位：S）", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -772,7 +781,6 @@ public sealed class ScreenBuilder
     private Screen BuildParamSystem()
     {
         var s = NewScreen(ParamSystemId, "系统参数", 14);
-        AddStatusBar(s);
         AddTitleBar(s, "系统参数设置界面", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -820,7 +828,6 @@ public sealed class ScreenBuilder
     private Screen BuildParamTune()
     {
         var s = NewScreen(ParamTuneId, "调机专用", 15);
-        AddStatusBar(s);
         AddTitleBar(s, "调试参数设置界面", RailContentX, RailContentW);
         AddFaultReset(s);
 
@@ -887,7 +894,6 @@ public sealed class ScreenBuilder
     private Screen BuildRecipe()
     {
         var s = NewScreen(RecipeId, "配方", 16);
-        AddStatusBar(s);
         AddTitleBar(s, "配方管理界面", FullContentX, FullContentW);
         AddFaultReset(s);
 
@@ -941,7 +947,6 @@ public sealed class ScreenBuilder
     private Screen BuildAlarm()
     {
         var s = NewScreen(AlarmId, "报警查询", 17);
-        AddStatusBar(s);
 
         var history = new AlarmHistoryWidget
         {
@@ -967,11 +972,24 @@ public sealed class ScreenBuilder
         return s;
     }
 
+    // ═══════════════════════════ 公共状态条（顶层）═══════════════════════════
+
+    /// <summary>
+    /// 顶部 40px 状态条只在这里画一次，由 16 张内容页通过 <see cref="Screen.TopScreenId"/> 共用。
+    /// 背景必须透明：它是顶层画面，任何底色都会盖住主画面。
+    /// </summary>
+    private Screen BuildCommonStatusBar()
+    {
+        var bar = NewTransparentScreen(CommonStatusBarId, "公共状态条", 90);
+        AddStatusBar(bar);
+        return bar;
+    }
+
     // ═══════════════════════════ 导航条（中层）═══════════════════════════
 
     private Screen BuildManualRail()
     {
-        var nav = NewNavScreen(NavManualId, "导航-手动", 91);
+        var nav = NewTransparentScreen(NavManualId, "导航-手动", 91);
         AddRail(nav, new[]
         {
             ("主画面", HomeId),
@@ -984,7 +1002,7 @@ public sealed class ScreenBuilder
 
     private Screen BuildParamRail()
     {
-        var nav = NewNavScreen(NavParamId, "导航-参数", 92);
+        var nav = NewTransparentScreen(NavParamId, "导航-参数", 92);
         AddRail(nav, new[]
         {
             ("主画面", HomeId),
@@ -999,7 +1017,7 @@ public sealed class ScreenBuilder
 
     private Screen BuildIoRail()
     {
-        var nav = NewNavScreen(NavIoId, "导航-IO", 93);
+        var nav = NewTransparentScreen(NavIoId, "导航-IO", 93);
         AddRail(nav, new[]
         {
             ("主画面", HomeId),
@@ -1011,7 +1029,7 @@ public sealed class ScreenBuilder
         return nav;
     }
 
-    private Screen NewNavScreen(string id, string name, int number) => new()
+    private Screen NewTransparentScreen(string id, string name, int number) => new()
     {
         Id = id,
         Name = name,

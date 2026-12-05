@@ -98,7 +98,7 @@ Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
 
 `Id / Name / ScreenNumber / Width / Height / BackgroundColor / Widgets / MinSecurityLevel / Transition / TransitionMs`。
 
-**分层窗口引用**（所有窗口平等，靠引用决定运行时层级）：`BottomScreenId`、`MiddleScreenId`、`TopScreenId`、`ShowOverlay`、`OverlayColor`。层序对齐 EBPro：Bottom → 主背景 → Middle → 主控件 → 遮罩 → Top。引用**只认画面自身**（无工程级默认兜底，见 `ScreenLayerResolver`）。
+**分层窗口引用**（所有窗口平等，靠引用决定运行时层级）：`BottomScreenId`、`MiddleScreenId`、`TopScreenId`、`ShowOverlay`、`OverlayColor`。层序：主背景 → Bottom → Middle → 主控件 → 遮罩 → Top（底色永远最下，底层画面压在其上）。引用**只认画面自身**（无工程级默认兜底，见 `ScreenLayerResolver`）。
 
 工具方法 `Screen.GetAllReferencedTagNames(screens)`：收集全部控件引用的变量名/地址（按 `DataSource` 路由，含多值 `TagNames`、`Slices`、`Bindings`，并递归 `GroupContainer` 子控件）——按需轮询的输入。
 
@@ -112,10 +112,12 @@ Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
 |---|---|
 | `IHasBorder` | `BackgroundColor` / `BorderBrush` / `BorderThickness` / `BorderRadius` |
 | `IHasFont` | `FontFamily` / `FontWeight` / `FontStyle` / `TextAlignment` / `VerticalAlignment` |
-| `IHasDataBinding` | `DataSource` / `TagName` / `DirectAddress` / `DirectDataType` / `DirectDeviceId` + 默认方法 `GetBindingKey()` |
+| `IHasDataBinding` | `DataSource` / `TagName` / `DirectAddress` / `DirectDataType` / `DirectDeviceId` / `DirectAddressOffset` / `DirectAddressOffsetTag` + 默认方法 `GetBindingKey()` / `EffectiveDirectAddress` / `SetResolvedDirectAddress()` |
 | `IHasInteraction` | `IsEnabled` |
 
 `DataBoundWidget`（`Hmi.Controls`）= `Widget + IHasDataBinding` 的中间基类，**运行时按需轮询只扫描 `IHasDataBinding`**，需要 PLC 数据的控件必须继承它。
+
+**直接地址偏移**（数组/多工位复用）：`DirectAddressOffset`（固定元素偏移）+ `DirectAddressOffsetTag`（索引变量）只对 `DataSource=DirectAddress` 生效，最终地址 = 基地址按「偏移 + 索引值」个元素宽度移动，读写/轮询统一走 `EffectiveDirectAddress`。元素宽度换算在 `Hmi.Core/PlcAddressOffset`：位区（X/Y/M/B/S）1 位、Int16/UInt16/Byte/Bool/String/Raw 1 字、Int32/UInt32/Float 2 字、Int64/UInt64/Double 4 字；`X`/`Y` 按八进制进位；西门子 S7 地址数字是字节偏移（字类 ×2，`Byte` ×1）；点位地址（`M0.0`/`D100.5`）与无尾随数字的地址明确报错不偏移。运行时 `Hmi.Engine/AddressOffsetResolver` 每 200ms 解析一次，索引质量非 Good 时沿用上次有效值，地址集合真的变化才重建扫描组（≥300ms 节流）。
 
 ### 4.5 报警
 
@@ -295,7 +297,7 @@ return schema.RenderFactory(this, widget, designMode);
 
 **其他机制**：
 - Undo/Redo：`IUndoableCommand` + `UndoRedoManager`，批量操作用 `GroupUndoCommand`。
-- 保存前校验：直接地址控件未选目标设备时日志 + 状态栏警告（穿透 `GroupContainer` 深遍历），不阻断。
+- 保存前校验：直接地址控件未选目标设备、地址偏移配置问题（变量模式误配 / 索引变量不在变量表 / 基地址不可偏移）时日志 + 状态栏警告（穿透 `GroupContainer` 深遍历），不阻断。
 - 占位控件：2 种"功能开发中"控件被 `DevWipTypes` 拦截并提示（视频播放器 / 配方调用）；音频播放器已落地，网页浏览器已按决策整体移除。
 
 ---

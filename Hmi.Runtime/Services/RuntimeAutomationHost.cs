@@ -56,6 +56,11 @@ public sealed class RuntimeAutomationHost
         options.Port = _host.Port;
         AutomationTokenFile.Write(options, _host.Url);
 
+        // 运行端的 Start 由 App.RunStartupSequenceAsync 在「主窗口 Show + 首帧渲染完成」之后调用，
+        // 所以这里一标记就是真就绪（工程已加载）。将来若把 Start 提前到加载之前，
+        // 必须同时把这条就绪语义搬走，否则 `hmi runtime --wait-ready` 会过早返回。
+        AutomationTokenFile.MarkReady(AutomationRoles.Runtime, options.ProjectPath);
+
         Log.Info("[Automation] Runtime 已启动: {Url} pid={Pid} 连接信息={TokenFile}",
             _host.Url, Environment.ProcessId, AutomationTokenFile.PathFor(AutomationRoles.Runtime));
         return true;

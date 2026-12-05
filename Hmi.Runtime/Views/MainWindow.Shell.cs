@@ -32,6 +32,10 @@ public partial class MainWindow
         // 触点落在画面控件矩形内，HitTestWidget 会误命中并吞掉事件）。
         if (IsPointOverKeypad(pt) || _editingWidget != null) return;
 
+        // 弹窗（含遮罩）上的触摸原样放行：遮罩要能触发"点窗外关闭"、弹窗内控件要能正常点击；
+        // 交给 HitTestWidget 会被判成画面控件而 Handled=true。
+        if (IsPointOverPopup(pt)) return;
+
         var hit = HitTestWidget(pt);
         if (hit != null)
         {
@@ -331,13 +335,17 @@ public partial class MainWindow
             ? _localizer.GetString("logout", "登出")
             : _localizer.GetString("login", "登录");
 
-        foreach (var fe in CollectDescendants(ScreenHost))
+        // 画面宿主 + 打开中的弹窗内容都要回填（弹窗里的"当前用户"元件也会跟着登录状态变）
+        foreach (var root in VisibleRenderRoots())
         {
-            if (fe is System.Windows.Controls.TextBlock tb && tb.Tag as string == "UserDisplayText")
-                tb.Text = text;
-            else if (fe is System.Windows.Controls.Button btn && btn.Tag is UserLoginWidget ulw
-                     && ulw.DisplayMode == UserLoginDisplayMode.Login)
-                btn.Content = loginLabel;
+            foreach (var fe in CollectDescendants(root))
+            {
+                if (fe is System.Windows.Controls.TextBlock tb && tb.Tag as string == "UserDisplayText")
+                    tb.Text = text;
+                else if (fe is System.Windows.Controls.Button btn && btn.Tag is UserLoginWidget ulw
+                         && ulw.DisplayMode == UserLoginDisplayMode.Login)
+                    btn.Content = loginLabel;
+            }
         }
     }
 

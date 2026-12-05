@@ -1,8 +1,10 @@
 using System.Text;
 using System.Text.Json;
+using Hmi.Controls;
 using Hmi.Core;
 using Hmi.ProjectGeneration;
 using Hmi.ProjectGeneration.Profiles;
+using Hmi.ProjectGeneration.Services;
 using Hmi.Storage;
 using Hmi.Studio.Services;
 
@@ -101,6 +103,47 @@ public sealed class ProjectGenerationTests : IDisposable
         Assert.True(File.Exists(_packagePath));
         Assert.Equal(_folderPath, result.ProjectPath);
         Assert.Equal(_packagePath, result.PackagePath);
+    }
+
+    [Fact]
+    public async Task Generate_StatusBarIsOneTopLayerScreenSharedByContentPages()
+    {
+        var result = await new ProjectGenerationService().GenerateAsync(new GenerationRequest
+        {
+            ConfigPath = _configPath,
+            ProjectOutputPath = _packagePath
+        });
+
+        var screens = result.Project.Screens;
+        Assert.Equal(21, screens.Count);
+
+        var bar = Assert.Single(screens, s => s.Id == ScreenBuilder.CommonStatusBarId);
+        Assert.Equal("公共状态条", bar.Name);
+        Assert.Equal(90, bar.ScreenNumber);
+        Assert.Null(bar.BackgroundColor); // 顶层画面必须透明，否则整块盖住主画面
+        Assert.Null(bar.BottomScreenId);
+        Assert.Null(bar.MiddleScreenId);
+        Assert.Null(bar.TopScreenId);
+
+        Assert.Contains(bar.Widgets, w => w.Name == "状态条-主画面");
+        Assert.Contains(bar.Widgets, w => w.Name == "状态条-报警");
+        Assert.Contains(bar.Widgets, w => w.Name == "状态条-登录");
+        Assert.Contains(bar.Widgets, w => w is ClockWidget);
+
+        // 16 张内容页共用这一条；首页自带抬头，91–93 只作中层被引用
+        var content = screens.Where(s => s.ScreenNumber is >= 2 and <= 17).ToList();
+        Assert.Equal(16, content.Count);
+        Assert.All(content, s => Assert.Equal(ScreenBuilder.CommonStatusBarId, s.TopScreenId));
+        Assert.Null(Assert.Single(screens, s => s.ScreenNumber == 1).TopScreenId);
+        Assert.All(screens.Where(s => s.ScreenNumber is >= 91 and <= 93),
+            s => Assert.Null(s.TopScreenId));
+
+        // 状态条控件只存在于公共画面一份（页面内不再各画一条）
+        var owners = screens
+            .Where(s => s.Widgets.Any(w => w.Name == "状态条-主画面"))
+            .Select(s => s.Id)
+            .ToList();
+        Assert.Equal(new[] { ScreenBuilder.CommonStatusBarId }, owners);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Hmi.Controls;
 using Hmi.Core;
 using Hmi.Drivers;
 using Hmi.Engine;
@@ -12,6 +13,10 @@ namespace Hmi.Runtime.Views;
 /// </summary>
 public partial class MainWindow
 {
+    /// <summary>自动化打开弹窗的结果（MCP 需要区分"这次打开"与"本来就开着"）。</summary>
+    internal readonly record struct AutomationPopupOpenResult(bool Ok, bool AlreadyOpen, string? Error,
+        string? ScreenId = null, string? ScreenName = null);
+
     // ─── 只读 ───
 
     /// <summary>当前主画面 Id（无画面时为 null）。</summary>
@@ -47,6 +52,108 @@ public partial class MainWindow
 
     internal void AutomationShowTopScreen(string? screenId) => ShowTopScreen(screenId);
     internal void AutomationHideTopScreen() => HideTopScreen();
+
+    // ─── 弹窗（MCP / 脚本）───
+
+    /// <summary>
+    /// 打开弹窗：把画面以浮动窗口弹出（居中、可带遮罩），与画面上的「弹出窗口」元件同一条路径。
+    /// </summary>
+    /// <remarks>
+    /// 自动化没有触发元件，因此固定用居中定位；`AlignToObject` 只对手点元件有意义。
+    /// 画面安全级别与 `navigate` 同口径：不足时拒绝并提示登录（绝不弹模态登录框，那会卡死 MCP 调用）。
+    /// </remarks>
+    internal AutomationPopupOpenResult AutomationOpenPopup(string screenKey, double width, double height,
+        bool modal, int autoCloseSeconds, string? title)
+    {
+        if (_project == null)
+            return new AutomationPopupOpenResult(false, false, "运行端尚未加载工程");
+
+        Screen target;
+        try
+        {
+            target = AutomationResolveScreen(screenKey);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new AutomationPopupOpenResult(false, false, ex.Message);
+        }
+
+        // 幂等：同画面的弹窗已开着就直接算成功（alreadyOpen），避免 agent 循环调用把窗口堆成山
+        if (FindOpenPopupByScreen(target.Id) != null)
+            return new AutomationPopupOpenResult(true, true, null, target.Id, target.Name);
+
+        if (target.MinSecurityLevel > 0 && !_auth.HasSecurityLevel(target.MinSecurityLevel))
+        {
+            return new AutomationPopupOpenResult(false, false,
+                $"打开被拒绝：画面 [{target.Name}] 需要安全级别 {target.MinSecurityLevel}" +
+                $"（当前 {_auth.CurrentUser?.SecurityLevel ?? 0}）。先用 login 登录更高级别账号后重试",
+                target.Id, target.Name);
+        }
+
+        var widget = Hmi.Automation.PopupAutomation.CreateWidget(
+            target, width, height, modal, autoCloseSeconds, title);
+
+        return OpenPopup(widget, trigger: null, fromAutomation: true)
+            ? new AutomationPopupOpenResult(true, false, null, target.Id, target.Name)
+            : new AutomationPopupOpenResult(false, false,
+                $"弹窗打开失败：画面 [{target.Name}]（渲染失败或已被拒绝，详见运行端日志）",
+                target.Id, target.Name);
+    }
+
+    /// <summary>关闭弹窗：<paramref name="screenKey"/> 为空 = 关闭全部。返回实际关闭数量。</summary>
+    internal int AutomationClosePopup(string? screenKey, out string? error)
+    {
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(screenKey))
+        {
+            var count = _popups.Count;
+            CloseAllPopups(PopupCloseReason.Automation);
+            return count;
+        }
+
+        try
+        {
+            var target = AutomationResolveScreen(screenKey);
+            return ClosePopupsByScreen(target.Id, PopupCloseReason.Automation);
+        }
+        catch (InvalidOperationException ex)
+        {
+            error = ex.Message;
+            return 0;
+        }
+    }
+
+    /// <summary>脚本用打开（失败只记日志：脚本里没有返回值通道，异常会把脚本判失败）。</summary>
+    internal void AutomationOpenPopupForScript(string screenId)
+    {
+        var result = AutomationOpenPopup(screenId, 0, 0, modal: true, autoCloseSeconds: 0, title: null);
+        if (!result.Ok && !string.IsNullOrEmpty(result.Error))
+            Logger.Warn("[Popup] 脚本 OpenPopup 未生效: {Error}", result.Error);
+    }
+
+    /// <summary>脚本用关闭（null = 全部）。</summary>
+    internal void AutomationClosePopupForScript(string? screenId)
+    {
+        AutomationClosePopup(screenId, out var error);
+        if (!string.IsNullOrEmpty(error))
+            Logger.Warn("[Popup] 脚本 ClosePopup 未生效: {Error}", error);
+    }
+
+    /// <summary>当前打开的全部弹窗（`list_popups`）。</summary>
+    internal IReadOnlyList<(string ScreenId, string ScreenName, string Title, DateTime OpenedAt,
+        bool Modal, bool FromAutomation, int AutoCloseSeconds)> AutomationPopupList()
+    {
+        return _popups.Select(popup =>
+        {
+            var widget = popup.Source as PopupWindowWidget;
+            var screenName = _project?.FindScreen(popup.ScreenId)?.Name ?? "";
+            var title = string.IsNullOrWhiteSpace(widget?.Title) ? screenName : widget!.Title;
+
+            return (popup.ScreenId, screenName, title, popup.OpenedAt,
+                widget?.DimBackground ?? false, popup.FromAutomation, widget?.AutoCloseSeconds ?? 0);
+        }).ToList();
+    }
 
     /// <summary>TagCache 全量快照（只读）。</summary>
     internal IReadOnlyDictionary<string, TagValue> AutomationSnapshot() => _cache.Snapshot();
@@ -98,7 +205,60 @@ public partial class MainWindow
         => _scriptExecutor.GetMetricsSnapshot();
 
     /// <summary>供截图使用的画面宿主元素（ScreenHost Canvas）。</summary>
-    internal System.Windows.FrameworkElement AutomationScreenHostElement => ScreenHost;
+    /// <summary>
+    /// 供截图使用的画面宿主元素：有弹窗时返回"画面 + 弹窗层"的合成元素。
+    /// </summary>
+    /// <remarks>
+    /// 弹窗画在独立的 <c>PopupHost</c> 里（不随 ScreenHost 滚动，Z 序也更高），
+    /// 只截 ScreenHost 会导致"点了弹窗、截图里却没有弹窗"——验收时会被误判成点击没生效。
+    /// 合成用 VisualBrush 复制两块已渲染的视觉树，尺寸仍是画面设计尺寸（不含标题栏/状态栏）。
+    /// </remarks>
+    internal System.Windows.FrameworkElement AutomationScreenHostElement
+        => _popups.Count == 0 ? ScreenHost : BuildScreenshotComposite();
+
+    private System.Windows.FrameworkElement BuildScreenshotComposite()
+    {
+        var width = ScreenHost.Width > 0 ? ScreenHost.Width : _currentMainScreen.Width;
+        var height = ScreenHost.Height > 0 ? ScreenHost.Height : _currentMainScreen.Height;
+
+        var grid = new System.Windows.Controls.Grid { Width = width, Height = height };
+
+        grid.Children.Add(new System.Windows.Shapes.Rectangle
+        {
+            Width = width,
+            Height = height,
+            Fill = new System.Windows.Media.VisualBrush(ScreenHost)
+            {
+                Stretch = System.Windows.Media.Stretch.None,
+                AlignmentX = System.Windows.Media.AlignmentX.Left,
+                AlignmentY = System.Windows.Media.AlignmentY.Top,
+            },
+        });
+
+        if (PopupHost.ActualWidth > 0 && PopupHost.ActualHeight > 0)
+        {
+            grid.Children.Add(new System.Windows.Shapes.Rectangle
+            {
+                Width = PopupHost.ActualWidth,
+                Height = PopupHost.ActualHeight,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                VerticalAlignment = System.Windows.VerticalAlignment.Top,
+                Fill = new System.Windows.Media.VisualBrush(PopupHost)
+                {
+                    Stretch = System.Windows.Media.Stretch.None,
+                    AlignmentX = System.Windows.Media.AlignmentX.Left,
+                    AlignmentY = System.Windows.Media.AlignmentY.Top,
+                },
+            });
+        }
+
+        // 新元素从未布局过，ActualWidth 会是 0（截图会得到 1×1）：先量一遍再交给 RenderTargetBitmap
+        grid.Measure(new System.Windows.Size(width, height));
+        grid.Arrange(new System.Windows.Rect(0, 0, width, height));
+        grid.UpdateLayout();
+
+        return grid;
+    }
 
     // ─── 写入 ───
 

@@ -30,6 +30,17 @@ dotnet test Hmi.Tests/Hmi.Tests.csproj
 dotnet build Hmi.Studio/Hmi.Studio.csproj
 ```
 
+**Inspect / verify a project without opening the designer (CLI)**
+```bash
+dotnet build tools/Hmi.Cli/Hmi.Cli.csproj -m:1
+tools/Hmi.Cli/bin/Debug/net8.0-windows10.0.19041/hmi.exe info   -p "Projects/<name>.hproj"
+tools/Hmi.Cli/bin/Debug/net8.0-windows10.0.19041/hmi.exe check  -p "Projects/<name>.hproj"   # exit 2 = 有 Error
+tools/Hmi.Cli/bin/Debug/net8.0-windows10.0.19041/hmi.exe render -p "Projects/<name>.hproj" --all -o artifacts/screens
+```
+stdout 只有 JSON（与对应 MCP 工具结果逐字节一致），诊断走 stderr；退出码 0/1/2/3/4。
+`hmi studio -p <工程>` / `hmi runtime -p <工程>` 启动目标并等到 `ready` 才返回（超时 4）。
+纯离线场景不必配 MCP 客户端。用法与**排障手册**见 `docs/CLI.md`，命令清单见 `tools/Hmi.Cli/README.md`。
+
 ---
 
 ## Architecture
@@ -119,7 +130,7 @@ The shared generation library used by both the `Hmi.ProjectImporter` CLI and Stu
 - **`ProjectGenerationService`**: Single entry point. Accepts a config path plus optional output/package/checklist overrides, and returns the generated `Project` with a `GenerationSummary`.
 - **`ImportOptions` / `AddressMapOptions`**: Per-project configuration (PLC CSV, device protocol/port, output paths, axes, IO comments, profile).
 - **`Services/*`**: `CsvTagImporter` (array/alarm expansion + address mapping), `ScreenBuilder`, `AlarmRecipeBuilder`, `ChecklistWriter`, `BinaryTextExtractor`.
-- **`Profiles/*`**: `IProjectGenerationProfile` isolates layout/alarm/critical-scan rules. `VietnamScrewProfile` wraps the existing 19-screen layout; new project types add config or a profile inside this same library — not a new C# project.
+- **`Profiles/*`**: `IProjectGenerationProfile` isolates layout/alarm/critical-scan rules. `VietnamScrewProfile` wraps the existing 21-screen layout (16 content screens + 3 middle nav rails + 1 shared top status bar); new project types add config or a profile inside this same library — not a new C# project.
 - **CLI**: `tools/Hmi.ProjectImporter` is now a thin shell; `--config`, `--package`, `--dry-run`, `--extract-text` behavior is preserved.
 
 #### Hmi.Studio — Designer Application (~73 files + XAML)

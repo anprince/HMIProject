@@ -70,43 +70,109 @@
     </Style>
 
     <!-- ═══════ 全局 MenuItem 样式 ═══════ -->
+
+    <!-- 叶子项模板（无子项的 MenuItem，也用于 ContextMenu 每一项）。
+         与改造前逐像素一致，改模板分派时不要动它，否则所有右键菜单都会跟着变。 -->
+    <ControlTemplate x:Key="MenuItemLeafTemplate" TargetType="MenuItem">
+        <Border x:Name="Border" Background="{TemplateBinding Background}"
+                BorderThickness="0" Padding="0,7">
+            <DockPanel>
+                <ContentPresenter x:Name="Icon" DockPanel.Dock="Left"
+                    ContentSource="Icon" VerticalAlignment="Center"
+                    HorizontalAlignment="Center" Width="16" Height="16"
+                    Margin="12,0,8,0"
+                    TextBlock.Foreground="{DynamicResource ThemeAccentColor}"/>
+                <ContentPresenter x:Name="HeaderHost" ContentSource="Header"
+                    RecognizesAccessKey="True" VerticalAlignment="Center"
+                    Margin="12,0,14,0"/>
+            </DockPanel>
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property="Icon" Value="{x:Null}">
+                <Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/>
+            </Trigger>
+            <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="Border" Property="Background"
+                        Value="{DynamicResource ThemeAccentColor}"/>
+                <Setter TargetName="Icon" Property="TextBlock.Foreground" Value="White"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource ThemeDisabledText}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <!-- 带子项的那一项（Role=SubmenuHeader），往右侧弹出。
+         ★ 子菜单完全靠模板里的 PART_Popup 呈现：没有任何模板带 Popup/ItemsPresenter 时，
+           MenuItem 的 Items 根本不会显示（表现是"有下级但点不出来"）。 -->
+    <ControlTemplate x:Key="MenuItemSubHeaderTemplate" TargetType="MenuItem">
+        <Border x:Name="Border" Background="{TemplateBinding Background}"
+                BorderThickness="0" Padding="0,7">
+            <Grid>
+                <DockPanel>
+                    <ContentPresenter x:Name="Icon" DockPanel.Dock="Left"
+                        ContentSource="Icon" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" Width="16" Height="16"
+                        Margin="12,0,8,0"
+                        TextBlock.Foreground="{DynamicResource ThemeAccentColor}"/>
+                    <!-- 右向箭头：提示"这一项还有下一层" -->
+                    <Path x:Name="Arrow" DockPanel.Dock="Right"
+                          Data="M0,0 L4.5,4.5 L0,9"
+                          Stroke="{TemplateBinding Foreground}" StrokeThickness="1.2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Width="6" Height="10" VerticalAlignment="Center"
+                          Margin="0,0,12,0" IsHitTestVisible="False"/>
+                    <ContentPresenter x:Name="HeaderHost" ContentSource="Header"
+                        RecognizesAccessKey="True" VerticalAlignment="Center"
+                        Margin="12,0,10,0"/>
+                </DockPanel>
+
+                <!-- 子菜单面板：向右弹出，配色走主题键，切主题即时跟随 -->
+                <Popup x:Name="PART_Popup"
+                       Placement="Right" PlacementTarget="{Binding ElementName=Border}"
+                       IsOpen="{TemplateBinding IsSubmenuOpen}"
+                       AllowsTransparency="True" Focusable="False"
+                       PopupAnimation="Fade"
+                       HorizontalOffset="1" VerticalOffset="-9">
+                    <Border Background="{DynamicResource ThemeDropdownBackground}"
+                            BorderBrush="{DynamicResource ThemeBorderColor}"
+                            BorderThickness="1" Padding="0,4" MinWidth="200"
+                            SnapsToDevicePixels="True">
+                        <StackPanel IsItemsHost="True"
+                                    KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                    </Border>
+                </Popup>
+            </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property="Icon" Value="{x:Null}">
+                <Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/>
+            </Trigger>
+            <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="Border" Property="Background"
+                        Value="{DynamicResource ThemeAccentColor}"/>
+                <Setter TargetName="Icon" Property="TextBlock.Foreground" Value="White"/>
+                <!-- ★ 不要在这里把 Foreground 改成白色：Popup 内容会继承模板父级的前景色，
+                     子项就变成白底白字（实测整列工程名"看不见"）。文字颜色与叶子项保持一致。 -->
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource ThemeDisabledText}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
     <Style TargetType="MenuItem">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource ThemePrimaryText}"/>
         <Setter Property="FontFamily" Value="{DynamicResource ThemeFontFamily}"/>
         <Setter Property="Padding" Value="0"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="MenuItem">
-                    <Border x:Name="Border" Background="{TemplateBinding Background}"
-                            BorderThickness="0" Padding="0,7">
-                        <DockPanel>
-                            <ContentPresenter x:Name="Icon" DockPanel.Dock="Left"
-                                ContentSource="Icon" VerticalAlignment="Center"
-                                HorizontalAlignment="Center" Width="16" Height="16"
-                                Margin="12,0,8,0"
-                                TextBlock.Foreground="{DynamicResource ThemeAccentColor}"/>
-                            <ContentPresenter x:Name="HeaderHost" ContentSource="Header"
-                                RecognizesAccessKey="True" VerticalAlignment="Center"
-                                Margin="12,0,14,0"/>
-                        </DockPanel>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="Icon" Value="{x:Null}">
-                            <Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/>
-                        </Trigger>
-                        <Trigger Property="IsHighlighted" Value="True">
-                            <Setter TargetName="Border" Property="Background"
-                                    Value="{DynamicResource ThemeAccentColor}"/>
-                            <Setter TargetName="Icon" Property="TextBlock.Foreground" Value="White"/>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Foreground" Value="{DynamicResource ThemeDisabledText}"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="Template" Value="{StaticResource MenuItemLeafTemplate}"/>
+        <Style.Triggers>
+            <!-- 只有"自己还有下一层"的项才换成带 Popup 的模板；叶子项保持原样 -->
+            <Trigger Property="Role" Value="SubmenuHeader">
+                <Setter Property="Template" Value="{StaticResource MenuItemSubHeaderTemplate}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <!-- ═══════ 全局 ComboBox 样式 ═══════ -->

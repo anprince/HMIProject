@@ -109,6 +109,43 @@ public static class ProjectChecker
                     Source = $"Screen:{screen.Name}/{widgetType.Name}",
                     Message = $"绑定的标签 '{tagName}' 不存在" });
 
+            // 地址偏移校验：偏移只在直接地址模式生效，索引变量必须在变量表里，基地址必须可偏移
+            if (widget is IHasDataBinding binding &&
+                (binding.DirectAddressOffset != 0 || !string.IsNullOrEmpty(binding.DirectAddressOffsetTag)))
+            {
+                var source = $"Screen:{screen.Name}/{widgetType.Name}";
+                void Warn(string message) => report.Items.Add(new CheckItem
+                {
+                    Level = CheckItem.Severity.Warning,
+                    Source = source,
+                    Message = message,
+                });
+
+                if (binding.DataSource != DataSourceType.DirectAddress)
+                {
+                    Warn($"配置了地址偏移（偏移 {binding.DirectAddressOffset}，索引 " +
+                         $"'{binding.DirectAddressOffsetTag ?? "(空)"}'），但数据来源是「变量」，运行时偏移不会生效");
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(binding.DirectAddressOffsetTag) &&
+                        !tagNames.Contains(binding.DirectAddressOffsetTag))
+                        Warn($"偏移索引变量 '{binding.DirectAddressOffsetTag}' 不存在（运行时索引按 0 处理）");
+
+                    if (!string.IsNullOrEmpty(binding.DirectAddress))
+                    {
+                        var type = binding.DirectDataType ?? AddressParser.DefaultDataType(binding.DirectAddress);
+                        var plcType = project.Devices.FirstOrDefault(x => x.Id == binding.DirectDeviceId)?.PlcType
+                                      ?? project.Devices.FirstOrDefault()?.PlcType;
+                        // 只配索引变量时静态偏移为 0，用 1 探测校验地址本身（0 会短路成功）
+                        var probeShift = binding.DirectAddressOffset != 0 ? binding.DirectAddressOffset : 1;
+                        if (!PlcAddressOffset.TryApply(binding.DirectAddress, probeShift, type, plcType,
+                                out _, out var addressError))
+                            Warn($"直接地址 '{binding.DirectAddress}' 无法应用地址偏移：{addressError}（运行时退回基地址）");
+                    }
+                }
+            }
+
             // 反射获取 TagNames (List<string>) 属性
             foreach (var tagListProp in GetTagListProperties(widgetType))
             {

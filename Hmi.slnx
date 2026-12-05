@@ -14,5 +14,6 @@
   <Project Path="Hmi.Storage/Hmi.Storage.csproj" />
   <Project Path="Hmi.Studio/Hmi.Studio.csproj" />
   <Project Path="Hmi.Tests/Hmi.Tests.csproj" />
+  <Project Path="tools/Hmi.Cli/Hmi.Cli.csproj" />
   <Project Path="tools/Hmi.ProjectDoctor/Hmi.ProjectDoctor.csproj" />
 </Solution>

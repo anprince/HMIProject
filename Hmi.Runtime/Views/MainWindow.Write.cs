@@ -139,11 +139,12 @@ public partial class MainWindow
     /// <summary>按按钮绑定变量/地址写入一个 bool 值，写前清洗并后台下发。</summary>
     private void WriteButtonValue(ButtonWidget btn, bool value)
     {
+        // 先刷新偏移解析再取 key：索引刚变化时，旧 key 会把值写到上一个地址
+        var rawAddress = EffectiveDirectAddressFor(btn);
         var bindingKey = btn.GetBindingKey();
         if (string.IsNullOrEmpty(bindingKey)) return;
         var deviceId = ResolveDeviceId(btn);
         var dataType = btn.DirectDataType ?? DataType.Bool;
-        var rawAddress = btn.DataSource == DataSourceType.DirectAddress ? btn.DirectAddress : null;
         PerformWrite(bindingKey, value, dataType, deviceId, rawAddress);
     }
 
@@ -219,12 +220,13 @@ public partial class MainWindow
         PerformWrite(action.BindingKey, value, action.DataType, deviceId);
     }
 
-    /// <summary>注册控件交互事件（仅在画面重建时调用一次，避免重复绑定）</summary>
+    /// <summary>注册控件交互事件（仅在画面/弹窗重建时调用一次，避免重复绑定）</summary>
+    /// <remarks>
+    /// 这里刻意**不**停音频：弹窗打开也会走本方法，停掉会把主画面正在播的背景音掐断。
+    /// "画面重建 → 停掉旧画面的音频"由调用点负责（见 RefreshScreen 的 _needsFullRender 分支）。
+    /// </remarks>
     private void RegisterWidgetEvents(Panel root)
     {
-        // 画面重建 = 旧画面的音频元件随之消失（没有"停止"入口可点），先把全部播放停掉
-        StopAllSoundPlayback();
-
         foreach (var (actual, w) in EnumerateWidgets(root))
         {
             switch (w)
@@ -278,6 +280,11 @@ public partial class MainWindow
                         jumpBtn.Click += (_, _) => this.NavigateTo(targetId);
                         break;
 
+                    case PopupWindowWidget popup when popup.TriggerMode == PopupTriggerMode.Click && actual is Button popupBtn:
+                        // 点击触发：点元件弹出目标画面。位触发的弹窗不占点击，由 200ms tick 的电平判定驱动
+                        popupBtn.Click += (_, _) => OpenPopup(popup, popupBtn);
+                        break;
+
                     case AlarmBarWidget abw when !string.IsNullOrEmpty(abw.TargetScreenId):
                         // 点击报警条跳转到指定画面（未配置目标画面的报警条不接线，保持纯展示）
                         actual.MouseLeftButtonUp += (_, _) => this.NavigateTo(abw.TargetScreenId);
@@ -286,6 +293,7 @@ public partial class MainWindow
                     case KnifeSwitchWidget ks when actual is Button knifeBtn:
                         knifeBtn.Click += (_, _) =>
                         {
+                            var rawAddr = EffectiveDirectAddressFor(ks);
                             var bindingKey = ks.GetBindingKey();
                             if (!string.IsNullOrEmpty(bindingKey))
                             {
@@ -294,7 +302,6 @@ public partial class MainWindow
                                 // 取反: 非0→0, 0→1（合上/断开）
                                 var currentVal = RawValue.ToInt(_cache.Get(bindingKey).Raw);
                                 var toggledVal = currentVal != 0 ? 0 : 1;
-                                var rawAddr = ks.DataSource == DataSourceType.DirectAddress ? ks.DirectAddress : null;
                                 PerformWrite(bindingKey, toggledVal, dataType, deviceId, rawAddr);
                             }
                         };
@@ -303,6 +310,7 @@ public partial class MainWindow
                     case ToggleSwitchWidget ts when actual is Button toggleBtn:
                         toggleBtn.Click += (_, _) =>
                         {
+                            var rawAddr = EffectiveDirectAddressFor(ts);
                             var bindingKey = ts.GetBindingKey();
                             if (!string.IsNullOrEmpty(bindingKey))
                             {
@@ -311,7 +319,6 @@ public partial class MainWindow
                                 // 取反: 0→1, 非0→0
                                 var currentVal = RawValue.ToInt(_cache.Get(bindingKey).Raw);
                                 var toggledVal = currentVal != 0 ? 0 : 1;
-                                var rawAddr = ts.DataSource == DataSourceType.DirectAddress ? ts.DirectAddress : null;
                                 PerformWrite(bindingKey, toggledVal, dataType, deviceId, rawAddr);
                             }
                         };
@@ -326,11 +333,11 @@ public partial class MainWindow
                         tb.GotFocus += (_, _) => ShowKeyboard(tb);
                         tb.LostFocus += (_, _) =>
                         {
+                            var rawAddr = EffectiveDirectAddressFor(tiw);
                             var bindingKey = tiw.GetBindingKey();
                             if (string.IsNullOrEmpty(bindingKey)) return;
                             var deviceId = ResolveDeviceId(tiw);
                             var dataType = tiw.DirectDataType ?? DataType.String;
-                            var rawAddr = tiw.DataSource == DataSourceType.DirectAddress ? tiw.DirectAddress : null;
                             PerformWrite(bindingKey, tb.Text, dataType, deviceId, rawAddr);
                         };
                         break;
@@ -339,11 +346,11 @@ public partial class MainWindow
                         cb.SelectionChanged += (_, _) =>
                         {
                             if (_updateGuard.IsSuppressed) return; // 轮询回填引发的变化，不是用户操作
+                            var rawAddr = EffectiveDirectAddressFor(ds);
                             var bindingKey = ds.GetBindingKey();
                             if (string.IsNullOrEmpty(bindingKey) || cb.SelectedIndex < 0) return;
                             var deviceId = ResolveDeviceId(ds);
                             var dataType = ds.DirectDataType ?? DataType.Int16;
-                            var rawAddr = ds.DataSource == DataSourceType.DirectAddress ? ds.DirectAddress : null;
                             PerformWrite(bindingKey, cb.SelectedIndex, dataType, deviceId, rawAddr);
                         };
                         break;
@@ -373,6 +380,7 @@ public partial class MainWindow
                     case BitStateSetWidget bss when actual is Button bssBtn:
                         bssBtn.Click += (_, _) =>
                         {
+                            var rawAddr = EffectiveDirectAddressFor(bss);
                             var bindingKey = bss.GetBindingKey();
                             if (string.IsNullOrEmpty(bindingKey)) return;
                             var deviceId = ResolveDeviceId(bss);
@@ -386,7 +394,6 @@ public partial class MainWindow
                             var newVal = bitValue != 0
                                 ? (currentVal | bitMask)
                                 : (currentVal & ~bitMask);
-                            var rawAddr = bss.DataSource == DataSourceType.DirectAddress ? bss.DirectAddress : null;
                             PerformWrite(bindingKey, newVal, dataType, deviceId, rawAddr);
                         };
                         break;
@@ -469,6 +476,8 @@ public partial class MainWindow
     /// <summary>确认写入：Clamp 到控件量程后按"直接地址/变量"两条路径下发（内部 Task.Run 后台写）。</summary>
     private void WriteNumericValue(NumericWidget w, double val)
     {
+        // 先刷新偏移解析再取 key（索引可能在上次 UI 定时器之后变过）
+        var rawAddr = EffectiveDirectAddressFor(w);
         var bindingKey = w.GetBindingKey();
         if (string.IsNullOrEmpty(bindingKey)) return;
 
@@ -476,7 +485,6 @@ public partial class MainWindow
         var deviceId = ResolveDeviceId(w);
         // 直接地址模式默认 DataType 需与读取侧虚拟 Tag 默认(Int16)对齐，避免字节错位
         var dataType = w.DirectDataType ?? DataType.Int16;
-        var rawAddr = w.DataSource == DataSourceType.DirectAddress ? w.DirectAddress : null;
         PerformWrite(bindingKey, val, dataType, deviceId, rawAddr);
     }
 
@@ -495,10 +503,13 @@ public partial class MainWindow
         _sliderDebounceTimer?.Stop();
         foreach (var pending in _sliderDebouncer.TakeAll())
         {
+            // 防抖窗口内索引可能已变：以写入时刻的生效地址为准，避免写到旧地址
+            var rawAddr = EffectiveDirectAddressFor(pending.Widget);
+            var bindingKey = pending.Widget.GetBindingKey();
+            if (string.IsNullOrEmpty(bindingKey)) bindingKey = pending.BindingKey;
             var deviceId = ResolveDeviceId(pending.Widget);
             var dataType = pending.Widget.DirectDataType ?? DataType.Double;
-            var rawAddr = pending.Widget.DataSource == DataSourceType.DirectAddress ? pending.Widget.DirectAddress : null;
-            PerformWrite(pending.BindingKey, pending.Value, dataType, deviceId, rawAddr);
+            PerformWrite(bindingKey, pending.Value, dataType, deviceId, rawAddr);
         }
     }
 

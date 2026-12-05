@@ -1,0 +1,73 @@
+{
+  "_note": "示例配置（占位数据，不含任何真实客户信息）。复制成 other-machine.json 后按实际 PLC 工程填写。",
+  "source": {
+    "plcVariableCsv": "C:/PLC/示例产线/VarNameAndAddr.csv",
+    "hmiVariableCsv": "C:/PLC/示例产线/HMI变量.csv",
+    "plcConfigIni": "C:/PLC/示例产线/config.ini",
+    "hmiProjectFile": "C:/PLC/示例产线/示例产线.emtp",
+    "alarmTextsJson": "example-alarm-texts.json"
+  },
+  "output": {
+    "projectPath": "Projects/示例产线",
+    "checklistPath": "Projects/示例产线/address-checklist.md",
+    "extractedTextPath": "Projects/示例产线/extracted-hmi-strings.txt"
+  },
+  "device": {
+    "id": "plc-demo-1",
+    "name": "示例 PLC",
+    "host": "192.168.0.10",
+    "port": 502,
+    "timeoutMs": 3000,
+    "protocol": "InovanceTcpNet",
+    "series": "Easy"
+  },
+  "project": {
+    "name": "示例产线 HMI (Modbus)",
+    "width": 1024,
+    "height": 600,
+    "startScreenId": "scr-home",
+    "hmiIp": "192.168.0.11",
+    "profile": "vietnam-screw"
+  },
+  "scan": {
+    "default": "Event",
+    "referenced": "Slow",
+    "critical": "Normal"
+  },
+  "alarm": {
+    "expandAlarmArrays": true,
+    "includeAxisAlarms": true,
+    "maxPerGroup": 100
+  },
+  "tags": {
+    "pruneUnreferenced": true,
+    "keepGroups": []
+  },
+  "axes": [
+    { "name": "夹紧轴", "index": 0, "positionNames": ["安全等待位", "夹紧位", "备用", "备用", "备用"] },
+    { "name": "行走轴", "index": 1, "positionNames": ["原点位", "取料位", "放料位", "备用", "备用"] },
+    { "name": "顶升轴", "index": 2, "positionNames": ["下位", "接料位", "顶升位", "备用", "备用"] }
+  ],
+  "ioComments": {
+    "X0": "行走轴原点",
+    "X1": "行走轴正极限",
+    "X2": "行走轴负极限",
+    "X10": "操作面急停",
+    "X12": "启动按钮",
+    "X13": "复位按钮",
+    "X14": "停止按钮",
+    "X15": "安全门",
+    "X50": "夹紧气缸上位",
+    "X51": "夹紧气缸下位",
+    "Y0": "输送电机脉冲",
+    "Y1": "输送电机方向",
+    "Y10": "启动按钮指示灯",
+    "Y11": "复位按钮指示灯",
+    "Y12": "停止按钮指示灯",
+    "Y14": "三色灯-黄",
+    "Y15": "三色灯-绿",
+    "Y16": "三色灯-红",
+    "Y20": "夹紧气缸夹紧",
+    "Y21": "夹紧气缸松开"
+  }
+}

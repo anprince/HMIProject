@@ -9,7 +9,7 @@ namespace Hmi.ProjectGeneration;
 /// </summary>
 public sealed class GenerationRequest
 {
-    /// <summary>项目配置（如 Config/vietnam-screw.json）的绝对路径。</summary>
+    /// <summary>项目配置（如 Config/example.json）的绝对路径。</summary>
     public string ConfigPath { get; init; } = "";
 
     /// <summary>

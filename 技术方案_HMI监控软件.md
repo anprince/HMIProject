@@ -1,9 +1,9 @@
 # 技术方案：HMI 监控软件（HmiStudio / HmiRuntime）
 
-> **版本**：v3.0　**日期**：2026-09-02　**状态**：**按当日代码现状重写**
+> **版本**：v3.1　**日期**：2026-12-05　**状态**：**按当日代码现状重写**
 >
-> 本文取代 v2.2（2026-07-08）版。v2.2 中「8 大类 42 种控件」「9 个项目（含 `Hmi.Demo`）」「M0–M4 排期表」等内容已与代码严重不符，故废弃重写。
-> 本文所有数据均来自 2026-09-02 的实读核验（`dotnet build -m:1` → 0 错误 / 30 警告；`dotnet test` → **486 通过 / 0 失败**）。
+> 本文取代 v3.0（2026-09-02）版。v3.0 中「11 个项目」「51 种控件」「486 用例」等内容已随代码演进失效，故重写。
+> 本文所有数据均来自 2026-12-05 的实读核验（`dotnet build -m:1` → 0 错误 / 0 警告；`dotnet test` → **1364 通过 / 0 失败**）。
 >
 > **相关文档**：排期与遗留问题见 `TODO.md`；控件扩展/插件开发见 `插件控件开发指南.md`；AI 功能设计见 `技术方案_AI_Agent功能.md`。
 
@@ -42,14 +42,14 @@ Windows 触摸屏 PC 上运行的类 EasyBuilder Pro HMI 软件，含两个共�
 
 ---
 
-## 3. 解决方案结构（11 个项目）
+## 3. 解决方案结构（17 个项目，另有 1 个工具不在解决方案内）
 
 根文件：`Hmi.slnx`（`.slnx` 新格式）。
 
 | 项目 | TFM | 主要依赖 | 职责 |
 |---|---|---|---|
 | **Hmi.Core** | `net8.0` | **无** | 领域模型、契约、几何原语、枚举、序列化、i18n、地址解析、`RawValue` |
-| **Hmi.Controls** | `net8.0-windows10.0.19041` | —（图表为纯 WPF 自绘，无图形库依赖） | 51 种控件数据类 + `IScreenRenderer`/`ScreenRenderer` + `WidgetRegistry` + 属性面板 |
+| **Hmi.Controls** | `net8.0-windows10.0.19041` | —（图表为纯 WPF 自绘，无图形库依赖） | 53 种控件数据类 + `IScreenRenderer`/`ScreenRenderer` + `WidgetRegistry` + 属性面板 |
 | **Hmi.Drivers** | `net8.0-windows` | HslCommunication 12.9.2、NLog 6.1.3 | `SimDriver`、`HmiPlcFactory`、`HslDeviceDriver`、`ModbusProDriver`、SHModbusPro（数据池 + TCP Server + Client） |
 | **Hmi.Engine** | `net8.0-windows` | NLog 6.1.3 | `PollEngine`/`ScanGroup`/`TagCache`/`DeviceManager`/`AlarmEvaluator`/`AlarmService`/`TrendBuffer`/`RecipeManager`/`AuthService`/`LocalizationService`/`KioskLockService`/`SimSceneManager`/`PerformanceMonitor`/`ProjectChecker`/`NLogConfig` |
 | **Hmi.Storage** | `net8.0` | SqlSugarCore 5.1.4.216、Microsoft.Data.Sqlite 10.0.9 | `ProjectService`（双模式持久化 + schemaVersion 迁移）、`SqlSugarRecordRepository`、`RecipeRepository`、`RecentProjectRepository`、`ExcelExportService` |
@@ -58,15 +58,24 @@ Windows 触摸屏 PC 上运行的类 EasyBuilder Pro HMI 软件，含两个共�
 | **Hmi.Studio** | `net8.0-windows10.0.19041` | Prism.Wpf/Prism.DryIoc 9.0.537、CommunityToolkit.Mvvm 8.4.0、Dirkster.AvalonDock 4.72.1(+Themes.VS2013)、AvalonEdit、NLog | 设计器应用（WinExe） |
 | **Hmi.Runtime** | `net8.0-windows10.0.19041` | Prism.Wpf/Prism.DryIoc 9.0.537、NLog | 运行时应用（WinExe） |
 | **Hmi.Plugins.Sample** | `net8.0-windows10.0.19041` | Prism.Wpf、CommunityToolkit.Mvvm | 示例插件：演示第三方控件注册（`OutputCounterWidget`） |
-| **Hmi.Tests** | `net8.0-windows10.0.19041` | xunit 2.5.3、Microsoft.NET.Test.Sdk 17.8.0、coverlet.collector 6.0.0、Microsoft.Windows.Compatibility 10.0.9 | xUnit 测试（32 个测试文件，486 用例） |
+| **Hmi.Tests** | `net8.0-windows10.0.19041` | xunit 2.5.3、Microsoft.NET.Test.Sdk 17.8.0、coverlet.collector 6.0.0、Microsoft.Windows.Compatibility 10.0.9 | xUnit 测试（132 个测试文件，1364 用例） |
+| **Hmi.ProjectGeneration** | `net8.0-windows10.0.19041` | Hmi.Controls、Hmi.Storage | PLC CSV → 工程生成管线（CLI 与 Studio MCP 共用，无第二套实现） |
+| **Hmi.Automation** | `net8.0-windows10.0.19041` | ModelContextProtocol.AspNetCore 2.2.0、Microsoft.Extensions.Hosting 10.0.10、NLog 6.1.3 | 自动化工具实现（离线/联机共用）：`StudioReadTools`、`ScreenImageRenderer`、`LayoutAnalyzer` |
+| **Hmi.Mcp** | `net8.0-windows10.0.19041` | ModelContextProtocol 2.2.0、Microsoft.Extensions.Hosting 10.0.10 | MCP 服务端入口（`--offline` 离线只读 / `--http-bridge` 联机桥接） |
+| **Hmi.PlcBench** | `net8.0-windows` | Hmi.Core/Drivers/Engine、System.IO.Ports 7.0.0；可选本机 `ShLib.dll` | 真机压测与可靠性验证工具（probe/matrix/reliability/write-latency） |
+| **tools/Hmi.Cli**（`hmi.exe`） | `net8.0-windows10.0.19041` | Hmi.Automation、Hmi.Storage | 命令行：`info`/`check`/`layout`/`render`/`studio`/`runtime`/`status` |
+| **tools/Hmi.ProjectDoctor** | `net8.0-windows10.0.19041` | Hmi.Storage | 旧格式诊断与确定性升级（`inspect`/`fix`/`prompt`），承载全部旧格式映射知识 |
+
+> `tools/Hmi.ProjectImporter`（PLC 表导入 CLI）是第 18 个 `.csproj`，**不在 `Hmi.slnx`** 中，需单独 `dotnet build`。
 
 依赖方向（Core 不被任何人反向引用；Studio/Runtime 不直接引用 Drivers，驱动经 DI 按设备配置注入）：
 
 ```
-Hmi.Core ← Controls / Drivers / Engine / Storage / Scripting / Agent / Tests
-Hmi.Controls ← Runtime / Studio / Plugins.Sample
+Hmi.Core ← Controls / Drivers / Engine / Storage / Scripting / Agent / ProjectGeneration / PlcBench / Tests
+Hmi.Controls ← Runtime / Studio / Plugins.Sample / ProjectGeneration / tools/Hmi.ProjectDoctor
 Hmi.Engine + Hmi.Storage + Hmi.Scripting + Hmi.Drivers ← Runtime
-Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
+Hmi.Agent + Hmi.Storage + Hmi.Scripting + Hmi.ProjectGeneration ← Studio
+Hmi.Automation ← Hmi.Mcp / tools/Hmi.Cli / Studio / Runtime（自动化端点）
 ```
 
 ---
@@ -260,21 +269,21 @@ return schema.RenderFactory(this, widget, designMode);
 - `WidgetSchema.ValueUpdater`（`Action<FrameworkElement, Widget, string? bindingKey, IReadOnlyDictionary<string, TagValue>>`）：Runtime `UpdateWidgetValue` 的 switch `default` 分支回退查表调用，插件控件无需改 Runtime 主体即可参与 200ms 刷新。
 - 序列化口径：`$type` 恒为 `WidgetJsonConverter.ComputeDiscriminator(Type)`（类名去 `Widget` 后缀）；`RegisterWidget<T>` 同时登记该名与自定义名，避免"保存成功、重载丢控件"。
 
-### 7.3 内置控件清单（51 种，9 大类）
+### 7.3 内置控件清单（53 种，9 大类）
 
 | 分类 | 数量 | 控件 |
 |---|---|---|
 | 基础图元 | 9 | 直线、矩形、椭圆、图片、组容器、表格、折线、多边形、圆弧 |
-| 指示类 | 6 | 文本标签、指示灯、多态灯、动态文本、滚动标签、状态图片 |
-| 输入类 | 7 | 按钮、数值控件、文本输入、开关、下拉选择、滑动条、软键盘 |
+| 系统 | 9 | 画面跳转、弹出窗口、位状态设置、报警列表、报警条、历史报警、事件列表、用户登录、配方调用 |
+| 输入类 | 8 | 按钮、数值控件、文本输入、开关、下拉选择、滑动条、软键盘、功能键 |
+| 指示类 | 7 | 文本标签、指示灯、多态灯、动态文本、滚动标签、状态图片、键盘显示 |
 | 数据显示 | 5 | 柱状图、时钟、表盘时钟、LED 数字、波形图 |
 | 图表 | 5 | 实时曲线、历史曲线、仪表盘、液位图、饼图 |
-| 系统 | 7 | 画面跳转、位状态设置、报警列表、报警条、事件列表、用户登录、配方调用 |
-| 多媒体 | 2 | 音频播放（已落地）、视频播放（排期中，见 F04 多路视频） |
+| 工业设备 | 5 | 鼓风机、传送带、瓶子/液罐、温度计、切换开关 |
 | 样式美化 | 3 | 进度条、步骤条、圆角面板 |
-| 工业设备 | 6 | 管道、阀门、鼓风机、传送带、瓶子/液罐、温度计 |
+| 多媒体 | 2 | 音频播放（已落地）、视频播放（占位，见 F04 多路视频） |
 
-> 说明：JSON 多态侧共 **52** 条注册——额外含旧名别名 `ScrollText → ScrollLabelWidget`（兼容旧工程）。控件数据类集中在 `Hmi.Controls/Widgets/`（9 个分类文件 + `NumericWidget.cs`、`NumericKeypadEditor.cs`、`ScreenKeyboardLogic.cs`）。
+> 说明：JSON 多态侧共 **53** 条注册，**无别名**（旧名 `ScrollText` 已不再注册，由 `Hmi.ProjectDoctor` 改名升级到 `ScrollLabel`）。控件数据类集中在 `Hmi.Controls/Widgets/`（按分类分文件 + `NumericWidget.cs`、`NumericKeypadEditor.cs`、`ScreenKeyboardLogic.cs`）。
 
 ### 7.4 属性面板
 
@@ -293,7 +302,7 @@ return schema.RenderFactory(this, widget, designMode);
 
 **主界面面板**：工具箱、属性面板、工程树、绑定面板、脚本编辑器（AvalonEdit）、AI 助手面板（`AgentPanelView`）、输出窗口、设计画布（`Views/DesignCanvas/`，自绘 Canvas，**不走 Prism Region**）。
 
-**对话框（17 个）**：变量管理、设备管理、画面管理、画面属性、报警配置、配方管理、脚本管理、翻译管理、系统设置、ModbusPro 设置、离线模拟场景、Tag 选择器、新建工程、检查报告、方案/工程列表、输入对话框、帮助（F1）。
+**对话框（20 个）**：变量管理、设备管理、画面管理、画面属性、报警配置、配方管理、脚本管理、翻译管理、系统设置、ModbusPro 设置、自动化服务(MCP) 设置、离线模拟场景、Tag 选择器、新建工程、检查报告、方案/工程列表、输入对话框、用户管理、工程格式诊断、帮助（F1）。
 
 **其他机制**：
 - Undo/Redo：`IUndoableCommand` + `UndoRedoManager`，批量操作用 `GroupUndoCommand`。
@@ -356,17 +365,17 @@ return schema.RenderFactory(this, widget, designMode);
 
 ```bash
 dotnet build -m:1            # 必须 -m:1：并行会触发 WPF _wpftmp 竞态
-dotnet test                  # xUnit，486 用例
+dotnet test                  # xUnit，1364 用例
 dotnet test --filter "FullyQualifiedName~CoreModelTests"   # 单测类/方法过滤
 dotnet build Hmi.Studio/Hmi.Studio.csproj                  # 单项目构建
 ```
 
-**基线（2026-09-02）**：0 错误 / 30 警告 / **486 测试全通过**。
+**基线（2026-12-05）**：0 错误 / 0 警告 / **1364 测试全通过**。
 
 **测试约定**：
 - 全部用 `SimDriver`，无需真实 PLC。
 - **xUnit 默认 MTA**：创建 WPF 元素必须用 `RunInSta(Action)` 包裹（专用 STA 线程 + 异常回传），范例 `Hmi.Tests/FindTaggedChildTests.cs`。
-- `Hmi.Tests` **不引用** Hmi.Runtime / Hmi.Studio：需要测试的纯逻辑（如 `NumericKeypadEditor`）放在 `Hmi.Controls`。
+- `Hmi.Tests` **已引用** Hmi.Studio / Hmi.Runtime：对话框、MCP 工程路径、CLI 集成等用例需要真实宿主类型；纯逻辑测试仍优先放在下层项目（如 `NumericKeypadEditor` 在 `Hmi.Controls`）。
 - Runtime 输出路径指向 `..\Hmi.Studio\bin\$(Configuration)\`（VS 开 Studio 时可能文件锁）。
 
 ---

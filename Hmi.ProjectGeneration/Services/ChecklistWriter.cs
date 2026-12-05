@@ -62,10 +62,10 @@ public static class ChecklistWriter
 
         sb.AppendLine("## 3. 数据源说明");
         sb.AppendLine();
-        sb.AppendLine("- **主数据源**：`PLC/越南螺丝机/VarNameAndAddr.csv`（AutoShop PLC 变量表：名称 / 0X 绝对地址 / 注释 / 位宽）。");
-        sb.AppendLine("- **报警文本**：`Config/alarm-texts.json`，取自 PLC `系统变量.gvt` 中 `Alarm_0..3` 报警数组的逐位原文。");
-        sb.AppendLine("- **IO 注释**：`Config/vietnam-screw.json` 的 `ioComments`，取自 EBpro 原版 IO 监控画面。");
-        sb.AppendLine("- `HMI/HMI变量_new.csv`（34,271 条）属于 `ASD厂NV自动收板设备`，仅用于同名变量类型补充，**不是螺丝机变量清单**。");
+        sb.AppendLine("- **主数据源**：`PLC/<工程>/VarNameAndAddr.csv`（AutoShop PLC 变量表：名称 / 0X 绝对地址 / 注释 / 位宽）。");
+        sb.AppendLine("- **报警文本**：配置里 `source.alarmTextsJson` 指向的文件（示例为 `Config/example-alarm-texts.json`），取自 PLC 报警数组的逐位原文。");
+        sb.AppendLine("- **IO 注释**：配置里的 `ioComments`，取自原 HMI 的 IO 监控画面。");
+        sb.AppendLine("- `HMI/HMI变量_new.csv` 仅用于同名变量类型补充，**不作为本工程的变量清单**。");
         sb.AppendLine();
 
         sb.AppendLine("## 4. 不可达变量（已剔除）");
@@ -124,7 +124,7 @@ public static class ChecklistWriter
         sb.AppendLine("1. **轴序号**：`夹紧轴=A0` 已由 `Alarm_1` 伺服报警第 1–7 位文本确证；");
         sb.AppendLine("   轨道调宽窄轴 / 中间轨道 / 顶升轴 按参数页列序推断为 A1 / A2 / A3，");
         sb.AppendLine("   请用「手动 → 轨道轴」页的点动按钮逐个确认轴动作方向与页面对应关系；");
-        sb.AppendLine("   若不符，改 `Config/vietnam-screw.json` 的 `axes[].index` 重新生成即可。");
+        sb.AppendLine("   若不符，改生成配置里的 `axes[].index` 重新生成即可。");
         sb.AppendLine("2. **B 区（0x200000）**：目前按 `B` 处理，只影响 `A*_PosOK` 位数组（当前无画面引用）；");
         sb.AppendLine("   若现场证实为 S 区或不可读，改 `Config/address-map.json` 的 `regions` 重新生成。");
         sb.AppendLine("3. **32 位字序**：当前按 `CDAB`（HSL 对 Inovance Modbus 的默认口径）。对点样本：");

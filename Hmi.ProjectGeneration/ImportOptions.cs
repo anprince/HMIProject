@@ -96,7 +96,7 @@ public sealed class SourceOptions
     public string HmiProjectFile { get; set; } = "";
 
     /// <summary>PLC 报警数组逐位文本（可选）；缺省相对 Config 目录。</summary>
-    public string AlarmTextsJson { get; set; } = "alarm-texts.json";
+    public string AlarmTextsJson { get; set; } = "example-alarm-texts.json";
 }
 
 public sealed class OutputOptions
@@ -123,13 +123,13 @@ public sealed class DeviceOptions
 
 public sealed class ProjectOptions
 {
-    public string Name { get; set; } = "越南螺丝机 HMI";
+    public string Name { get; set; } = "示例工程 HMI";
     public int Width { get; set; } = 1024;
     public int Height { get; set; } = 600;
     public string StartScreenId { get; set; } = "scr-home";
-    public string HmiIp { get; set; } = "192.168.1.90";
+    public string HmiIp { get; set; } = "192.168.0.11";
 
-    /// <summary>生成 profile；默认越南螺丝机版式。新项目可新增配置并切换该值。</summary>
+    /// <summary>生成 profile；默认内置螺丝锁付版式（profile 名为历史命名）。新项目可新增配置并切换该值。</summary>
     public string Profile { get; set; } = "vietnam-screw";
 }
 
@@ -168,7 +168,7 @@ public sealed class AxisOptions
     public List<string> PositionNames { get; set; } = new();
 }
 
-/// <summary>PLC 报警数组逐位文本（<c>Config/alarm-texts.json</c>）。</summary>
+/// <summary>PLC 报警数组逐位文本（<c>Config/example-alarm-texts.json</c>）。</summary>
 public sealed class AlarmTextOptions
 {
     /// <summary>键为数组变量名（<c>Alarm_0</c>…），值为按位序的报警文本。</summary>

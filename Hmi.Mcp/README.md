@@ -83,9 +83,9 @@ dotnet build Hmi.Mcp/Hmi.Mcp.csproj -c Release
 | `run_tests` | 运行 xUnit 测试，可带 filter，返回通过/失败数与输出尾部 |
 | `echo` | 连通性自检 |
 
-联机模式（`--http-bridge`）：工具由目标进程提供——Studio 侧 30 个（`studio_status` / `list_widget_types` /
+联机模式（`--http-bridge`）：工具由目标进程提供——Studio 侧 32 个（`studio_status` / `list_widget_types` /
 `add_widget` / `update_widget` / `new_project` / `open_project` / `generate_project_from_config` / `save_project` …），
-Runtime 侧 27 个（`runtime_status` / `script_status` / `dump_tag_quality` / `write_tag` / `set_sim_value` /
+Runtime 侧 29 个（`runtime_status` / `script_status` / `dump_tag_quality` / `write_tag` / `set_sim_value` /
 `dump_history` / `open_popup` / `list_widgets` / `click_widget` / `screenshot` …）。完整清单见 `docs/AUTOMATION.md`。
 
 ## 标准工作流

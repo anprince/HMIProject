@@ -411,3 +411,16 @@ secrets.json
 
 # AI 工作流设计/计划文档（本地保留，不入库）
 /docs/superpowers/
+
+# ─── 2026-12-05 补充：开源前脱敏 ───
+
+# 客户案例说明（含真实 IP / 客户产线布局，仅本地保留）
+/docs/private/
+
+# 客户派生的导入器配置（保留磁盘文件，可本地重新生成真实工程；仓库只留 Config/example.json）
+/tools/Hmi.ProjectImporter/Config/vietnam-screw.json
+/tools/Hmi.ProjectImporter/Config/alarm-texts.json
+
+# 例外：随仓库分发的脱敏示例工程（*.hproj 默认忽略）
+!/samples/*.hproj
+

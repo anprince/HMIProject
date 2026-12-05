@@ -33,19 +33,20 @@ MCP 客户端配置（stdio）：
 }
 ```
 
-工具（12 个，全部只读或进程外操作，不碰 PLC）：
+工具（13 个，全部只读或进程外操作，不碰 PLC）：
 
 | 工具 | 用途 |
 |---|---|
 | `project_info` / `list_screens` / `get_screen` | 工程概览与画面详情 |
 | `list_tags` / `list_devices` / `list_alarms` | 变量表 / 设备（含汇川显式协议与系列）/ 报警定义 |
 | `check_project` | 静态检查（变量引用、启动画面、跳转目标、资源、越界） |
+| `script_check` | 脚本编译检查（真实 Roslyn 编译，逐脚本错误清单含行号） |
 | `analyze_layout` | 布局分析（越界/零尺寸/负坐标/同层重叠） |
 | `render_screen` | 画面渲染成 PNG |
 | `build` / `run_tests` | 构建与测试（进程外，不需要软件在运行） |
 | `echo` | 连通性自检 |
 
-配套 skill：`.codebuddy/skills/hmi-project-audit/`。
+配套工具：`tools/Hmi.Cli` 提供等价的离线命令（`hmi info` / `check` / `layout` / `render`），不需要 MCP 客户端，也不需要 Studio/Runtime 在运行。
 
 ---
 
@@ -231,11 +232,11 @@ Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 - **`update_screen` 先全量校验再落值**：一个字段非法（如宽度 ≤ 0、重名、悬空引用）时**整次调用一个字段都不改**，避免留下半改状态；分层引用字段 `bottomScreen` / `middleScreen` / `topScreen` 可传 `"none"` 清除对应层；引用成环、缩小画面导致控件越界属于**警告**（`ok: true` + `warnings`），与 `check_project` 的 Error/Warning 分级一致。
 - **`update_user` 校验失败整体回滚**：快照旧值→落值→校验，失败即还原——不会出现「拒绝了的改动留在内存里、随后跟着别的保存落盘」。
 
-配套 skill：`.codebuddy/skills/hmi-studio-automation/`。
+配套工具：联机写入工具的实现在 `Hmi.Studio/Services/StudioMcpWriteTools.cs` 与 `Hmi.Runtime/Services/RuntimeMcpTools.cs`；日常只读审计优先用离线 `hmi.exe`。
 
 **脚本功能真机冒烟**：`pwsh -NoProfile -File Hmi.Mcp/scripts/smoke-runtime-scripts.ps1` —— 验证 Runtime 内置冒烟脚本（MCPAuto 工程：SmokeTest 组绑 ModbusPro 本机内存 + smoke-timer/smoke-cascade 两脚本）的定时触发、级联联动、script_status 指标增长与写入落库。
 
-**真机冒烟**：`pwsh -NoProfile -File Hmi.Mcp/scripts/smoke-studio-tools.ps1` —— 27 个 Studio 工具全触达 + 错误契约 + undo/redo 往返 + 用户增改删，自清理不留痕（需 Studio 在运行且开启自动化服务）。`smoke-write-undo.ps1` 则专测写工具的四条不变式。
+**真机冒烟**：`pwsh -NoProfile -File Hmi.Mcp/scripts/smoke-studio-tools.ps1` —— 32 个 Studio 工具全触达 + 错误契约 + undo/redo 往返 + 用户增改删，自清理不留痕（需 Studio 在运行且开启自动化服务）。`smoke-write-undo.ps1` 则专测写工具的四条不变式。
 
 **属性写入的转换口径**（`WidgetPropertySetter`，agent 侧可直接照此传参）：
 - 颜色 `#RRGGBB` / `#AARRGGBB`，空串 = 清空可空颜色；枚举名大小写不敏感；数值互转。

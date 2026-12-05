@@ -16,7 +16,7 @@ AI Agent 让用户用自然语言描述画面需求，自动生成控件并落�
 | 维度 | 现状 |
 |---|---|
 | 分层 | `Hmi.Core`（配置与会话模型）+ `Hmi.Agent`（提示词/调用/解析，**零 WPF 依赖**）+ `Hmi.Studio`（UI 与撤销落地） |
-| 可生成控件 | 白名单内 **27 种**（共 51 种控件） |
+| 可生成控件 | 白名单内 **30 种**（共 53 种控件） |
 | 调用方式 | 非流式 Chat Completions，一次性返回 |
 | 多轮对话 | UI 有消息列表，**但未把历史发给 LLM**（见 §10） |
 | 自动化测试 | **无**（`Hmi.Tests` 不含 Agent 用例，全靠手工验证） |
@@ -104,7 +104,7 @@ JSON 反序列化用 `PropertyNameCaseInsensitive = true`，兼容 LLM 输出的
 
 **为什么用静态表**：`Hmi.Agent` 不能引用 `Hmi.Controls`（WPF），因此 `BuildWidgetSchemaSection()` 始终走 `BuildStaticFallback()`，与白名单手工保持一致。
 
-**白名单 `StableWidgetTypes`（27 种，大小写不敏感）**：
+**白名单 `StableWidgetTypes`（30 种，大小写不敏感）**：
 
 | 分组 | 控件 |
 |---|---|
@@ -112,12 +112,13 @@ JSON 反序列化用 `PropertyNameCaseInsensitive = true`，兼容 LLM 输出的
 | 指示类 6 | TextLabel、Lamp、NumStateLamp、DynamicText、ScrollLabel、StateImage |
 | 输入类 7 | Button、Numeric、TextInput、ToggleSwitch、Slider、DropdownSelect、BitStateSet |
 | 数据显示 3 | BarGraph、Clock、Gauge |
-| 图表 1 | LiquidLevel |
+| 液位 1 | LiquidLevel |
 | 系统 1 | ScreenJump |
+| 图表 3 | RealtimeTrend、HistoricalTrend、PieChart |
 
-> 代码注释里写的「28 种」以及分节注释 `指示类 (7)` / `数据显示 (2)` **均不准确**，以 HashSet 实际条目数 **27** 为准。
+> 代码里的分节注释 `数据显示 (2)` 与实际 3 条不符；以 HashSet 实际条目数 **30** 为准。
 
-**尚未解锁（代码内 TODO，共 2 种）**：VideoPlayer、RecipeCall。（SoundPlayer 已落地并解锁；WebBrowser 已整体移除；UserLogin 等其余均已落地）
+**尚未解锁（白名单外，共 8 种）**：ScreenKeyboard、AlarmDisplay、AlarmBar、EventDisplay、SoundPlayer、VideoPlayer、UserLogin、RecipeCall。（WebBrowser 已整体从控件库移除）
 
 公共 API：`BuildWidgetSchemaSection()`、`StableWidgetCount`、`IsStableType(string)`。
 
@@ -195,7 +196,7 @@ AgentResponse
 | **流式输出未实现** | `StreamChunk` 模型已定义但**无任何引用**；`LlmAgentService` 用非流式 `PostAsJsonAsync`，UI 无打字机效果 |
 | **会话持久化未接线** | `ChatSession` / `ChatMessageRecord` / `ChatHistoryEntry` 仅有定义，无消费方；面板消息不随工程保存 |
 | `suggested_tags` 未使用 | LLM 建议的新变量不会自动创建（UI 未消费） |
-| 控件覆盖有限 | 白名单 48 / 50；视频播放、配方调用不可生成（见 TODO F04） |
+| 控件覆盖有限 | 白名单 30 / 53；视频播放、配方调用不可生成（见 TODO F04） |
 | 无自动化测试 | `Hmi.Tests` 无 Agent 用例，Prompt 变更无回归保护 |
 | 依赖外网 | 默认端点需 API Key；未配置时面板提示不可用，不阻断其他功能 |
 

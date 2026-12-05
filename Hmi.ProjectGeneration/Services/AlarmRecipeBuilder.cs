@@ -37,7 +37,7 @@ public sealed class AlarmRecipeBuilder
 
     public AlarmGroup BuildAlarmGroup()
     {
-        var group = new AlarmGroup { Name = "越南螺丝机报警" };
+        var group = new AlarmGroup { Name = "设备报警" };
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var tag in _tags)

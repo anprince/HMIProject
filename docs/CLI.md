@@ -20,6 +20,8 @@
 补充：`tools/Hmi.ProjectDoctor`（旧格式诊断/修复）与 `tools/Hmi.ProjectImporter`（PLC CSV → 工程）
 仍是**独立 exe**，尚未合并进 `hmi.exe`（见 `TODO.md` 的「F21 剩余部分」）。
 
+仓库自带 `samples/demo-line.hproj`（21 屏 / 281 变量 / 45 报警，合成数据），下列命令都可以直接拿它试，不需要自己的工程。
+
 ---
 
 ## 二、构建与定位
@@ -125,7 +127,7 @@ $HMI script-check -p "Projects/x.hproj"   # 与 Runtime 预编译同口径，逐
 ```bash
 dotnet build -m:1 2>&1 | findstr /C:"Error(s)" /C:"Warning(s)"   # 必须 0 警告 0 错误
 dotnet test                                                     # 全绿再谈收尾
-$HMI check -p "Projects/越南螺丝机.hproj"                         # 真实工程跑一遍
+$HMI check -p "samples/demo-line.hproj"                          # 仓库自带示例工程跑一遍
 ```
 
 ### 剧本：无人值守起 Studio/Runtime 并确认可用
@@ -153,7 +155,7 @@ $HMI runtime -p "Projects/x.hproj" --wait-ready --timeout 90
 | 报 `stdout` 里混入日志 | 已修：`Launcher` 重定向子进程输出并转发到 **stderr** | 若再次出现，检查是否有人绕开 `Launcher` 直接 `Process.Start` |
 | 转发日志中文乱码 | 子进程按系统 OEM 代码页写字节，按 UTF-8 解就是乱码 | 已修：`Launcher` 用 `CodePagesEncodingProvider` 按 OEM 解码后转 UTF-8 |
 | `build` 报 `InitializeComponent` 不存在等假错误 | 并行构建的 `_wpftmp` 竞态 | 一律 `-m:1`（`hmi build` 已内置） |
-| 路径含空格/中文报错 | 未加引号 | 命令里给路径加引号：`-p "Projects/越南螺丝机.hproj"` |
+| 路径含空格/中文报错 | 未加引号 | 命令里给路径加引号：`-p "samples/demo-line.hproj"` |
 | `layout --all` / `render --all` 的输出形状与 MCP 不同 | 聚合是 CLI 独有形态（MCP 一次只处理一个画面） | 单画面命令才保证与 MCP 逐字节一致，parity 用例只覆盖单画面 |
 
 **读日志的位置**（转发只是方便，完整来源是文件）：

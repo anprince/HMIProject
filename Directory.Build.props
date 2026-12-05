@@ -10,4 +10,12 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
+  <!--
+    统一版本号。安装包/便携包的输出文件名由 installer\build-installer.ps1 的 -PreLabel 追加预览后缀，
+    但程序集版本与 Inno 的 VersionInfoVersion 只用这里的三段数字（-pre 后缀只存在于 git tag 与文件名）。
+  -->
+  <PropertyGroup>
+    <VersionPrefix>0.1.0</VersionPrefix>
+  </PropertyGroup>
+
 </Project>

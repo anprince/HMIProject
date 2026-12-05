@@ -336,7 +336,7 @@ public sealed class StudioMcpWriteTools
 
     [McpServerTool, Description("从生成配置批量构建完整工程并保存为 .hproj，可选立即在 Studio 打开。目标已存在时需显式 overwrite=true；当前工程有未保存改动时拒绝打开新工程")]
     public async Task<string> generate_project_from_config(
-        [Description("生成配置 JSON 的绝对路径（如 tools/Hmi.ProjectImporter/Config/vietnam-screw.json）")] string configPath,
+        [Description("生成配置 JSON 的绝对路径（如 tools/Hmi.ProjectImporter/Config/example.json）")] string configPath,
         [Description("可选：输出 .hproj 路径；传目录时自动拼工程名，留空时按配置输出目录与工程名推导")] string? outputPath = null,
         [Description("可选：生成后立即在 Studio 打开，默认 true")] bool openAfterGenerate = true,
         [Description("可选：目标 .hproj 已存在时是否覆盖，默认 false")] bool overwrite = false,

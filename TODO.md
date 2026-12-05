@@ -1,6 +1,6 @@
 # HMIProject 后期 TODO 列表
 
-> 本文档只记录**尚未实现**的功能。已完成项与「已决定不做」项一律删除，历史见 git 记录与 `.codebuddy/plans/`。
+> 本文档只记录**尚未实现**的功能。已完成项与「已决定不做」项一律删除，历史见 git 记录与 `CHANGELOG.md`。
 > 架构路线图编号（F01–F27）为排期唯一权威。**已关闭编号**：F09（决定不做，2026-09-22）、
 > F12 / F13 / F14 / F16（2026-09-22 完成，见提交 `52c116b`、`bafaf9a`、`3148513`、`ceaaed3` 等）、
 > F22（2026-11-26 完成：改为「运行时只认当前格式 + 离线 Hmi.ProjectDoctor 承载全部旧格式映射」，
@@ -162,7 +162,7 @@ layout/render）+ build/test + status/studio/runtime；stdout 与 MCP 工具结�
 ### 描述
 
 MCP 通道此前只在协议层用 curl 验证过。接入真实客户端、用它真正写工程之后，暴露出一批**纯单测覆盖不到**的问题：
-工具入参是 JSON（非强类型）、渲染/撤销/保存都带 UI 副作用，而 `Hmi.Tests` 既不引用 `Hmi.Studio` 也不引用 `Hmi.Runtime`。
+工具入参是 JSON（非强类型）、渲染/撤销/保存都带 UI 副作用，而当时 `Hmi.Tests` 既不引用 `Hmi.Studio` 也不引用 `Hmi.Runtime`（现已引用，见 `Hmi.Tests.csproj`）。
 2026-09-23 当轮已修 22 项（令牌与设置按角色分文件、趋势控件改纯 WPF 自绘、集合属性写入、可空颜色写入等），
 记录见 `docs/AUTOMATION.md`、`Hmi.Mcp/README.md` 与对应提交；以下为**仍未处理**的部分。
 

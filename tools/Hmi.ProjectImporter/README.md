@@ -1,8 +1,10 @@
 # Hmi.ProjectImporter
 
-把 `D:\WorkNow\VietnamJuniper\PLC&HMI程序` 的汇川 Easy521 锁螺丝机 PLC 变量与工艺资料，转换成 HMIProject 的开发模式工程。
+把 PLC 变量表（CSV/INI）与工艺资料转换成 HMIProject 的开发模式工程，可同时打包成单文件 `.hproj`。
 
-支持两套通讯协议，由 `Config/vietnam-screw.json` 的 `device.protocol` 显式选择：
+仓库自带的 `Config/example.json` 是**占位示例**：路径、IP、轴名、IO 注释全为通用假数据，直接运行会报「源表不存在」。请复制成 `Config/other-machine.json` 后按自己的 PLC 工程填写。
+
+支持两套通讯协议，由配置的 `device.protocol` 显式选择：
 
 | 协议 | 地址形态 | 端口 | 说明 |
 |---|---|---|---|
@@ -13,25 +15,27 @@
 
 ```powershell
 # 从仓库根目录执行：生成开发目录 + 打包单文件分发件
-dotnet run --project tools/Hmi.ProjectImporter/Hmi.ProjectImporter.csproj -- --package Projects\越南螺丝机2.hproj
+dotnet run --project tools/Hmi.ProjectImporter/Hmi.ProjectImporter.csproj -- `
+    --config tools/Hmi.ProjectImporter/Config/other-machine.json `
+    --package Projects\示例产线.hproj
 ```
 
 产物：
 
-- `Projects/越南螺丝机/project.json`（开发模式工程，已被 `.gitignore` 忽略）
-- `Projects/越南螺丝机/address-checklist.md`（现场地址核对清单 + 需 PLC 开放清单）
-- `Projects/越南螺丝机2.hproj`（`--package` 指定的分发包）
+- `Projects/示例产线/project.json`（开发模式工程，`Projects/` 已被 `.gitignore` 忽略）
+- `Projects/示例产线/address-checklist.md`（现场地址核对清单 + 需 PLC 开放清单）
+- `Projects/示例产线.hproj`（`--package` 指定的分发包）
 
 常用参数：
 
 | 参数 | 说明 |
 |---|---|
-| `--config <path>` | 指定配置，默认用输出目录下的 `Config/vietnam-screw.json` |
+| `--config <path>` | 指定配置；缺省为输出目录下的 `Config/example.json` |
 | `--dry-run` | 只解析与统计，不写工程 |
 | `--extract-text` | 额外从 `.emtp` 提取 UTF-16 可读串 |
 | `--package <path.hproj>` | 同时打包成单文件 `.hproj` 分发包 |
 
-生成逻辑现在位于 `Hmi.ProjectGeneration` 类库；本项目只是命令行外壳。Studio 的 MCP 生成工具调用同一个 `ProjectGenerationService`，不会出现两套生成规则。
+生成逻辑位于 `Hmi.ProjectGeneration` 类库；本项目只是命令行外壳。Studio 的 MCP 生成工具调用同一个 `ProjectGenerationService`，不会出现两套生成规则。
 
 ## 在 Studio 里生成并继续修改
 
@@ -39,10 +43,10 @@ dotnet run --project tools/Hmi.ProjectImporter/Hmi.ProjectImporter.csproj -- --p
 
 ```text
 generate_project_from_config(
-  configPath = "<仓库>/tools/Hmi.ProjectImporter/Config/vietnam-screw.json",
-  outputPath = "<仓库>/Projects/越南螺丝机/越南螺丝机.hproj",   # 可选；目录会自动拼工程名
-  openAfterGenerate = true,                                      # 默认 true
-  overwrite = false                                              # 已存在时必须显式 true
+  configPath = "<仓库>/tools/Hmi.ProjectImporter/Config/other-machine.json",
+  outputPath = "<仓库>/Projects/示例产线/示例产线.hproj",   # 可选；目录会自动拼工程名
+  openAfterGenerate = true,                                   # 默认 true
+  overwrite = false                                           # 已存在时必须显式 true
 )
 ```
 
@@ -65,18 +69,18 @@ get_screen / list_tags / analyze_layout / render_screen
 3. 画面/报警规则不同时，在 `Hmi.ProjectGeneration/Profiles/` 增加 profile，并在配置里把 `project.profile` 指向它；
 4. 用 `--config` 指定新配置生成。
 
-当前内置 profile 为 `vietnam-screw`，负责现有 21 屏布局、报警/配方和关键扫描变量判定。后续若需要“零代码新增版式”，再单独把 `ScreenBuilder` 模板化为布局 DSL。
+内置 profile 名为 `vietnam-screw`（历史命名，未随开源改名），对应 21 屏「导航 + 状态条 + 手动/参数/IO 页族」版式，负责报警/配方和关键扫描变量判定。后续若需要「零代码新增版式」，再单独把 `ScreenBuilder` 模板化为布局 DSL。
 
 ## 数据源
 
 | 文件 | 用途 |
 |---|---|
-| `PLC/越南螺丝机/VarNameAndAddr.csv` | **主数据源**：变量名、`0X` 绝对地址、注释、位宽（UTF-16） |
-| `PLC/越南螺丝机/config.ini` | PLC IP `192.168.1.88` |
-| `PLC/越南螺丝机/系统变量.gvt` | 报警数组 `Alarm_0..3` 的逐位文本（已固化到 `Config/alarm-texts.json`） |
-| `HMI/Pic/*.png` | EBpro 原版画面截图：IO 点注释、画面版式与字段来源（已固化到 `Config/vietnam-screw.json` 的 `ioComments`） |
-| `HMI/HMI变量_new.csv` | 辅助：给同名轴/气缸变量补充数据类型；按地址补报警文本。该表属于收板设备，不作为螺丝机变量清单 |
-| `HMI/螺丝机.emtp` / `.exob` | 威纶通专有二进制；仅做可读串参考，不做像素级还原 |
+| `PLC/VarNameAndAddr.csv` | **主数据源**：变量名、`0X` 绝对地址、注释、位宽（UTF-16） |
+| `PLC/config.ini` | PLC 连接参数（IP/端口） |
+| `PLC/系统变量.gvt` | 报警数组 `Alarm_0..3` 的逐位文本（填到 `*alarm-texts.json`） |
+| `HMI/Pic/*.png` | 原 HMI 画面参考图：IO 点注释、画面版式与字段来源（填到配置的 `ioComments`） |
+| `HMI/HMI变量.csv` | 辅助：补充轴/气缸变量数据类型、按地址补报警文本 |
+| `HMI/*.emtp` / `.exob` | 第三方组态软件专有二进制；仅做可读串参考，不做像素级还原 |
 
 ## 地址映射
 
@@ -120,19 +124,19 @@ get_screen / list_tags / analyze_layout / render_screen
 ## 生成策略
 
 - 位宽 1：Bool；8：Byte；16：Int16；32：按变量名/注释推断 Float 或 Int32；大于 32 走上面的数组展开，字符串保留 String，其余复合结构跳过。
-- 报警：`Alarm_0..3` 逐位文本取 `Config/alarm-texts.json`（PLC 实际只定义 12/7/4/22 位，未定义位不生成报警定义）。
+- 报警：`Alarm_0..3` 逐位文本取 `*alarm-texts.json`（PLC 实际定义了多少位就生成多少条，未定义位不生成报警定义）。
 - 默认 `Scan=Event`（不轮询）；画面/报警引用设 `Slow`（500ms），关键状态（报警位、轴当前位置、使能、模式）设 `Normal`（200ms）。
-- 变量裁剪：`tags.pruneUnreferenced=true` 时，画面/报警/配方/取样组都没引用的变量（含数组的未用元素）不写进工程，整组被清空的变量表一并移除。越南螺丝机2 开启后由 13443 条降到 281 条（源表照旧全量解析，统计与清单仍报「源表/工程」两个口径）。
+- 变量裁剪：`tags.pruneUnreferenced=true` 时，画面/报警/配方/取样组都没引用的变量（含数组的未用元素）不写进工程，整组被清空的变量表一并移除。实测某工程开启后由 13443 条降到 281 条（源表照旧全量解析，统计与清单仍报「源表/工程」两个口径）。
 - 画面（1024×600，21 张）：首页、操作说明、自动操作、输入信号监控 ×2、输出信号监控 ×2、手动（轨道轴/顶升轴/气缸操作）、参数（轴/位置/时间/系统/调机专用）、配方、报警查询，另加 3 条中层导航条（手动/参数/IO 页族）和 1 张顶层公共状态条（2–17 号页共用）。
 - 变量表里没有的绑定不会建控件（`ScreenBuilder.Resolve` 返回 null），需要保留版式的位置用「—」占位或禁用按钮。
 
-## 配置项速查（`Config/vietnam-screw.json`）
+## 配置项速查（`Config/example.json`）
 
 | 段 | 关键字段 |
 |---|---|
 | `device` | `protocol`、`port`、`host`、`series` |
 | `project` | `width`/`height`（1024×600）、`startScreenId`、`hmiIp`、`profile`（默认 `vietnam-screw`） |
-| `axes` | 画面轴名 ↔ PLC 轴序号（`夹紧轴=A0` 已确证）、点位名表 |
-| `ioComments` | X/Y 逐点中文注释（来自 EBpro 参考图） |
+| `axes` | 画面轴名 ↔ PLC 轴序号、点位名表 |
+| `ioComments` | X/Y 逐点中文注释（来自参考图） |
 | `source.alarmTextsJson` | 报警文本文件（相对 `Config/`） |
 | `tags` | `pruneUnreferenced`（默认 `false`）：只把被画面/报警/配方/取样组引用的变量写进工程；`keepGroups`：整组保留的变量表名（如 `["报警"]`） |

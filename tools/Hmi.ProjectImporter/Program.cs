@@ -17,7 +17,7 @@ public static class Program
         try
         {
             var configPath = GetOption(args, "--config")
-                             ?? Path.Combine(AppContext.BaseDirectory, "Config", "vietnam-screw.json");
+                             ?? Path.Combine(AppContext.BaseDirectory, "Config", "example.json");
             configPath = Path.GetFullPath(configPath);
             if (!File.Exists(configPath))
             {

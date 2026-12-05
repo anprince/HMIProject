@@ -6,7 +6,7 @@
 ```bash
 dotnet build -m:1
 ```
-Builds all solution projects (currently 15). Run from the solution root; `-m:1` avoids a WPF `_wpftmp` parallel-build race. Non-WPF projects (Core/Engine/Storage/Agent/Tests) target `net8.0`; UI/driver projects (Controls/ProjectGeneration/Runtime/Studio/Scripting/Drivers) target `net8.0-windows10.0.19041` or `net8.0-windows`.
+Builds all solution projects (currently 17; `tools/Hmi.ProjectImporter` is an 18th csproj outside the solution). Run from the solution root; `-m:1` avoids a WPF `_wpftmp` parallel-build race. TFMs: `net8.0` for Core/Storage/Agent; `net8.0-windows` for Drivers/Engine/PlcBench; `net8.0-windows10.0.19041` for Controls/Automation/Mcp/Plugins.Sample/ProjectGeneration/Runtime/Studio/Scripting/Tests and all `tools/*`.
 
 **Run all tests**
 ```bash
@@ -68,9 +68,16 @@ Hmi.Core  (net8.0, zero deps — domain models + contracts)
   ├── Hmi.Agent     (net8.0, zero deps — AI natural-language widget generation)
   ├── Hmi.ProjectGeneration (net8.0-windows10.0.19041, WPF — PLC CSV → Project → .hproj)
   │     └── also references: Hmi.Controls, Hmi.Storage
-  └── Hmi.Tests     (net8.0-windows, xUnit — unit & integration tests)
+  └── Hmi.Tests     (net8.0-windows10.0.19041, xUnit — unit & integration tests)
           ↑
-          └── also references: Hmi.Storage, Hmi.Engine, Hmi.Drivers, Hmi.ProjectGeneration, Hmi.Studio
+          └── also references: Hmi.Storage, Hmi.Engine, Hmi.Drivers, Hmi.ProjectGeneration, Hmi.Studio, Hmi.Runtime
+
+Hmi.Automation (net8.0-windows10.0.19041, ASP.NET Core shared framework + ModelContextProtocol — MCP tool implementations)
+  → consumed by: Hmi.Mcp, tools/Hmi.Cli, Hmi.Studio, Hmi.Runtime
+Hmi.Mcp      (Exe — MCP server entry: --offline read-only / --http-bridge)
+tools/Hmi.Cli (Exe `hmi.exe` — info/check/layout/render/studio/runtime/status)
+tools/Hmi.ProjectDoctor (Exe — legacy format inspect/fix/prompt)
+tools/Hmi.ProjectImporter (Exe — PLC CSV → project; NOT in Hmi.slnx)
 
 Hmi.Runtime  (net8.0-windows10.0.19041 WinExe, Prism.Wpf — kiosk runtime app)
   → depends on: Core, Controls, Engine, Scripting, Storage, Drivers
@@ -82,7 +89,7 @@ Key point: `Hmi.Studio` does not reference the PLC drivers at all. `Hmi.Runtime`
 
 ### Layer-by-Layer Breakdown
 
-#### Hmi.Core — Domain Model & Contracts (~48 files)
+#### Hmi.Core — Domain Model & Contracts (~74 files)
 
 The foundation. **Must never add external dependencies.** Contains:
 
@@ -153,7 +160,7 @@ The full-screen touch runtime. WPF with Prism. Loads a project → connects driv
 - **Screen navigation**: Widget-level navigation buttons trigger screen switches. Prism Navigation is NOT used for screen transitions — this is custom widget-driven navigation.
 - **Reconnection overlay**: When a device goes offline, a semi-transparent "communication interrupted" overlay appears; automatic background reconnection.
 
-#### Hmi.Tests — Test Suite (~34 files)
+#### Hmi.Tests — Test Suite (132 files)
 
 xUnit tests organized by layer:
 
@@ -206,7 +213,7 @@ The project originally followed an M0→M4 milestone plan (`执行计划_M0-M4.m
 Current status (verified 2026-09-02): **M0–M3 are substantially complete**, M4 is partial.
 
 - **M0** (Foundation): Core models, storage, SimDriver, integration tests — done.
-- **M1** (MVP): Engine, HSL drivers (7 PLC brands), Studio canvas/drag/property panel, Runtime rendering — done, ~51 controls registered (plan said 20/42).
+- **M1** (MVP): Engine, HSL drivers (7 PLC brands), Studio canvas/drag/property panel, Runtime rendering — done, **53** controls registered today (plan said 20/42).
 - **M2** (Data): Alarms, trends, data recording, recipes — done.
 - **M3** (Experience): User permissions, multi-language, offline simulation UI (`SimSceneDialog`), Kiosk deployment (`KioskLockService`) — done.
 - **M4** (Polish): Excel export, in-app help, and the **5000-tag performance baseline** are done.
@@ -226,8 +233,9 @@ Current status (verified 2026-09-02): **M0–M3 are substantially complete**, M4
     `MergeGap` must be ≥ the real address stride (stride 4 needs gap ≥ 5) or nothing merges.
   - `Hmi.Engine/ScanBudgetAdvisor` estimates requests/cycle-cost per device × scan class and drives the Studio variable-table
     hint (config-time only; runtime behaviour unchanged).
-  - Real-machine tool: **`Hmi.PlcBench`** — deliberately *not* in `Hmi.slnx` (it references the local `ShLib.dll` for its
-    self-hosted `XinjieServer`). Modes: `probe`, `matrix`, `reliability`, `write-latency`; see its `--help`.
+  - Real-machine tool: **`Hmi.PlcBench`** — in `Hmi.slnx`, but it only references the local `ShLib.dll` when `-p:ShLibPath=...`
+    is supplied (empty default, so a clone builds fine and just loses the self-hosted `XinjieServer` mode).
+    Modes: `probe`, `matrix`, `reliability`, `write-latency`; see its `--help`.
     `reliability` injects an outage (stop the self-hosted server, or a local TCP gate for external endpoints) and asserts
     failure isolation: writes return `false` (no exception), the first non-Good quality is `CommError`, `IsConnected` flips,
     and reconnection completes automatically after the line returns. `write-latency` compares write latency under read load

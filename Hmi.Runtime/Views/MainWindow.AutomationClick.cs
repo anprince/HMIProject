@@ -194,17 +194,28 @@ public partial class MainWindow
         return BuildResult(widget, element, normalizedMode, before);
     }
 
-    /// <summary>按视口坐标点击：先做真实命中测试（弹窗层优先），再对命中的元素派发点击。</summary>
+    /// <summary>
+    /// 按坐标点击：先做真实命中测试（弹窗层优先），再对命中的元素派发点击。
+    /// </summary>
+    /// <param name="space">
+    /// "screen"（默认）= 画面设计坐标，与 <c>list_widgets</c> 的输出一致；
+    /// "viewport" = 窗口客户区坐标。<paramref name="x"/>/<paramref name="y"/> 一律是同一个坐标系，
+    /// 由这里逐宿主换算——画面被 Viewbox 缩放后，三个宿主的原点与单位都不相同，不能共用一个点。
+    /// </param>
     internal AutomationClickResult AutomationClickAt(double x, double y, string? space)
     {
-        var isDesignSpace = string.Equals(space, "screen", StringComparison.OrdinalIgnoreCase);
-        var point = isDesignSpace ? ToHostPoint(ScreenHost, new Point(x, y)) : new Point(x, y);
+        var isViewport = string.Equals(space, "viewport", StringComparison.OrdinalIgnoreCase);
+        var point = new Point(x, y);
+
+        Point ToHost(FrameworkElement host) => isViewport
+            ? this.TranslatePoint(point, host)                      // 窗口 → 宿主局部
+            : ScreenHost.TransformToVisual(host).Transform(point);   // 画面设计 → 宿主局部
 
         // 与 Window_TouchDown 同口径：谁在最上层谁先命中。
         // 数字小键盘（ZIndex 900）浮在弹窗与画面之上，必须最先命中，否则坐标点击会穿透到下层控件。
-        IInputElement? hit = FloatingKeypadHost.InputHitTest(point);
-        hit ??= _popups.Count > 0 ? PopupHost.InputHitTest(point) : null;
-        hit ??= ScreenHost.InputHitTest(point);
+        IInputElement? hit = FloatingKeypadHost.InputHitTest(ToHost(FloatingKeypadHost));
+        hit ??= _popups.Count > 0 ? PopupHost.InputHitTest(ToHost(PopupHost)) : null;
+        hit ??= ScreenHost.InputHitTest(ToHost(ScreenHost));
 
         if (hit is not FrameworkElement hitElement)
         {

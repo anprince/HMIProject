@@ -25,8 +25,8 @@ public sealed class CylinderWidget : Widget, IHasBorder, IHasInteraction, IWrite
 {
     public CylinderWidget()
     {
-        Width = 260;
-        Height = 120;
+        Width = 280;
+        Height = 168;
         IsEnabled = true;
     }
 
@@ -54,31 +54,34 @@ public sealed class CylinderWidget : Widget, IHasBorder, IHasInteraction, IWrite
 
     // ─── 外观 ───
 
-    [Category("外观"), DisplayName("缸体颜色"), Description("缸体填充色"), WidgetEditor("ColorPicker")]
-    public ColorArgb BodyColor { get; set; } = new(255, 208, 216, 226);
+    [Category("外观"), DisplayName("缸体颜色"), Description("缸筒金属渐变的基准色（自动派生顶面高光与暗部）"), WidgetEditor("ColorPicker")]
+    public ColorArgb BodyColor { get; set; } = new(255, 60, 80, 100);
 
-    [Category("外观"), DisplayName("活塞颜色"), Description("活塞/活塞杆颜色"), WidgetEditor("ColorPicker")]
-    public ColorArgb PistonColor { get; set; } = new(255, 70, 90, 110);
+    [Category("外观"), DisplayName("活塞颜色"), Description("活塞金属渐变的基准色"), WidgetEditor("ColorPicker")]
+    public ColorArgb PistonColor { get; set; } = new(255, 91, 113, 134);
 
-    [Category("外观"), DisplayName("到位亮色"), Description("到位信号为 true 时指示灯颜色"), WidgetEditor("ColorPicker")]
-    public ColorArgb OnColor { get; set; } = new(255, 46, 160, 67);
+    [Category("外观"), DisplayName("原位亮色"), Description("原位到位信号为 true 时指示灯与指示芯片的颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb OnColor { get; set; } = new(255, 47, 214, 166);
 
-    [Category("外观"), DisplayName("到位灭色"), Description("到位信号为 false 时指示灯颜色"), WidgetEditor("ColorPicker")]
-    public ColorArgb OffColor { get; set; } = new(255, 190, 196, 204);
+    [Category("外观"), DisplayName("工位亮色"), Description("工位到位信号为 true 时指示灯与指示芯片的颜色"), WidgetEditor("ColorPicker")]
+    public ColorArgb WorkOnColor { get; set; } = new(255, 255, 176, 46);
+
+    [Category("外观"), DisplayName("到位灭色"), Description("到位信号为 false 时指示灯颜色（深色面板下应为暗色）"), WidgetEditor("ColorPicker")]
+    public ColorArgb OffColor { get; set; } = new(255, 42, 57, 71);
 
     [Category("外观"), DisplayName("动作提示色"), Description("活塞移动中（无到位信号）提示文字颜色"), WidgetEditor("ColorPicker")]
-    public ColorArgb MovingColor { get; set; } = new(255, 214, 132, 20);
+    public ColorArgb MovingColor { get; set; } = new(255, 255, 176, 46);
 
     [Category("外观"), DisplayName("文字颜色"), Description("原位/工位标签文字颜色"), WidgetEditor("ColorPicker")]
-    public ColorArgb TextColor { get; set; } = new(255, 60, 70, 85);
+    public ColorArgb TextColor { get; set; } = new(255, 169, 188, 205);
 
     // ─── IHasBorder ───
 
-    [Category("外观"), DisplayName("背景色"), Description("控件背景色"), WidgetEditor("ColorPicker")]
-    public ColorArgb? BackgroundColor { get; set; } = new(255, 250, 251, 253);
+    [Category("外观"), DisplayName("背景色"), Description("面板底色（深色工业风默认深蓝，网格与顶部微光自动叠加）"), WidgetEditor("ColorPicker")]
+    public ColorArgb? BackgroundColor { get; set; } = new(255, 16, 25, 35);
 
     [Category("外观"), DisplayName("边框颜色"), Description("边框颜色"), WidgetEditor("ColorPicker")]
-    public ColorArgb? BorderBrush { get; set; } = new(255, 214, 219, 227);
+    public ColorArgb? BorderBrush { get; set; } = new(255, 34, 48, 62);
 
     [Category("外观"), DisplayName("边框宽度"), Description("边框宽度（0 为无边框）")]
     public double BorderThickness { get; set; } = 1;

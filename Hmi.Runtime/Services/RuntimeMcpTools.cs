@@ -24,7 +24,7 @@ public sealed class RuntimeMcpTools
 
     // ─── 只读 ───
 
-    [McpServerTool, Description("运行端状态：当前画面、扫描变量数、设备连接状态、当前登录用户、用户管理是否启用、活动报警数、PID")]
+    [McpServerTool, Description("运行端状态：当前画面、扫描变量数、设备连接状态、当前登录用户、用户管理是否启用、活动报警数、标题栏/窗口状态、PID")]
     public string runtime_status() => Guard("runtime_status", null, () => AutomationJson.Serialize(_host.OnUi(() => new
     {
         pid = Environment.ProcessId,
@@ -40,6 +40,8 @@ public sealed class RuntimeMcpTools
         activeAlarms = _host.Window.AutomationActiveAlarms().Count,
         language = _host.Window.AutomationCurrentLanguage,
         availableLanguages = _host.Window.AutomationAvailableLanguages,
+        titleBarVisible = _host.Window.AutomationShowTitleBar,
+        windowState = _host.Window.AutomationWindowState,
     })));
 
     [McpServerTool, Description("变量质量位汇总：总数、Good 数、非 Good 变量清单（排障首查：谁在 CommError / Bad）")]
@@ -322,7 +324,7 @@ public sealed class RuntimeMcpTools
     public string click_at(
         [Description("X 坐标")] double x,
         [Description("Y 坐标")] double y,
-        [Description("坐标系：viewport（默认，可视区坐标）/ screen（画面设计坐标，自动处理滚动）")] string space = "viewport")
+        [Description("坐标系：screen（默认，画面设计坐标，与 list_widgets 输出一致）/ viewport（窗口客户区坐标，用于按窗口摆放的键盘层等）")] string space = "screen")
         => GuardWrite("click_at", new { x, y, space }, () => _host.OnUi(() =>
         {
             var result = _host.Window.AutomationClickAt(x, y, space);

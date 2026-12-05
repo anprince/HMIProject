@@ -54,6 +54,9 @@ public partial class MainWindow
             ScreenHost.Children.Clear();
             ScreenHost.Width = _currentMainScreen.Width;
             ScreenHost.Height = _currentMainScreen.Height;
+            // Viewbox 按 DesignRoot 的尺寸算缩放比例：逐画面覆盖分辨率时这里必须跟着变。
+            DesignRoot.Width = _currentMainScreen.Width;
+            DesignRoot.Height = _currentMainScreen.Height;
             ScreenHost.Children.Add(layered);
 
             // 画面重建 = 旧画面的音频元件随之消失（没有"停止"入口可点），先把全部播放停掉。

@@ -26,6 +26,7 @@ public partial class SystemSettingsViewModel : ObservableObject
 
     // ─── Kiosk 部署 ───
     [ObservableProperty] private bool _kioskMode;
+    [ObservableProperty] private bool _showTitleBar = true;
     [ObservableProperty] private bool _autoStart;
     [ObservableProperty] private bool _passwordExit = true;
 
@@ -60,6 +61,7 @@ public partial class SystemSettingsViewModel : ObservableObject
         {
             ScreenSaverMinutes = settings.ScreenSaverMinutes.ToString();
             KioskMode = settings.KioskMode;
+            ShowTitleBar = settings.ShowTitleBar;
             AutoStart = settings.AutoStart;
             PasswordExit = settings.PasswordExit;
             DataDirectory = settings.DataDirectory ?? "";
@@ -98,6 +100,7 @@ public partial class SystemSettingsViewModel : ObservableObject
             LastLanguage = source.LastLanguage,
             ScreenSaverMinutes = int.TryParse(ScreenSaverMinutes, out var ss) ? ss : source.ScreenSaverMinutes,
             KioskMode = KioskMode,
+            ShowTitleBar = ShowTitleBar,
             AutoStart = AutoStart,
             PasswordExit = PasswordExit,
             HideCursor = source.HideCursor,

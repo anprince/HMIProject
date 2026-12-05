@@ -78,9 +78,21 @@ public partial class MainWindow
 
     /// <summary>
     /// 窗口级隧道按键：小键盘打开时接管外接键盘；就地编辑时只接管 Enter/Esc。
+    /// 另外兜底 Ctrl+Alt+F12（全局热键注册失败时仍可用）。
     /// </summary>
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Alt 按下时 e.Key 是 Key.System，真实键在 e.SystemKey，两处都要判
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.F12
+            && (Keyboard.Modifiers & ModifierKeys.Control) != 0
+            && (Keyboard.Modifiers & ModifierKeys.Alt) != 0)
+        {
+            e.Handled = true;
+            TryOpenSystemSettings();
+            return;
+        }
+
         if (_keypad.TryHandlePhysicalKey(e.Key))
             e.Handled = true;
     }

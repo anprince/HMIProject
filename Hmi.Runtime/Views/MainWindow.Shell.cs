@@ -36,7 +36,9 @@ public partial class MainWindow
         // 交给 HitTestWidget 会被判成画面控件而 Handled=true。
         if (IsPointOverPopup(pt)) return;
 
-        var hit = HitTestWidget(pt);
+        // 画面控件按「设计坐标」命中：Viewbox 会把视觉等比缩放，窗口坐标 ≠ 设计坐标，
+        // 必须让 WPF 做逆向变换（同时吸收标题栏行高与留边偏移）。键盘/弹窗的命中仍用窗口坐标。
+        var hit = HitTestWidget(e.GetTouchPoint(ScreenHost).Position);
         if (hit != null)
         {
             e.Handled = true;
@@ -240,6 +242,8 @@ public partial class MainWindow
         try { _kiosk?.Dispose(); } catch { }          // 旧退出流程遗漏
         _kiosk = null;
 
+        DisposeHotkey();
+
         // 优雅断开全部 PLC 连接并停止重连循环（限时等待，不卡退出流程）。
         // 工业设备连接数有限，非优雅断开（TCP RST）会占用对端连接资源直到对端超时。
         try { _dm.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); }
@@ -382,29 +386,52 @@ public partial class MainWindow
         logViewer.ShowDialog();
     }
 
-    private void SystemConsole_Click(object sender, RoutedEventArgs e)
+    private void SystemConsole_Click(object sender, RoutedEventArgs e) => ShowSystemSettings();
+
+    /// <summary>
+    /// 打开系统设置（状态栏齿轮与 Ctrl+Alt+F12 共用入口）。
+    /// 窗口本身不再整窗要求 SystemConfig：设备连接页自己上锁，退出仍按 PasswordExit 验证。
+    /// </summary>
+    private void ShowSystemSettings()
     {
-        // 权限校验：需登录且具备 SystemConfig 权限
-        if (!_auth.HasPermission(Permission.SystemConfig))
-        {
-            MessageBox.Show("无系统配置权限，请使用管理员账号登录后重试。", "系统控制台",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
+        if (_systemSettingsOpen) return;
 
         if (_project == null)
         {
-            MessageBox.Show("当前未加载工程。", "系统控制台", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("当前未加载工程。", "系统设置", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        var console = new SystemConsoleWindow(_project, _dm, _driverFactory, _projectService, _projectSourcePath)
+        _systemSettingsOpen = true;
+        try
         {
-            Owner = this,
-            Topmost = true,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        console.ShowDialog();
+            var dlg = new SystemConsoleWindow(
+                _project, _dm, _driverFactory, _projectService, _projectSourcePath,
+                _auth, _localizer,
+                getTitleBarVisible: () => _showTitleBar,
+                setTitleBarVisible: show =>
+                {
+                    ApplyTitleBarVisibility(show, resize: true);
+                    Audit("TitleBarToggled", show
+                        ? "标题栏/状态栏已显示"
+                        : "标题栏/状态栏已隐藏（无边框全屏）");
+                })
+            {
+                Owner = this,
+                Topmost = true,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+
+            dlg.ShowDialog();
+
+            // 退出流程放在窗口关闭之后：现有 Exit_Click 会再弹管理员验证/确认框
+            if (dlg.ExitRequested)
+                Exit_Click(this, new RoutedEventArgs());
+        }
+        finally
+        {
+            _systemSettingsOpen = false;
+        }
     }
 
     private void PerfBtn_Click(object sender, RoutedEventArgs e)

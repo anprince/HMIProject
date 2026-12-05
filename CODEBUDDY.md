@@ -149,7 +149,7 @@ The editor app. WPF with **Prism.Wpf + Prism.DryIoc** for MVVM infrastructure. K
 The full-screen touch runtime. WPF with Prism. Loads a project → connects drivers via DI → starts the polling engine → renders screens through `IScreenRenderer`. Key features:
 
 - **Kiosk mode**: Full-screen, auto-launch, no window chrome, touch-optimized, soft keyboard for input.
-- **Adaptive scaling**: Renders at design resolution (`Project.BaseResolution`, default **1024×768**; `Screen` 同样默认 1024×768，可逐画面覆盖), uses `Viewbox`/`LayoutTransform` to fit the actual display.
+- **Adaptive scaling**: Renders at design resolution (`Project.BaseResolution`, default **1024×768**; `Screen` 同样默认 1024×768，可逐画面覆盖) inside a `Viewbox` (`Stretch=Uniform`, `StretchDirection=Both`). `ScreenHost`/`DesignRoot` keep the design size, so screenshots and automation coordinates stay in design pixels; popups live in the same `DesignRoot` and scale with the picture, while the floating numeric keypad stays 1:1 in window coordinates. Non-matching aspect ratios letterbox with the theme background — no scrollbars.
 - **Screen navigation**: Widget-level navigation buttons trigger screen switches. Prism Navigation is NOT used for screen transitions — this is custom widget-driven navigation.
 - **Reconnection overlay**: When a device goes offline, a semi-transparent "communication interrupted" overlay appears; automatic background reconnection.
 

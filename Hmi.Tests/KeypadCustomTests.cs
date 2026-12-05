@@ -69,6 +69,7 @@ public class KeypadCustomTests
             AddressMergeGap = 9,
             SampleRetentionDays = 7,
             DefaultKeypadScreenId = "keypad-1",
+            ShowTitleBar = false,
             ModbusPro = new ModbusProSettings(),
         };
         var vm = new SystemSettingsViewModel();
@@ -83,6 +84,7 @@ public class KeypadCustomTests
         Assert.Equal(9, built.AddressMergeGap);
         Assert.Equal(7, built.SampleRetentionDays);
         Assert.Equal("keypad-1", built.DefaultKeypadScreenId);
+        Assert.False(built.ShowTitleBar);
         Assert.Equal(3, built.ScreenSaverMinutes);
         Assert.Same(original.ModbusPro, built.ModbusPro);
         Assert.Contains(vm.Screens, s => s.Id == "keypad-1");

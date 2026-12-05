@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Hmi.Controls;
 using Hmi.Core;
 
@@ -300,4 +301,63 @@ public class PopupWindowTests
         Assert.Equal("IO.Show", clone.TagName);
         Assert.Equal(7, clone.AutoCloseSeconds);
     }
+
+    // ══════════════════════════════════════════════════════════════
+    // ⑤ 标题栏拖动 vs ✕ 关闭按钮
+    // ══════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// 拖动监听的是 Preview（隧道）事件，祖先先于 ✕ 收到按下。
+    /// 若拖动在 Preview 里无条件 CaptureMouse + Handled=true，Button 就永远收不到 MouseDown/Up，
+    /// Click 不触发 —— 表现为"点 ✕ 关不掉弹窗"。
+    /// </summary>
+    [Fact]
+    public void TitleBarDrag_DoesNotSwallowCloseButtonInput() => RunInSta(() =>
+    {
+        var (_, close, glyph, title) = BuildTitleBar();
+
+        // 事件源是按钮内部的图标时也要认得出（真实输入的 OriginalSource 是图标，不是按钮）
+        Assert.True(PopupTitleBarDrag.IsFromButton(glyph));
+        Assert.True(PopupTitleBarDrag.IsFromButton(close));
+        Assert.False(PopupTitleBarDrag.IsFromButton(title));
+
+        var onClose = PreviewDownAt(glyph);
+        glyph.RaiseEvent(onClose);
+        Assert.False(onClose.Handled);      // 放行 → Button 能收到按下、Click 生效
+
+        // 标题文字上的按下仍然当拖动起点
+        var onTitle = PreviewDownAt(title);
+        title.RaiseEvent(onTitle);
+        Assert.True(onTitle.Handled);
+    });
+
+    /// <summary>搭一棵「宿主 → 外框 → 标题栏(Grid) + ✕ 按钮」的最小视觉树，并挂上生产用的拖动处理。</summary>
+    private static (Grid Bar, Button Close, TextBlock Glyph, TextBlock Title) BuildTitleBar()
+    {
+        var bar = new Grid { Width = 400, Height = 28 };
+        var title = new TextBlock { Text = "Popup verify" };
+        var glyph = new TextBlock { Text = "x" };
+        var close = new Button { Content = glyph, Width = 32, Height = 28 };
+        bar.Children.Add(title);
+        bar.Children.Add(close);
+
+        var frame = new Border { Margin = new Thickness(10, 20, 0, 0), Child = bar };
+        var host = new Canvas { Width = 800, Height = 600 };
+        host.Children.Add(frame);
+
+        bar.Measure(new Size(400, 28));
+        bar.Arrange(new Rect(0, 0, 400, 28));
+        close.ApplyTemplate();
+        bar.UpdateLayout();
+
+        PopupTitleBarDrag.Attach(bar, frame, host);
+        return (bar, close, glyph, title);
+    }
+
+    private static MouseButtonEventArgs PreviewDownAt(UIElement source) => new(Mouse.PrimaryDevice, 0, MouseButton.Left)
+    {
+        // 真实输入走隧道的 Mouse.PreviewMouseDown，UIElement 再把它派生成 PreviewMouseLeftButtonDown
+        RoutedEvent = Mouse.PreviewMouseDownEvent,
+        Source = source,
+    };
 }

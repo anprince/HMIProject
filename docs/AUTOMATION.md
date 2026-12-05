@@ -188,9 +188,11 @@ Runtime（29 个，含探针）：
   验的是"控件接线对不对"（点按钮是否写值/跳画面/开弹窗/触发脚本）。返回点击前后的画面与弹窗差异。
 - `click_widget(id, mode:"input")` 在元件中心发真实鼠标点击：验命中测试、Z 序、遮挡；
   要求运行端在前台，**否则直接拒绝发送**（避免把点击打到别的程序上）。
-- `click_at(x, y)` 先做真实命中测试（**数字小键盘层优先**，其次弹窗遮罩，最后画面）再对命中元素派发：
-  专门验"弹窗遮罩是否吃掉下层点击""层级谁在上"，不移动鼠标。小键盘按钮不是 Widget，用 `keypad_info`
-  取每个按钮的视口中心坐标后再点；命中键盘时返回 `hit.type="Button"`。
+- `click_at(x, y, space:"screen")` 先做真实命中测试（**数字小键盘层优先**，其次弹窗遮罩，最后画面）再对命中元素派发：
+  专门验"弹窗遮罩是否吃掉下层点击""层级谁在上"，不移动鼠标。`space` 默认 `screen`（**画面设计坐标**，
+  与 `list_widgets` 的 `x/y/width/height` 同一口径，已自动处理画面缩放与留边）；传 `space:"viewport"` 则是
+  窗口客户区坐标，用于按窗口摆放的元素（如浮动小键盘按钮）。小键盘按钮不是 Widget，用 `keypad_info`
+  取每个按钮的坐标后再点；命中键盘时返回 `hit.type="Button"`。
 - `keypad_info`：数字小键盘是否打开、视口位置/尺寸、当前输入文本。系统键盘返回带文字按钮的
   `text/x/y`；自定义键盘额外返回 `isCustom=true`、`screenId/screenName`、`displayText`，以及每个
   FunctionKey 的 `text/action/value/x/y`。键盘收起时返回 `{ "isOpen": false }`。
@@ -201,6 +203,7 @@ Runtime（29 个，含探针）：
 只读显示类控件（文本/指示灯/趋势等）不支持点击，改用 `write_tag`。
 
 典型验收套路：`list_widgets` 取 Id → `click_widget(id)` → `screenshot` 看图确认 → 需要时再点弹窗里的按钮。
+（`list_widgets` 的坐标与 `click_at` 的默认坐标系同为画面设计坐标；`screenshot` 的 PNG 也是设计像素，与窗口/显示器分辨率无关。）
 
 语种切换（`set_language`）：等价于操作员在状态栏语言下拉里选一项。
 

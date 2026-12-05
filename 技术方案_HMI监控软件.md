@@ -132,7 +132,7 @@ Hmi.Agent + Hmi.Storage + Hmi.Scripting ← Studio
 | `User` | PBKDF2+Salt `PasswordHash`；`SecurityLevel`（0 匿名 / 1 操作员 / 5 工程师 / 10 管理员）；`Permission` 位标志：`ViewScreen/EditScreen/WriteTag/AckAlarm/ManageRecipe/SystemConfig/ExitKiosk` |
 | `ScriptDef` | 脚本定义（触发类型见 §9） |
 | `DeviceConfig` | `PlcType / Host / Port / TimeoutMs / Options / SiemensSeries / InovanceProtocol / InovanceSeries`（`TimeoutMs` 同时作为连接/接收超时，也是断线发现延迟的主要项；原 `RetryCount` 已移除——从未被驱动读取；汇川协议显式选择，选哪个就创建哪个驱动，不静默回退） |
-| `RuntimeSettings` | Kiosk/自启/密码退出/隐藏光标/屏保/会话超时/日志与数据目录；分层窗口降级值；**`AddressMergeGap`(5)**、**`WriteSuppressWindowMs`(300)**、**`SampleRetentionDays`(30)**、`ModbusPro`、`AgentSettings` |
+| `RuntimeSettings` | Kiosk/自启/密码退出/隐藏光标/屏保/会话超时/日志与数据目录；**`ShowTitleBar`**（false = 无边框全屏，Ctrl+Alt+F12 呼出系统设置）；分层窗口降级值；**`AddressMergeGap`(5)**、**`WriteSuppressWindowMs`(300)**、**`SampleRetentionDays`(30)**、`ModbusPro`、`AgentSettings` |
 | `ModbusProSettings` | 本机 Modbus 内存区：`Enabled`（仅控制是否监听端口供外部主站访问，内存区恒启用）、`Port`(502)、`Station`(1) |
 | `AgentSettings` | `Endpoint`(默认 `https://token.sensenova.cn/v1`)、`ApiKey`、`Model`(默认 `sensenova-6.7-flash-lite`)、`AvailableModels`(`sensenova-6.7-flash-lite,deepseek-v4-flash`)、`ApiPath`(`/chat/completions`)、`Temperature`(0.7)、`MaxTokens`(4096)、`MaxHistoryRounds`(10)、`UseStrictJsonMode`(false) |
 
@@ -320,7 +320,7 @@ return schema.RenderFactory(this, widget, designMode);
 | 能力 | 实现要点 |
 |---|---|
 | 分层画面 | 底层/中层/顶层 + 半透明遮罩，`RenderLayered()`：背景 Rectangle(`IsHitTestVisible=false`) + 控件 Canvas(`Background=null`) |
-| 自适应缩放 | 按画面设计尺寸渲染，用 `Viewbox`/`LayoutTransform` 适配实际分辨率 |
+| 自适应缩放 | 画面按设计尺寸渲染，外层 `Viewbox`（`Stretch=Uniform`、`StretchDirection=Both`）等比铺进窗口；`ScreenHost`/`DesignRoot` 仍是设计尺寸（截图与 MCP 坐标口径不变），弹窗在同一 `DesignRoot` 内随画面缩放，浮动数字键盘固定 1:1；比例不一致时留主题背景色边、不出滚动条 |
 | 画面导航 | 控件级跳转（**不用 Prism Navigation**）；`ScreenHost.Children.Clear()` 前必须先 `CloseNumericInput()` |
 | 数值输入 | 浮动小键盘（300×388，跟随触发控件：下方优先→上方翻转→边界夹取，标题栏可拖动）+ 面板 ←→ 软键 + **外接键鼠直通**（`Window_PreviewKeyDown` → 就地编辑，实时校验标红、Enter 提交、Esc 放弃）。编辑状态机在 `NumericKeypadEditor`（纯逻辑，可单测） |
 | 文本输入 | `KeyboardOverlay`（底部停靠软键盘） |

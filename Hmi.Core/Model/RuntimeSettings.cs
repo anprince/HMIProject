@@ -16,6 +16,13 @@ public sealed class RuntimeSettings
     public string? LastLanguage { get; set; }
 
     public bool KioskMode { get; set; } = true;
+
+    /// <summary>
+    /// 运行端是否显示标题栏+状态栏。false = 无边框全屏（两者一起隐藏），
+    /// 用 Ctrl+Alt+F12 呼出系统设置窗口。默认 true：旧工程缺少该字段时保持原行为。
+    /// </summary>
+    public bool ShowTitleBar { get; set; } = true;
+
     public bool AutoStart { get; set; }
     public bool PasswordExit { get; set; } = true;
     public bool HideCursor { get; set; }

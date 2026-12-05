@@ -427,19 +427,11 @@ public partial class MainWindow : Window, IDisposable
             ResolveLayers(startScreen);
             await SetupProjectEngine(progress);
 
-            // 根据工程分辨率调整窗口尺寸（加上标题栏+状态栏的高度补偿）
-            var res = _project.BaseResolution;
-            if (res.Width > 0 && res.Height > 0)
-            {
-                Width = Math.Max(res.Width, 400);
-                Height = res.Height + ChromeHeight;
-                WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            }
-
-            // 更新标题栏和状态栏的项目名称
+            // 窗口形态由工程设置决定：true = 标题栏+状态栏（按设计分辨率定窗口），false = 无边框全屏
             var projName = _project.Name ?? "Untitled";
             TitleText.Text = $"HMI Runtime - {projName}";
             ProjectNameText.Text = projName;
+            ApplyTitleBarVisibility(_project.Runtime.ShowTitleBar, resize: true);
         }
     }
 

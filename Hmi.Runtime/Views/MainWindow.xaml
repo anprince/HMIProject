@@ -21,13 +21,13 @@
     </WindowChrome.WindowChrome>
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="32"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="28"/>
+            <RowDefinition x:Name="TitleBarRow" Height="32"/>
+            <RowDefinition x:Name="ContentRow" Height="*"/>
+            <RowDefinition x:Name="StatusBarRow" Height="28"/>
         </Grid.RowDefinitions>
 
-        <!-- 自定义标题栏 -->
-        <Grid Grid.Row="0" Background="{DynamicResource ThemeChromeBackground}"
+        <!-- 自定义标题栏（随工程设置 ShowTitleBar 显示/隐藏） -->
+        <Grid x:Name="TitleBarGrid" Grid.Row="0" Background="{DynamicResource ThemeChromeBackground}"
               MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
             <StackPanel Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
                 <TextBlock Text="&#xf013;" FontFamily="{DynamicResource FASolid}"
@@ -47,19 +47,26 @@
             </Button>
         </Grid>
 
-        <!-- 主画面区域 -->
-        <ScrollViewer Grid.Row="1" x:Name="RootScrollViewer"
-                      HorizontalScrollBarVisibility="Auto"
-                      VerticalScrollBarVisibility="Auto">
-            <Canvas x:Name="ScreenHost"
-                    Background="{DynamicResource ThemeBackground}"/>
-        </ScrollViewer>
+        <!-- 主画面区域：固定设计坐标系 + 等比适配。
+             Viewbox 只缩放视觉，DesignRoot/ScreenHost 的尺寸仍是画面设计值——
+             截图口径、RenderLayered 口径、坐标命中全部沿用设计坐标，不会因缩放而变。 -->
+        <Grid Grid.Row="1" x:Name="ContentRoot" ClipToBounds="True"
+              Background="{DynamicResource ThemeBackground}">
+            <Viewbox x:Name="ScreenScaler" Stretch="Uniform" StretchDirection="Both">
+                <Grid x:Name="DesignRoot" Width="1024" Height="768" ClipToBounds="True"
+                      Background="{DynamicResource ThemeBackground}">
+                    <Canvas x:Name="ScreenHost"
+                            Background="{DynamicResource ThemeBackground}"/>
 
-        <!-- 弹窗宿主（威纶通「弹出窗口」：遮罩 + 浮动小窗口；ZIndex 低于浮动数字键盘的 900） -->
-        <Grid x:Name="PopupHost" Grid.Row="1" Panel.ZIndex="500"/>
+                    <!-- 弹窗宿主（威纶通「弹出窗口」：遮罩 + 浮动小窗口；ZIndex 低于浮动数字键盘的 900）。
+                         放在 DesignRoot 内 = 弹窗随画面等比缩放，遮罩只盖画面不盖留边。 -->
+                    <Grid x:Name="PopupHost" Panel.ZIndex="500"/>
+                </Grid>
+            </Viewbox>
+        </Grid>
 
-        <!-- 底部状态栏 -->
-        <StatusBar Grid.Row="2" Background="{DynamicResource ThemeChromeBackground}" Padding="0">
+        <!-- 底部状态栏（随工程设置 ShowTitleBar 显示/隐藏） -->
+        <StatusBar x:Name="MainStatusBar" Grid.Row="2" Background="{DynamicResource ThemeChromeBackground}" Padding="0">
             <StatusBar.ItemsPanel>
                 <ItemsPanelTemplate>
                     <Grid>

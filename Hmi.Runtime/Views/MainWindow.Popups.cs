@@ -291,33 +291,9 @@ public partial class MainWindow
 
         if (widget.AllowDrag)
         {
-            // 拖动 = 改外框 Margin（外框在 Grid 里以 Left/Top 对齐定位）
-            var dragging = false;
-            var origin = new Point();
-            var marginOrigin = new Thickness();
-
-            bar.PreviewMouseLeftButtonDown += (_, e) =>
-            {
-                dragging = true;
-                origin = e.GetPosition(PopupHost);
-                marginOrigin = frame.Margin;
-                bar.CaptureMouse();
-                e.Handled = true;
-            };
-            bar.PreviewMouseMove += (_, e) =>
-            {
-                if (!dragging) return;
-                var current = e.GetPosition(PopupHost);
-                frame.Margin = new Thickness(
-                    marginOrigin.Left + (current.X - origin.X),
-                    marginOrigin.Top + (current.Y - origin.Y),
-                    0, 0);
-            };
-            bar.PreviewMouseLeftButtonUp += (_, _) =>
-            {
-                dragging = false;
-                bar.ReleaseMouseCapture();
-            };
+            // 拖动 = 改外框 Margin（外框在 Grid 里以 Left/Top 对齐定位）。
+            // ✕ 是标题栏里的按钮，拖动处理器必须给它让路，否则 Click 永远不触发。
+            PopupTitleBarDrag.Attach(bar, frame, PopupHost);
         }
 
         return bar;
@@ -499,15 +475,17 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>元素在弹窗宿主坐标系里的矩形。</summary>
+    /// <summary>元素在弹窗宿主坐标系里的矩形（两个角都换算，自动吸收画面缩放）。</summary>
     private RectD GetBoundsInHost(FrameworkElement element)
     {
-        var origin = ToHostPoint(element, new Point(0, 0));
         var width = element.ActualWidth > 0 ? element.ActualWidth : element.Width;
         var height = element.ActualHeight > 0 ? element.ActualHeight : element.Height;
         if (double.IsNaN(width)) width = 0;
         if (double.IsNaN(height)) height = 0;
-        return new RectD(origin.X, origin.Y, width, height);
+
+        var tl = ToHostPoint(element, new Point(0, 0));
+        var br = ToHostPoint(element, new Point(width, height));
+        return new RectD(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
     }
 
     /// <summary>把元素坐标换算到弹窗宿主坐标系（自动吸收画面滚动/缩放）。</summary>

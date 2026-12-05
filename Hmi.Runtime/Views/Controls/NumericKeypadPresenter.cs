@@ -233,8 +233,17 @@ public sealed class NumericKeypadPresenter
     {
         try
         {
-            var origin = owner.TransformToVisual(_host).Transform(new Point(0, 0));
-            var ownerRect = new RectD(origin.X, origin.Y, owner.ActualWidth, owner.ActualHeight);
+            // 画面可能被 Viewbox 等比缩放：两个角都要走变换，否则 rect 会是
+            // "原点已缩放、宽高还是设计单位" 的混合量，键盘会压进控件或远离控件。
+            var width = owner.ActualWidth > 0 ? owner.ActualWidth : owner.Width;
+            var height = owner.ActualHeight > 0 ? owner.ActualHeight : owner.Height;
+            if (double.IsNaN(width)) width = 0;
+            if (double.IsNaN(height)) height = 0;
+
+            var tl = owner.TransformToVisual(_host).Transform(new Point(0, 0));
+            var br = owner.TransformToVisual(_host).Transform(new Point(width, height));
+            var ownerRect = new RectD(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
+
             var position = KeypadPlacement.Place(ownerRect,
                 new SizeD(_surface!.Root.Width, _surface!.Root.Height),
                 new SizeD(_host.ActualWidth, _host.ActualHeight));

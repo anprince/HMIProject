@@ -208,20 +208,19 @@ public partial class MainWindow
         => _scriptExecutor.GetMetricsSnapshot();
 
     /// <summary>
-    /// 供截图使用的画面宿主元素：有弹窗或数字键盘可见时返回"画面 + 弹窗层 + 数字键盘层"的合成元素。
+    /// 供截图使用的画面宿主元素：有数字键盘可见时返回"画面 + 弹窗层 + 数字键盘层"的合成元素。
     /// </summary>
     /// <remarks>
-    /// 弹窗画在独立的 <c>PopupHost</c> 里（不随 ScreenHost 滚动，Z 序也更高），
-    /// 只截 ScreenHost 会导致"点了弹窗、截图里却没有弹窗"——验收时会被误判成点击没生效。
-    /// 数字键盘同理：它浮在 <c>FloatingKeypadHost</c> 里，不截就看不到"键盘是否弹出"。
-    /// 合成用 VisualBrush 复制已渲染的视觉树，尺寸仍是画面设计尺寸（不含标题栏/状态栏）。
+    /// 画面与弹窗都在 <c>DesignRoot</c> 内（随 Viewbox 等比缩放），所以合成画面+弹窗直接取 DesignRoot 一层即可。
+    /// 数字键盘浮在窗口级的 <c>FloatingKeypadHost</c> 里（1:1、不随画面缩放），必须单独贴进去，
+    /// 否则"键盘是否弹出"在截图里看不到。合成结果始终是画面设计尺寸（不含标题栏/状态栏、不含留边）。
     /// </remarks>
     internal System.Windows.FrameworkElement AutomationScreenHostElement
-        => _popups.Count == 0 && !_keypad.IsOpen
-            ? ScreenHost
+        => !_keypad.IsOpen
+            ? DesignRoot
             : BuildScreenshotComposite();
 
-    /// <summary>合成截图元素 = 画面 + 弹窗层（<c>PopupHost</c>）+ 数字键盘层（<c>FloatingKeypadHost</c>）。</summary>
+    /// <summary>合成截图元素 = 画面与弹窗（<c>DesignRoot</c>）+ 数字键盘层（<c>FloatingKeypadHost</c>）。</summary>
     private System.Windows.FrameworkElement BuildScreenshotComposite()
     {
         var width = ScreenHost.Width > 0 ? ScreenHost.Width : _currentMainScreen.Width;
@@ -233,7 +232,7 @@ public partial class MainWindow
         {
             Width = width,
             Height = height,
-            Fill = new System.Windows.Media.VisualBrush(ScreenHost)
+            Fill = new System.Windows.Media.VisualBrush(DesignRoot)
             {
                 Stretch = System.Windows.Media.Stretch.None,
                 AlignmentX = System.Windows.Media.AlignmentX.Left,
@@ -241,32 +240,22 @@ public partial class MainWindow
             },
         });
 
-        if (PopupHost.ActualWidth > 0 && PopupHost.ActualHeight > 0)
-        {
-            grid.Children.Add(new System.Windows.Shapes.Rectangle
-            {
-                Width = PopupHost.ActualWidth,
-                Height = PopupHost.ActualHeight,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
-                VerticalAlignment = System.Windows.VerticalAlignment.Top,
-                Fill = new System.Windows.Media.VisualBrush(PopupHost)
-                {
-                    Stretch = System.Windows.Media.Stretch.None,
-                    AlignmentX = System.Windows.Media.AlignmentX.Left,
-                    AlignmentY = System.Windows.Media.AlignmentY.Top,
-                },
-            });
-        }
-
         if (_keypad.IsOpen
             && FloatingKeypadHost.ActualWidth > 0 && FloatingKeypadHost.ActualHeight > 0)
         {
-            // 键盘宿主不在画面坐标系里（它挂在标题栏下方的根 Grid 上），直接铺满会把键盘整体下移一个标题栏高度。
-            // 键盘宿主比画面多出标题栏偏移，所以尺寸要把偏移加回来（否则画面底部/右侧那一条永远画不到键盘），
-            // 再用负 Margin 把原点对齐；溢出的顶部由位图自然裁掉。
-            var keypadOffset = ScreenHost.TransformToVisual(FloatingKeypadHost)
+            // 键盘宿主在窗口坐标系里（1:1，不随画面缩放），而这里的 grid 是设计单位：
+            // 把"画面原点在窗口里的偏移"除回缩放倍数再用，否则合成图里键盘位置会差 scale 倍。
+            var windowOffset = ScreenHost.TransformToVisual(FloatingKeypadHost)
                 .Transform(new System.Windows.Point(0, 0));
+            var designUnit = ScreenHost.TransformToVisual(FloatingKeypadHost)
+                .Transform(new System.Windows.Point(1, 0));
+            var scale = designUnit.X - windowOffset.X;
+            if (scale <= 0) scale = 1;
 
+            var keypadOffset = new System.Windows.Point(windowOffset.X / scale, windowOffset.Y / scale);
+
+            // 键盘宿主比画面多出偏移，所以尺寸要把偏移加回来（否则画面底部/右侧那一条永远画不到键盘），
+            // 再用负 Margin 把原点对齐；溢出的顶部由位图自然裁掉。
             grid.Children.Add(new System.Windows.Shapes.Rectangle
             {
                 Width = width + keypadOffset.X,

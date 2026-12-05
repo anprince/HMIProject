@@ -86,6 +86,9 @@
                 <StackPanel>
                     <CheckBox Content="启用 Kiosk 模式（拦截系统热键）" Margin="0,0,0,4"
                               IsChecked="{Binding KioskMode}"/>
+                    <CheckBox Content="运行端显示标题栏（关闭 = 无边框全屏）" Margin="0,0,0,4"
+                              IsChecked="{Binding ShowTitleBar}"
+                              ToolTip="关闭后标题栏与底部状态栏一起隐藏并全屏显示；运行端按 Ctrl+Alt+F12 呼出系统设置窗口。"/>
                     <CheckBox Content="开机自动启动 Runtime" Margin="0,0,0,4"
                               IsChecked="{Binding AutoStart}"/>
                     <CheckBox Content="退出时验证管理员密码"

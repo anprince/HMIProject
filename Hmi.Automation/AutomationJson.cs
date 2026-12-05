@@ -20,6 +20,9 @@ public static class AutomationJson
         // 默认设置下投影这类控件会直接抛 ArgumentException——
         // 实测：工程里加一个实时趋势控件后，get_screen 报 "An error occurred invoking 'get_screen'."
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        // 元组属性（NumStateLamp.Thresholds / StateImage.States 的 (a,b,c)）的字段是 public field，
+        // 不开 IncludeFields 会被序列化成 {} —— agent 在 get_screen 里看到空对象会误判写入失败
+        IncludeFields = true,
     };
 
     public static string Serialize(object value) => JsonSerializer.Serialize(value, Options);

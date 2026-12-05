@@ -14,6 +14,9 @@ public sealed record ScreensDialogResult(
     List<Screen> Screens,
     string? StartScreenId);
 
+/// <summary>用户管理对话框的结果：用户列表 + 会话策略（闲置自动登出分钟数，0=禁用）。</summary>
+public sealed record UserDialogResult(List<User> Users, int SessionTimeoutMinutes);
+
 /// <summary>Studio 业务对话框服务抽象 —— 封装所有领域对话框的创建与调用，
 /// 使 ViewModel 不再直接 new Views.Dialogs.xxx</summary>
 public interface IStudioDialogService
@@ -54,6 +57,12 @@ public interface IStudioDialogService
     /// <returns>用户确认后返回的配方列表；null=取消</returns>
     List<RecipeGroup>? ShowRecipeDialog(List<RecipeGroup> currentRecipes,
         IEnumerable<string> tagNames);
+
+    /// <summary>用户管理对话框（用户账号 + 会话策略一并编辑）</summary>
+    /// <param name="currentUsers">当前用户列表（传入作为初始数据）</param>
+    /// <param name="sessionTimeoutMinutes">当前闲置自动登出分钟数（0=禁用）</param>
+    /// <returns>用户确认后的用户列表与会话超时；null=取消</returns>
+    UserDialogResult? ShowUserDialog(List<User> currentUsers, int sessionTimeoutMinutes);
 
     /// <summary>系统设置对话框</summary>
     /// <param name="currentRuntime">当前运行时设置</param>

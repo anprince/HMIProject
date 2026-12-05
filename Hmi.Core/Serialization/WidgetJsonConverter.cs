@@ -16,6 +16,21 @@ public class WidgetJsonConverter : JsonConverter<Widget>
     /// <summary>已知 Widget 类型映射（鉴别名 → 具体 Type）</summary>
     public static readonly Dictionary<string, Type> KnownTypes = new(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _skippedTypes =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 进入一次工程加载会话：清空上次会话累计的未知类型记录。
+    /// 由 <c>ProjectService.LoadAsync</c> 在反序列化前调用，保证统计口径是「本次加载」。
+    /// </summary>
+    public static void BeginLoadSession() => _skippedTypes.Clear();
+
+    /// <summary>
+    /// 本次加载会话中因未知鉴别名被跳过的控件类型（鉴别名 → 出现次数）。
+    /// 这些控件不会出现在内存工程里，再一保存就**永久丢失**——调用方（静态检查/UI）必须显式报告。
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> SkippedWidgetTypes => _skippedTypes;
+
     /// <summary>
     /// 计算某个 Widget 子类在序列化时写入 <c>$type</c> 的默认鉴别名：类名去掉 "Widget" 后缀。
     /// 写入侧只认这个名字（历史工程即由此生成），因此注册时必须保证它可被解析，
@@ -54,7 +69,9 @@ public class WidgetJsonConverter : JsonConverter<Widget>
 
         if (!KnownTypes.TryGetValue(discriminator, out var concreteType))
         {
-            // 开发阶段容错：未知控件类型写日志并跳过，不中断整个项目加载
+            // 开发阶段容错：未知控件类型不中断整个项目加载，而是记录下来供静态检查/UI 显式报告
+            //（本程序集零依赖不能用 NLog；_skippedTypes 由 ProjectCheck.Run 汇总成检查项）
+            _skippedTypes.AddOrUpdate(discriminator, 1, (_, n) => n + 1);
             System.Diagnostics.Debug.WriteLine($"[WidgetJsonConverter] 跳过未知控件类型: '{discriminator}'");
             return null;
         }

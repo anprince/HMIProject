@@ -82,3 +82,54 @@ public interface IHasInteraction
     /// <summary>是否启用交互（禁用后不响应点击和输入）</summary>
     bool IsEnabled { get; set; }
 }
+
+/// <summary>复合控件的写入模式（与 Hmi.Controls 的 ButtonWriteMode 语义对齐；定义在 Core 供插件与通用接线使用）</summary>
+public enum WidgetWriteMode
+{
+    /// <summary>点击写 true。</summary>
+    SetTrue = 0,
+    /// <summary>点击写 false。</summary>
+    SetFalse = 1,
+    /// <summary>点击读当前值翻转写。</summary>
+    Toggle = 2,
+    /// <summary>自复位：按下写 true，松开（或移出）写 false。</summary>
+    Momentary = 3,
+}
+
+/// <summary>一条点击写值动作的描述（由控件数据解析出的快照，Runtime 据此通用接线）</summary>
+public sealed class WidgetWriteAction
+{
+    /// <summary>承载点击的视觉元素 Tag（渲染工厂里给对应 Button 打上，Runtime 按 Tag 定位挂事件）</summary>
+    public string ElementTag { get; init; } = "";
+
+    /// <summary>写入目标：变量名（变量模式）。为空表示该输出未配置，接线时跳过。</summary>
+    public string BindingKey { get; init; } = "";
+
+    /// <summary>写入模式</summary>
+    public WidgetWriteMode Mode { get; init; } = WidgetWriteMode.SetTrue;
+
+    /// <summary>数据类型（变量模式下写入时会按变量表声明的类型覆盖）</summary>
+    public DataType DataType { get; init; } = DataType.Bool;
+}
+
+/// <summary>
+/// 可写控件扩展点：声明点击写值动作，由 Runtime 的 RegisterWidgetEvents 统一接线（内置与插件控件通用）。
+/// 用法：控件实现本接口返回动作清单，渲染工厂里给承载点击的 Button 打上对应的 ElementTag；
+/// 权限闸门/乐观更新/写入抑制/后台下发由 Runtime 的 PerformWrite 统一处理。
+/// </summary>
+public interface IWriteActionSource
+{
+    /// <summary>当前控件配置的全部写值动作（画面接线时调用；未配置输出的动作返回空 BindingKey 由接线方跳过）</summary>
+    IEnumerable<WidgetWriteAction> GetWriteActions();
+}
+
+/// <summary>
+/// 多绑定控件扩展点：声明主绑定（IHasDataBinding）之外的额外轮询变量。
+/// 收集口径与 Bars/Slices/TagNames 一致：始终为变量模式（直接地址不参与画面级轮询收集）。
+/// 典型用户：气缸等复合控件的两个到位信号。
+/// </summary>
+public interface IExtraTagNamesSource
+{
+    /// <summary>额外轮询的变量名（空串由收集方忽略）</summary>
+    IEnumerable<string> GetExtraTagNames();
+}

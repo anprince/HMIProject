@@ -23,6 +23,7 @@
                         <RowDefinition Height="28"/>
                         <RowDefinition Height="28"/>
                         <RowDefinition Height="28"/>
+                        <RowDefinition Height="28"/>
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="窗口名称:" VerticalAlignment="Center"/>
@@ -36,6 +37,14 @@
                         <TextBox x:Name="WidthBox" Width="70" Height="24" VerticalContentAlignment="Center" Margin="0,0,8,0"/>
                         <TextBlock Text="高:" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <TextBox x:Name="HeightBox" Width="70" Height="24" VerticalContentAlignment="Center"/>
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="安全级别:" VerticalAlignment="Center"
+                               ToolTip="运行端进入该画面所需的最低用户安全级别，0 不限制"/>
+                    <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal">
+                        <ComboBox x:Name="SecurityLevelCombo" Width="70" Height="24" VerticalContentAlignment="Center"/>
+                        <TextBlock x:Name="SecurityLevelHint" Margin="8,0,0,0" VerticalAlignment="Center"
+                                   Foreground="Gray" FontSize="11"/>
                     </StackPanel>
                 </Grid>
             </GroupBox>

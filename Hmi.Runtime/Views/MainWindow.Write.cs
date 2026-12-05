@@ -28,8 +28,25 @@ public partial class MainWindow
     ///   在 UI 线程直接 await/fire-and-forget 会阻塞界面甚至卡死。包裹 try/catch 并记录
     ///   命中驱动的 deviceId，便于确认是本地内存还是真实 PLC 驱动。
     /// </summary>
-    private void PerformWrite(string cacheKey, object value, DataType dataType, string deviceId, string? rawAddress = null)
+    /// <param name="bypassUserPermission">
+    /// 绕过操作员写权限检查。画面上的写入属于操作员行为，默认要求登录账号持有
+    /// <see cref="Permission.WriteTag"/>（未登录一律拒绝）；MCP 自动化通道有自己的
+    /// 令牌权限体系（WriteRuntime），不应被"没人登录"卡住，显式传 true 绕过。
+    /// </param>
+    private void PerformWrite(string cacheKey, object value, DataType dataType, string deviceId,
+        string? rawAddress = null, bool bypassUserPermission = false)
     {
+        // -1. 操作员权限闸门：必须在乐观更新之前拒绝，否则 UI 会显示一个永远写不进去的值。
+        //     仅在工程配置了用户（用户管理启用）时生效——空用户表的存量工程不受影响。
+        if (!bypassUserPermission && UserManagementEnabled && !_auth.HasPermission(Permission.WriteTag))
+        {
+            Logger.Warn("[Write] 拒绝写入: 当前用户无写变量权限 tag={Tag}, user={User}",
+                cacheKey, _auth.CurrentUser?.Username ?? "(未登录)");
+            Audit("WriteDenied", $"Write denied (no WriteTag permission): {cacheKey}, user={_auth.CurrentUser?.Username ?? "(未登录)"}");
+            ShowStatus("写入被拒绝: 请先登录有写变量权限的账号");
+            return;
+        }
+
         // 0. 解析实际写入地址与数据类型：
         //    变量模式下 cacheKey 是变量名，驱动需要的是 PLC 地址（如 D100），且需用变量表声明的 DataType，
         //    否则 ModbusPro 等驱动无法解析地址导致写入失败、或字节错位导致读回乱值。
@@ -130,14 +147,18 @@ public partial class MainWindow
         PerformWrite(bindingKey, value, dataType, deviceId, rawAddress);
     }
 
-    /// <summary>
-    /// 解析控件的目标设备ID。
-    /// 优先级：控件 DirectDeviceId → 变量表映射 → 工程首个设备 → 任意已连接设备 → 本机内存（恒注册）
-    /// </summary>
+    /// <summary>解析控件的目标设备ID（走公共解析链，见重载）。</summary>
     private string ResolveDeviceId(DataBoundWidget w)
+        => ResolveDeviceId(w.DirectDeviceId, w.TagName);
+
+    /// <summary>
+    /// 解析目标设备ID。
+    /// 优先级：直接地址设备 → 变量表映射 → 工程首个设备 → 任意已连接设备 → 本机内存（恒注册）
+    /// </summary>
+    private string ResolveDeviceId(string? directDeviceId, string? tagName)
     {
-        var id = w.DirectDeviceId
-            ?? (_tagDeviceMap.TryGetValue(w.TagName ?? "", out var tagId) ? tagId : null)
+        var id = directDeviceId
+            ?? (_tagDeviceMap.TryGetValue(tagName ?? "", out var tagId) ? tagId : null)
             ?? _project?.Devices.FirstOrDefault()?.Id
             ?? _dm.GetConnectionStates().Keys.FirstOrDefault()
             ?? LocalMemory.DeviceId;
@@ -148,9 +169,62 @@ public partial class MainWindow
         return id;
     }
 
+    /// <summary>
+    /// 通用写值接线（IWriteActionSource 扩展点，内置与插件控件通吃）。
+    /// 控件渲染时给承载点击的 Button 打上动作声明的 ElementTag，这里按 Tag 定位挂事件；
+    /// 写入统一经 PerformWrite：权限闸门/乐观更新/写入抑制/后台下发全部复用。
+    /// 与 Schema.ValueUpdater（插件控件"读刷新"回退）配套，补齐插件控件"写"的一侧。
+    /// </summary>
+    private void WireWriteActions(IWriteActionSource source, FrameworkElement actual)
+    {
+        foreach (var action in source.GetWriteActions())
+        {
+            if (string.IsNullOrEmpty(action.BindingKey) || string.IsNullOrEmpty(action.ElementTag)) continue;
+            if (ScreenRenderer.FindTaggedChild<System.Windows.Controls.Button>(actual, action.ElementTag)
+                is not { } button) continue;
+
+            if (action.Mode == WidgetWriteMode.Momentary)
+            {
+                button.PreviewMouseDown += (_, _) => PerformWriteAction(action, true);
+                button.PreviewMouseUp += (_, _) => PerformWriteAction(action, false);
+                button.MouseLeave += (_, _) => PerformWriteAction(action, false);
+            }
+
+            button.Click += (_, _) =>
+            {
+                switch (action.Mode)
+                {
+                    case WidgetWriteMode.SetTrue:
+                        PerformWriteAction(action, true);
+                        break;
+                    case WidgetWriteMode.SetFalse:
+                        PerformWriteAction(action, false);
+                        break;
+                    case WidgetWriteMode.Toggle:
+                        // 取反写：非0→false, 0→true（与刀开关/拨动开关口径一致）
+                        var currentVal = RawValue.ToInt(_cache.Get(action.BindingKey).Raw);
+                        PerformWriteAction(action, currentVal == 0);
+                        break;
+                    case WidgetWriteMode.Momentary:
+                        break; // 由按下/松开处理
+                }
+            };
+        }
+    }
+
+    /// <summary>按写值动作下发（变量模式：设备按变量表映射链解析，PLC 地址由 PerformWrite 按变量表解析）。</summary>
+    private void PerformWriteAction(WidgetWriteAction action, bool value)
+    {
+        var deviceId = ResolveDeviceId(null, action.BindingKey);
+        PerformWrite(action.BindingKey, value, action.DataType, deviceId);
+    }
+
     /// <summary>注册控件交互事件（仅在画面重建时调用一次，避免重复绑定）</summary>
     private void RegisterWidgetEvents(Panel root)
     {
+        // 画面重建 = 旧画面的音频元件随之消失（没有"停止"入口可点），先把全部播放停掉
+        StopAllSoundPlayback();
+
         foreach (var (actual, w) in EnumerateWidgets(root))
         {
             switch (w)
@@ -328,23 +402,35 @@ public partial class MainWindow
                                 listBox.MouseDoubleClick += (_, _) =>
                                 {
                                     if (listBox.SelectedItem is System.Windows.Controls.ListBoxItem item
-                                        && item.Tag is string alarmId)
+                                        && item.Tag is string alarmId
+                                        && RequireAckPermission(alarmId))
                                         _alarmService.Ack(alarmId, alarmOperator);
                                 };
                             }
 
                             // 批量确认（新）：_alarmService.AckAll 早已实现，此前运行端没有任何入口
                             if (ScreenRenderer.FindTaggedChild<System.Windows.Controls.Button>(actual, "AlarmAckAll") is { } ackAll)
-                                ackAll.Click += (_, _) => _alarmService.AckAll(alarmOperator);
+                                ackAll.Click += (_, _) => { if (RequireAckPermission("ALL")) _alarmService.AckAll(alarmOperator); };
 
                             if (ScreenRenderer.FindTaggedChild<System.Windows.Controls.Button>(actual, "AlarmAckSelected") is { } ackSelected)
                                 ackSelected.Click += (_, _) =>
                                 {
-                                    if (listBox?.SelectedItem is System.Windows.Controls.ListBoxItem { Tag: string alarmId })
+                                    if (listBox?.SelectedItem is System.Windows.Controls.ListBoxItem { Tag: string alarmId }
+                                        && RequireAckPermission(alarmId))
                                         _alarmService.Ack(alarmId, alarmOperator);
                                 };
                             break;
                         }
+
+                    case UserLoginWidget ulw when ulw.DisplayMode == UserLoginDisplayMode.Login && actual is System.Windows.Controls.Button loginBtn:
+                        // 登录/登出元件：未登录点击弹登录框，已登录点击直接登出（对标威纶通）
+                        loginBtn.Click += (_, _) => ToggleLogin();
+                        break;
+
+                    case SoundPlayerWidget spw when actual is System.Windows.Controls.Button soundBtn:
+                        // 音频播放元件：点击播放，再点停止；循环/音量按控件配置，播完自然结束回置图标
+                        soundBtn.Click += (_, _) => ToggleSoundPlayback(spw, soundBtn);
+                        break;
 
                     case ScreenKeyboardWidget skw:
                         // 捕获画布软键盘按键点击（按键 Tag=KeyboardKey，键值存 CommandParameter）
@@ -365,8 +451,19 @@ public partial class MainWindow
                             }
                         }
                         break;
+
+                    default:
+                        // 内置类型之外的控件（典型：插件控件）走 IWriteActionSource 通用写值接线；
+                        // 未实现该接口的插件控件保持纯展示，与旧行为一致。
+                        if (w is IWriteActionSource writeSource)
+                            WireWriteActions(writeSource, actual);
+                        break;
                 }
             }
+
+        // 画面重建后回填「当前用户」显示元件（DisplayMode=CurrentUser）——
+        // 登录状态在两次重建之间可能已经变化，不能只依赖 OnUserChanged 事件
+        RefreshUserDisplays();
     }
 
     /// <summary>确认写入：Clamp 到控件量程后按"直接地址/变量"两条路径下发（内部 Task.Run 后台写）。</summary>
@@ -413,4 +510,117 @@ public partial class MainWindow
 
     // Tag名 → DataType 映射（变量模式下写入需用变量表声明的数据类型，避免字节错位）
     private Dictionary<string, DataType> _tagDataTypeMap = new();
+
+    // ─── 音频播放元件（SoundPlayerWidget）───
+
+    // 控件 Id → 正在播放的播放器。同一控件重复点击 = 停止；不同控件可各自播放（互不抢占）
+    private readonly Dictionary<string, MediaPlayer> _soundPlayers = new();
+    private readonly object _soundPlayersLock = new();
+
+    /// <summary>点击音频播放元件：未播 → 播放；播放中 → 停止。</summary>
+    private void ToggleSoundPlayback(SoundPlayerWidget w, System.Windows.Controls.Button btn)
+    {
+        lock (_soundPlayersLock)
+        {
+            if (_soundPlayers.ContainsKey(w.Id))
+            {
+                StopSoundPlayback(w);
+                SetSoundPlayerIcon(btn, playing: false);
+                return;
+            }
+        }
+
+        var path = ResolveSoundFilePath(w.File);
+        if (path == null || !File.Exists(path))
+        {
+            ShowStatus($"音频文件不存在: {w.File}（相对路径按工程目录解析）");
+            return;
+        }
+
+        var player = new MediaPlayer { Volume = Math.Clamp(w.Volume, 0, 100) / 100.0 };
+        player.MediaEnded += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            // 循环回放前确认登记的仍是这个播放器——画面已重建/已被手动停止则自然收尾
+            if (w.Loop && IsSoundStillActive(w, player))
+            {
+                player.Position = TimeSpan.Zero;
+                player.Play();
+            }
+            else
+            {
+                StopSoundPlayback(w);
+                SetSoundPlayerIcon(btn, playing: false);
+            }
+        }));
+        player.MediaFailed += (_, args) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            StopSoundPlayback(w);
+            SetSoundPlayerIcon(btn, playing: false);
+            ShowStatus($"音频播放失败: {args.ErrorException?.Message ?? "未知错误"}");
+        }));
+
+        player.Open(new Uri(path, UriKind.Absolute));
+        player.Play();
+
+        lock (_soundPlayersLock)
+            _soundPlayers[w.Id] = player;
+        SetSoundPlayerIcon(btn, playing: true);
+    }
+
+    /// <summary>循环回放前确认该播放器仍是当前登记的那个（画面已重建/已被停止则不再循环）。</summary>
+    private bool IsSoundStillActive(SoundPlayerWidget w, MediaPlayer player)
+    {
+        lock (_soundPlayersLock)
+            return _soundPlayers.TryGetValue(w.Id, out var current) && ReferenceEquals(current, player);
+    }
+
+    /// <summary>停止指定元件的声音并释放播放器。</summary>
+    private void StopSoundPlayback(SoundPlayerWidget w)
+    {
+        MediaPlayer? player;
+        lock (_soundPlayersLock)
+        {
+            if (!_soundPlayers.Remove(w.Id, out player)) return;
+        }
+        player.Stop();
+        player.Close();
+    }
+
+    /// <summary>画面重建时全部停掉：元件离开画面后没有"停止"入口可点，不能让声音悬空继续响。</summary>
+    private void StopAllSoundPlayback()
+    {
+        List<MediaPlayer> players;
+        lock (_soundPlayersLock)
+        {
+            if (_soundPlayers.Count == 0) return;
+            players = _soundPlayers.Values.ToList();
+            _soundPlayers.Clear();
+        }
+        foreach (var p in players)
+        {
+            p.Stop();
+            p.Close();
+        }
+    }
+
+    /// <summary>音频路径解析：绝对路径直接用；相对路径按工程文件所在目录解析（.hproj 取其所在目录）。</summary>
+    private string? ResolveSoundFilePath(string? file)
+    {
+        if (string.IsNullOrWhiteSpace(file)) return null;
+        if (Path.IsPathRooted(file)) return file;
+
+        var projectPath = App.StartupProjectPath;
+        if (string.IsNullOrEmpty(projectPath)) return null;
+        var baseDir = Directory.Exists(projectPath)
+            ? projectPath
+            : Path.GetDirectoryName(projectPath);
+        return baseDir == null ? null : Path.Combine(baseDir, file);
+    }
+
+    /// <summary>播放图标切换：播放中显示停止方块（再点即停），空闲显示喇叭。</summary>
+    private static void SetSoundPlayerIcon(System.Windows.Controls.Button btn, bool playing)
+    {
+        if (ScreenRenderer.FindTaggedChild<TextBlock>(btn, "SoundIcon") is { } icon)
+            icon.Text = playing ? "⏹" : "🔊";
+    }
 }

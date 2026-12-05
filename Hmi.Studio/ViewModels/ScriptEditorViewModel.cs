@@ -24,7 +24,7 @@ public partial class ScriptEditorViewModel : ObservableObject
 
     /// <summary>当前编辑的脚本代码</summary>
     [ObservableProperty]
-    private string _scriptCode = "#region 使用提示\n\n// ── 变量读写（推荐 Tags 静态类，类型安全 + IntelliSense） ──\n// 读取:  var val = Tags.变量名;\n// 写入:  Tags.变量名 = 值;\n// ── 备选方式（动态变量名或双精度值时使用 Host） ──\n// 读取:  double? val = Host.ReadTag(\"变量名\");\n// 写入:  Host.WriteTag(\"变量名\", value);\n// 读取原始类型:  object? val = Host.ReadTagValue(\"变量名\");\n// 写入原始类型:  Host.WriteTagValue(\"变量名\", value);\n// ── 日志输出 ──\n//  Host.Log(\"message\");\n// ── 已自动导入的命名空间 ──\n//  System, System.Linq, System.Windows, Hmi.Core, Hmi.Scripting\n\n#endregion\n\n// 在此编写你的 C# 脚本\nreturn 0;";
+    private string _scriptCode = "#region 使用提示\n\n// ── 变量读写（推荐 Tags 静态类，类型安全 + IntelliSense） ──\n// 读取:  var val = Tags.变量名;\n// 写入:  Tags.变量名 = 值;\n// ── 备选方式（动态变量名或双精度值时使用 Host） ──\n// 读取:  double? val = Host.ReadTag(\"变量名\");\n// 写入:  Host.WriteTag(\"变量名\", value);\n// 读取原始类型:  object? val = Host.ReadTagValue(\"变量名\");\n// 写入原始类型:  Host.WriteTagValue(\"变量名\", value);\n// ── 日志输出 ──\n//  Host.Log(\"message\");\n// ── 异步等待（超时按协作取消生效） ──\n//  await Task.Delay(500);\n// ── 已自动导入的命名空间 ──\n//  System, System.Linq, System.Threading, System.Threading.Tasks, System.Windows, Hmi.Core, Hmi.Scripting\n\n#endregion\n\n// 在此编写你的 C# 脚本\nreturn 0;";
 
     /// <summary>编译/执行输出消息</summary>
     [ObservableProperty]
@@ -60,7 +60,7 @@ public partial class ScriptEditorViewModel : ObservableObject
     [ObservableProperty]
     private IReadOnlyList<Tag>? _tags;
 
-    /// <summary>触发器类型列表</summary>
+    /// <summary>触发器类型列表（Function 为预留值，编辑器暂不开放创建）</summary>
     public static IReadOnlyList<string> TriggerTypes { get; } = new[]
     {
         "OnTagChange (变量变化)",
@@ -111,14 +111,24 @@ public partial class ScriptEditorViewModel : ObservableObject
     [RelayCommand]
     private void AddScript()
     {
-        if (string.IsNullOrWhiteSpace(NewScriptName)) return;
+        var name = NewScriptName.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
 
-        var type = (ScriptTriggerType)Math.Clamp(TriggerTypeIndex, 0, 6);
+        // 重名拒绝：避免列表里两个同名脚本无从区分
+        if (Scripts.Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            SetOutput($"脚本名称已存在: {name}", "#FF9800");
+            return;
+        }
+
+        var type = ClampTriggerType(TriggerTypeIndex);
+        if (!ValidateTriggerCondition(type, TriggerCondition)) return;
+
         var script = new ScriptDef
         {
-            Name = NewScriptName,
+            Name = name,
             TriggerType = type,
-            TriggerCondition = string.IsNullOrWhiteSpace(TriggerCondition) ? null : TriggerCondition,
+            TriggerCondition = string.IsNullOrWhiteSpace(TriggerCondition) ? null : TriggerCondition.Trim(),
             ScriptBody =
             $"#region 使用提示\n\n" +
             $"/********************************************************************" +
@@ -133,9 +143,13 @@ public partial class ScriptEditorViewModel : ObservableObject
             $"\n── 日志输出 ── \n" +
             $"Host.Log(\"message\");\n " +
             $"" +
+            $"\n── 异步等待（超时按协作取消生效） ──\n" +
+            $"await Task.Delay(500);\n" +
             $"\n── 已自动导入的命名空间 ──\n" +
             $"using System;\n" +
             $"using System.Linq;\n" +
+            $"using System.Threading;\n" +
+            $"using System.Threading.Tasks;\n" +
             $"using System.Windows;\n" +
             $"using Hmi.Core;\n" +
             $"using Hmi.Scripting;\n" +
@@ -170,7 +184,7 @@ public partial class ScriptEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void CompileCheck()
+    private async Task CompileCheck()
     {
         if (SelectedScript == null || string.IsNullOrWhiteSpace(ScriptCode))
         {
@@ -179,7 +193,11 @@ public partial class ScriptEditorViewModel : ObservableObject
         }
 
         SelectedScript.Script.ScriptBody = ScriptCode;
-        var result = _scriptEngine.Compile(SelectedScript.Script.Id, ScriptCode);
+        var scriptId = SelectedScript.Script.Id;
+        var code = ScriptCode;
+
+        // Roslyn 编译是 CPU 密集操作（单脚本可达数百毫秒），移出 UI 线程避免输入法/界面卡顿
+        var result = await Task.Run(() => _scriptEngine.Compile(scriptId, code));
 
         if (result.Success)
         {
@@ -203,8 +221,11 @@ public partial class ScriptEditorViewModel : ObservableObject
 
         SelectedScript.Script.ScriptBody = ScriptCode;
         var host = new ScriptContext();
-        var result = await _scriptEngine.CompileAndExecuteAsync(
-            SelectedScript.Script.Id, ScriptCode, host);
+        var scriptId = SelectedScript.Script.Id;
+        var code = ScriptCode;
+
+        var result = await Task.Run(() =>
+            _scriptEngine.CompileAndExecuteAsync(scriptId, code, host));
 
         if (result.Success)
         {
@@ -218,10 +239,14 @@ public partial class ScriptEditorViewModel : ObservableObject
     }
 
     /// <summary>从 Project.Scripts 加载脚本列表</summary>
-    public void LoadFromProject(Hmi.Core.Project? project)
+    /// <param name="project">工程</param>
+    /// <param name="projectDirectory">工程目录（.hproj 文件路径或工程文件夹，用于解析脚本引用的相对路径与约定目录）</param>
+    public void LoadFromProject(Hmi.Core.Project? project, string? projectDirectory = null)
     {
         _project = project;
         Scripts.Clear();
+        _loadedScript = null;
+        SelectedScript = null;
 
         // 传递完整 Tag 定义列表（含 DataType）到编辑器服务（跨分组的全量展平视图）
         Tags = project?.AllTags?.ToList();
@@ -229,6 +254,12 @@ public partial class ScriptEditorViewModel : ObservableObject
             _editorService.SetTags(Tags);
         if (Tags != null)
             _scriptEngine.SetTags(Tags);
+
+        // 注入工程脚本引用（与 Runtime 侧 LoadScripts 同一解析口径）：
+        // 缺了它，用第三方 DLL 的脚本在 Studio 里编译检查/IntelliSense 会误报错误，运行时却正常
+        var references = ScriptReferenceResolver.MergeReferencePaths(project?.ScriptReferences, projectDirectory);
+        _scriptEngine.SetExternalReferences(references);
+        _editorService?.SetExternalReferences(references);
 
         if (project?.Scripts == null) return;
 
@@ -239,25 +270,102 @@ public partial class ScriptEditorViewModel : ObservableObject
         ApplyFilter();
     }
 
-    /// <summary>保存当前编辑的脚本到 Project.Scripts</summary>
-    public void SaveToProject()
+    /// <summary>保存当前编辑的脚本到 Project.Scripts。触发条件非法时保留旧值并返回 false（消息见 OutputMessage）。</summary>
+    public bool SaveToProject()
     {
-        if (_project == null) return;
+        if (_project == null) return false;
 
         if (SelectedScript != null)
         {
+            var type = ClampTriggerType(TriggerTypeIndex);
+            var condition = string.IsNullOrWhiteSpace(TriggerCondition) ? null : TriggerCondition.Trim();
+            if (!ValidateTriggerCondition(type, condition))
+                return false; // 不改写旧值，避免非法触发条件存进工程
+
             SelectedScript.Script.ScriptBody = ScriptCode;
-            SelectedScript.Script.TriggerType = (ScriptTriggerType)Math.Clamp(TriggerTypeIndex, 0, 6);
-            SelectedScript.Script.TriggerCondition = string.IsNullOrWhiteSpace(TriggerCondition) ? null : TriggerCondition;
+            SelectedScript.Script.TriggerType = type;
+            SelectedScript.Script.TriggerCondition = condition;
             SelectedScript.Name = SelectedScript.Script.Name;
+            SelectedScript.RefreshDisplay();
         }
 
         _project.Scripts = Scripts.Select(s => s.Script).ToList();
+        return true;
+    }
+
+    /// <summary>校验当前编辑中的脚本触发条件（弹窗"确定"前调用；消息写入 OutputMessage）</summary>
+    public bool ValidateSelectedScriptEdits()
+    {
+        if (SelectedScript == null) return true;
+        return ValidateTriggerCondition(ClampTriggerType(TriggerTypeIndex), TriggerCondition);
+    }
+
+    /// <summary>OnTimer 最小周期：再短就是空转烧 CPU，没有工业场景需要</summary>
+    private const int MinTimerPeriodMs = 100;
+
+    private static ScriptTriggerType ClampTriggerType(int index)
+        => (ScriptTriggerType)Math.Clamp(index, 0, Enum.GetValues<ScriptTriggerType>().Length - 1);
+
+    /// <summary>触发条件按类型校验：不合法返回 false 并通过输出区提示</summary>
+    private bool ValidateTriggerCondition(ScriptTriggerType type, string? condition)
+    {
+        switch (type)
+        {
+            case ScriptTriggerType.OnTimer:
+                if (!int.TryParse(condition, out var periodMs) || periodMs <= 0)
+                {
+                    SetOutput("OnTimer 触发条件必须是正整数毫秒（如 1000）", "#F44336");
+                    return false;
+                }
+                if (periodMs < MinTimerPeriodMs)
+                {
+                    SetOutput($"OnTimer 周期过短（{periodMs}ms）会空转占用 CPU，最小 {MinTimerPeriodMs}ms", "#FF9800");
+                    return false;
+                }
+                return true;
+
+            case ScriptTriggerType.OnTagChange:
+                if (string.IsNullOrWhiteSpace(condition))
+                {
+                    SetOutput("OnTagChange 需要填写触发变量名", "#F44336");
+                    return false;
+                }
+                if (Tags is { Count: > 0 }
+                    && !Tags.Select(t => t.FullName).Contains(condition.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    SetOutput($"触发变量不存在: {condition.Trim()}（请按变量表填写全名，如 分组.变量名）", "#FF9800");
+                    return false;
+                }
+                return true;
+
+            case ScriptTriggerType.OnScreenLoad:
+            case ScriptTriggerType.OnScreenUnload:
+                if (string.IsNullOrWhiteSpace(condition))
+                {
+                    SetOutput("画面触发需要填写 ScreenId", "#F44336");
+                    return false;
+                }
+                return true;
+
+            case ScriptTriggerType.OnButtonClick:
+                if (string.IsNullOrWhiteSpace(condition))
+                {
+                    SetOutput("按钮触发需要填写控件 Id", "#F44336");
+                    return false;
+                }
+                return true;
+
+            default:
+                return true; // OnProjectLoad / OnProjectUnload 无触发条件
+        }
     }
 
     /// <summary>选择脚本时更新代码编辑区和属性</summary>
     /// <summary>防止选择脚本时触发 ScriptModified</summary>
     private bool _suppressScriptModified;
+
+    /// <summary>当前已加载到编辑区的脚本——切换选择时把未保存的编辑提交回去（代码 + 触发器字段），避免静默丢失</summary>
+    private ScriptItemViewModel? _loadedScript;
 
     partial void OnScriptCodeChanged(string value)
     {
@@ -268,6 +376,18 @@ public partial class ScriptEditorViewModel : ObservableObject
 
     partial void OnSelectedScriptChanged(ScriptItemViewModel? value)
     {
+        // 切换前把上一个脚本的编辑提交回它的 ScriptDef（与显式保存同口径）；
+        // 此前只有点保存才提交，改完触发器/代码直接点列表切换会静默丢失
+        if (_loadedScript != null && !ReferenceEquals(_loadedScript, value))
+        {
+            _loadedScript.Script.ScriptBody = ScriptCode;
+            _loadedScript.Script.TriggerType = ClampTriggerType(TriggerTypeIndex);
+            _loadedScript.Script.TriggerCondition = string.IsNullOrWhiteSpace(TriggerCondition) ? null : TriggerCondition.Trim();
+            _loadedScript.Name = _loadedScript.Script.Name;
+            _loadedScript.RefreshDisplay();
+        }
+        _loadedScript = value;
+
         if (value == null)
         {
             _suppressScriptModified = true;
@@ -316,6 +436,7 @@ public partial class ScriptItemViewModel : ObservableObject
         ScriptTriggerType.OnButtonClick => $"控件: {Script.TriggerCondition ?? "-"}",
         ScriptTriggerType.OnProjectLoad => "工程加载",
         ScriptTriggerType.OnProjectUnload => "工程退出",
+        ScriptTriggerType.Function => "子程序",
         _ => Script.TriggerCondition ?? ""
     };
 
@@ -334,5 +455,12 @@ public partial class ScriptItemViewModel : ObservableObject
     {
         Script = script;
         _name = script.Name;
+    }
+
+    /// <summary>Script 的名称/触发器被外部修改后刷新列表项显示</summary>
+    public void RefreshDisplay()
+    {
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(TriggerDescription)));
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Name)));
     }
 }

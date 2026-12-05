@@ -286,6 +286,7 @@
                             <Separator/>
                             <MenuItem Header="配方管理(_R)" Command="{Binding OpenRecipeManagerCommand}" Click="ClosePopup"/>
                             <MenuItem Header="报警定义(_A)" Command="{Binding OpenAlarmEditorCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="用户管理(_U)" Command="{Binding OpenUserManagerCommand}" Click="ClosePopup"/>
                             <MenuItem Header="翻译管理(_L)" Command="{Binding OpenTranslationManagerCommand}" Click="ClosePopup"/>
                             <Separator/>
                             <MenuItem Header="脚本编辑(_H)" Click="Menu_ScriptEditor_Click"/>

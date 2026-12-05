@@ -29,7 +29,7 @@ public sealed class StudioMcpWriteTools
         [Description("左上角 X 坐标")] double x,
         [Description("左上角 Y 坐标")] double y,
         [Description("可选：要一并设置的属性，如 {\"Text\":\"启动\",\"FontSize\":18}")] Dictionary<string, object?>? properties = null)
-        => Guard("add_widget", () => _host.OnUi(() =>
+        => Guard("add_widget", new { type, x, y }, () => _host.OnUi(() =>
         {
             // 一次调用 = 一步撤销：否则"新增 + N 个属性"会在撤销栈里散成 N+1 步
             var undoDepth = _vm.BeginAutomationEdit();
@@ -78,7 +78,7 @@ public sealed class StudioMcpWriteTools
     public string update_widget(
         [Description("控件 Id")] string widgetId,
         [Description("属性名到新值的映射")] Dictionary<string, object?> properties)
-        => Guard("update_widget", () => _host.OnUi(() =>
+        => Guard("update_widget", new { widgetId, properties }, () => _host.OnUi(() =>
         {
             // 同 add_widget：多个属性合并为一步撤销
             var undoDepth = _vm.BeginAutomationEdit();
@@ -92,25 +92,45 @@ public sealed class StudioMcpWriteTools
             if (!HasExplicitSize(properties)) _vm.AutoFitWidgetToText(widgetId);
 
             _vm.EndAutomationEdit(undoDepth, $"自动化：修改 {properties.Count} 个属性");
-            return AutomationJson.Serialize(results);
+
+            // 外层补一个整体结论：全部成功才是 ok=true，避免 agent 逐条翻 results
+            return AutomationJson.Serialize(new
+            {
+                ok = results.All(r => r.ok),
+                widgetId,
+                results,
+            });
         }));
 
     [McpServerTool, Description("删除控件（可撤销）")]
     public string delete_widget([Description("控件 Id")] string widgetId)
-        => Guard("delete_widget", () => _host.OnUi(() =>
-            AutomationJson.Serialize(new { deleted = _vm.DeleteWidgetById(widgetId) })));
+        => Guard("delete_widget", new { widgetId }, () => _host.OnUi(() =>
+        {
+            // 先探存在性，失败时带回原因（否则 agent 只拿到 deleted:false 无从纠正）
+            if (_vm.FindWidget(widgetId) == null)
+                return Failure($"未找到控件: {widgetId}");
+
+            var deleted = _vm.DeleteWidgetById(widgetId);
+            return AutomationJson.Serialize(new { ok = deleted, deleted, widgetId });
+        }));
 
     [McpServerTool, Description("把控件移动到指定坐标（可撤销）")]
     public string move_widget(
         [Description("控件 Id")] string widgetId,
         [Description("目标 X")] double x,
         [Description("目标 Y")] double y)
-        => Guard("move_widget", () => _host.OnUi(() =>
-            AutomationJson.Serialize(new { moved = _vm.MoveWidgetById(widgetId, x, y) })));
+        => Guard("move_widget", new { widgetId, x, y }, () => _host.OnUi(() =>
+        {
+            if (_vm.FindWidget(widgetId) == null)
+                return Failure($"未找到控件: {widgetId}");
+
+            var moved = _vm.MoveWidgetById(widgetId, x, y);
+            return AutomationJson.Serialize(new { ok = moved, moved, widgetId });
+        }));
 
     [McpServerTool, Description("把 Studio 的当前编辑画面切到指定画面（等价于工程树里双击）。之后的 add_widget / update_widget 都作用于该画面")]
     public string open_screen([Description("画面 Id / 名称 / 编号（任一）")] string screen)
-        => Guard("open_screen", () => _host.OnUi(() =>
+        => Guard("open_screen", new { screen }, () => _host.OnUi(() =>
         {
             try
             {
@@ -132,7 +152,7 @@ public sealed class StudioMcpWriteTools
 
     [McpServerTool, Description("新建画面（编号自增、尺寸取基础分辨率），新画面会成为当前编辑画面。注意：画面增删不进撤销栈（与菜单「新建窗口」一致）")]
     public string add_screen([Description("可选：画面名称；缺省沿用既有规则 WindowN")] string? name = null)
-        => Guard("add_screen", () => _host.OnUi(() =>
+        => Guard("add_screen", new { name }, () => _host.OnUi(() =>
         {
             try
             {
@@ -151,7 +171,7 @@ public sealed class StudioMcpWriteTools
             }
         }));
 
-    [McpServerTool, Description("修改画面属性（名称/分辨率/底层引用/上层引用/遮罩），可撤销。画面用 Id、名称或编号指定；" +
+    [McpServerTool, Description("修改画面属性（名称/分辨率/底层引用/上层引用/遮罩/安全级别），可撤销。画面用 Id、名称或编号指定；" +
                                "引用字段（bottomScreen/topScreen）传 \"none\" 表示清除该层。校验失败时一个字段都不会改")]
     public string update_screen(
         [Description("画面 Id / 名称 / 编号")] string screen,
@@ -161,8 +181,10 @@ public sealed class StudioMcpWriteTools
         [Description("可选：底层画面（公共导航条等），传 \"none\" 清除")] string? bottomScreen = null,
         [Description("可选：上层画面（报警弹窗等），传 \"none\" 清除")] string? topScreen = null,
         [Description("可选：上层画面是否显示遮罩")] bool? showOverlay = null,
-        [Description("可选：遮罩颜色 #AARRGGBB / #RRGGBB，空串清除")] string? overlayColor = null)
-        => Guard("update_screen", () => _host.OnUi(() =>
+        [Description("可选：遮罩颜色 #AARRGGBB / #RRGGBB，空串清除")] string? overlayColor = null,
+        [Description("可选：安全级别 0~10——运行端进入该画面所需的最低用户安全级别，0 = 不限制")] int? minSecurityLevel = null)
+        => Guard("update_screen", new { screen, name, width, height, bottomScreen, topScreen, showOverlay, overlayColor, minSecurityLevel },
+            () => _host.OnUi(() =>
         {
             var result = _vm.UpdateScreenById(screen, new ScreenUpdate
             {
@@ -173,6 +195,7 @@ public sealed class StudioMcpWriteTools
                 TopScreenId = topScreen,
                 ShowOverlay = showOverlay,
                 OverlayColor = overlayColor,
+                MinSecurityLevel = minSecurityLevel,
             });
 
             if (!result.Ok || result.Screen == null) return Failure(result.Error ?? "画面修改失败");
@@ -189,13 +212,14 @@ public sealed class StudioMcpWriteTools
                 topScreenId = updated.TopScreenId,
                 showOverlay = updated.ShowOverlay,
                 overlayColor = updated.OverlayColor?.ToString(),
+                minSecurityLevel = updated.MinSecurityLevel,
                 warnings = result.Warnings,
             });
         }));
 
     [McpServerTool, Description("在画布上选中控件（便于人工对照；不影响工程内容）")]
     public string select_widget([Description("控件 Id")] string widgetId)
-        => Guard("select_widget", () => _host.OnUi(() =>
+        => Guard("select_widget", new { widgetId }, () => _host.OnUi(() =>
         {
             var found = _vm.FindWidget(widgetId) != null;
             if (found) _vm.SelectWidgetById(widgetId);
@@ -219,7 +243,7 @@ public sealed class StudioMcpWriteTools
         => AutomationJson.Serialize(new { ok = false, error = message });
 
     [McpServerTool, Description("撤销最近一次改动（含人工操作，撤销栈是共用的）")]
-    public string undo() => Guard("undo", () => _host.OnUi(() =>
+    public string undo() => Guard("undo", null, () => _host.OnUi(() =>
     {
         _vm.UndoLast();
         return AutomationJson.Serialize(new
@@ -231,7 +255,7 @@ public sealed class StudioMcpWriteTools
     }));
 
     [McpServerTool, Description("重做")]
-    public string redo() => Guard("redo", () => _host.OnUi(() =>
+    public string redo() => Guard("redo", null, () => _host.OnUi(() =>
     {
         _vm.RedoLast();
         return AutomationJson.Serialize(new
@@ -244,7 +268,7 @@ public sealed class StudioMcpWriteTools
 
     [McpServerTool, Description("保存当前工程到磁盘")]
     public async Task<string> save_project()
-        => await GuardAsync("save_project", async () =>
+        => await GuardAsync("save_project", null, async () =>
         {
             // 没有路径的工程会走「另存为」——那是模态对话框，无人值守时工具会一直挂着，
             // 因此提前返回可读原因，而不是让调用方等到超时
@@ -271,36 +295,62 @@ public sealed class StudioMcpWriteTools
             string.Equals(key, "Width", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(key, "Height", StringComparison.OrdinalIgnoreCase));
 
-    private string Guard(string tool, Func<string> body)
+    private string Guard(string tool, object? args, Func<string> body)
     {
-        AutomationContext.Ensure(AutomationPermissions.WriteProject);
+        var summary = AutomationAudit.Summarize(args);
+
+        // 权限不足返回结构化拒绝：抛异常会被 MCP 宿主换成通用文案，Remedy 指引到不了 agent
+        if (AutomationContext.Check(AutomationPermissions.WriteProject) is { } denial)
+        {
+            AutomationAudit.Record(tool, summary, false, 0, denial);
+            return AutomationJson.Serialize(new { ok = false, error = denial });
+        }
+
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var result = body();
-            AutomationAudit.Record(tool, "(studio-write)", true, sw.ElapsedMilliseconds, null);
+            AutomationAudit.Record(tool, summary, true, sw.ElapsedMilliseconds, null);
             return result;
+        }
+        catch (InvalidOperationException ex)
+        {
+            // 可预期的输入错误（如画面切换失败）结构化返回；其余异常照旧上抛——真实堆栈只在 automation.log
+            AutomationAudit.Record(tool, summary, false, sw.ElapsedMilliseconds, ex.Message);
+            return AutomationJson.Serialize(new { ok = false, error = ex.Message });
         }
         catch (Exception ex)
         {
-            AutomationAudit.Record(tool, "(studio-write)", false, sw.ElapsedMilliseconds, ex.Message);
+            AutomationAudit.Record(tool, summary, false, sw.ElapsedMilliseconds, ex.Message);
             throw;
         }
     }
 
-    private async Task<string> GuardAsync(string tool, Func<Task<string>> body)
+    private async Task<string> GuardAsync(string tool, object? args, Func<Task<string>> body)
     {
-        AutomationContext.Ensure(AutomationPermissions.WriteProject);
+        var summary = AutomationAudit.Summarize(args);
+
+        if (AutomationContext.Check(AutomationPermissions.WriteProject) is { } denial)
+        {
+            AutomationAudit.Record(tool, summary, false, 0, denial);
+            return AutomationJson.Serialize(new { ok = false, error = denial });
+        }
+
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var result = await body();
-            AutomationAudit.Record(tool, "(studio-write)", true, sw.ElapsedMilliseconds, null);
+            AutomationAudit.Record(tool, summary, true, sw.ElapsedMilliseconds, null);
             return result;
+        }
+        catch (InvalidOperationException ex)
+        {
+            AutomationAudit.Record(tool, summary, false, sw.ElapsedMilliseconds, ex.Message);
+            return AutomationJson.Serialize(new { ok = false, error = ex.Message });
         }
         catch (Exception ex)
         {
-            AutomationAudit.Record(tool, "(studio-write)", false, sw.ElapsedMilliseconds, ex.Message);
+            AutomationAudit.Record(tool, summary, false, sw.ElapsedMilliseconds, ex.Message);
             throw;
         }
     }

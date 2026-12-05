@@ -40,6 +40,11 @@
     <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />
   </ItemGroup>
 
+  <!-- 用户管理对话框的冒烟测试（Hmi.Tests）直接驱动 x:Name 生成的 internal 字段与私有事件处理器 -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hmi.Tests" />
+  </ItemGroup>
+
   <!-- 构建后清除 NuGet 依赖自动生成的多语言 satellite 资源文件夹（de/、zh-Hans/、pt-BR/ 等），保留 runtimes/Data -->
   <Target Name="RemoveSatelliteFolders" AfterTargets="Build">
     <ItemGroup>

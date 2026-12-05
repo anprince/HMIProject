@@ -361,9 +361,8 @@ public partial class MainWindow
 
             case ToggleSwitchWidget ts when !string.IsNullOrEmpty(bindingKey)
                 && values.TryGetValue(bindingKey, out var sv):
-                var switchOn = RawValue.ToBool(sv.Raw);
-                if (fe is Button btn)
-                    btn.Content = switchOn ? ts.OnText : ts.OffText;
+                // 视觉状态（轨道色/圆钮侧/文字）与设计态共用同一函数（ScreenRenderer.ApplyToggleState）
+                ScreenRenderer.ApplyToggleState(fe, ts, RawValue.ToBool(sv.Raw));
                 break;
 
             case ClockWidget cw:

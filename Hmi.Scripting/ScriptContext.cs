@@ -160,8 +160,10 @@ public sealed class ScriptContext : IScriptHost
 
             // 写成功：注入更新通道，让报警评估与其他脚本的 OnTagChange 看到脚本写入。
             // 与操作员写入走同一条通道——否则脚本之间的联动链（A 写 T1 → B 的 OnTagChange）是断的。
+            // 级联深度随执行上下文传递：脚本写入的更新深度 ≥1，执行器据此限制联动级数（防 ping-pong 循环）。
             _publishAction?.Invoke(new BatchUpdate(
-                tagName, dataType, value, _tagCache.GetTransformed(tagName), Quality.Good, DateTime.UtcNow));
+                tagName, dataType, value, _tagCache.GetTransformed(tagName), Quality.Good, DateTime.UtcNow,
+                Math.Max(0, ScriptCascade.Depth.Value)));
         }
         catch (Exception ex)
         {

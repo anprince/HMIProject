@@ -69,20 +69,37 @@ public static class ProjectProjection
             a.DataSource == DataSourceType.DirectAddress ? (a.DirectAddress ?? "") : a.TagName,
             a.Condition.ToString(), a.Threshold, a.Priority, a.Enabled, a.Group)).ToList();
 
-    /// <summary>解析画面：支持 Id / 名称 / 画面编号三种写法。</summary>
+    /// <summary>解析画面：支持 Id / 名称 / 画面编号三种写法。失败抛出带可用画面清单的异常。</summary>
     public static Screen ResolveScreen(Project p, string key)
+        => TryResolveScreen(p, key, out var screen, out var error)
+            ? screen!
+            : throw new InvalidOperationException(error);
+
+    /// <summary>
+    /// 解析画面的不抛异常版本：失败时给出带「可用画面清单」的原因。
+    /// </summary>
+    /// <remarks>
+    /// 读工具（get_screen / analyze_layout / render_screen）用它把可预期的输入错误包成
+    /// <c>{ ok:false, error }</c> 返回——MCP 宿主会把工具异常替换成
+    /// <c>An error occurred invoking 'xxx'</c> 这类通用文案，agent 据此无法自我纠正
+    /// （与写工具同一条教训，见 docs/AUTOMATION.md）。
+    /// </remarks>
+    public static bool TryResolveScreen(Project p, string key, out Screen? screen, out string? error)
     {
-        var screen =
+        screen =
             p.Screens.FirstOrDefault(s => string.Equals(s.Id, key, StringComparison.OrdinalIgnoreCase))
             ?? p.Screens.FirstOrDefault(s => string.Equals(s.Name, key, StringComparison.OrdinalIgnoreCase))
             ?? (int.TryParse(key, out var n) ? p.Screens.FirstOrDefault(s => s.ScreenNumber == n) : null);
 
-        if (screen == null)
+        if (screen != null)
         {
-            var available = string.Join(", ", p.Screens.Select(s => $"{s.ScreenNumber}:{s.Name}"));
-            throw new InvalidOperationException($"未找到画面 '{key}'；可用画面: [{available}]");
+            error = null;
+            return true;
         }
-        return screen;
+
+        var available = string.Join(", ", p.Screens.Select(s => $"{s.ScreenNumber}:{s.Name}"));
+        error = $"未找到画面 '{key}'；可用画面: [{available}]";
+        return false;
     }
 
     private static WidgetSummary ToWidgetSummary(Widget w) => new(

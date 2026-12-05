@@ -18,6 +18,7 @@ public sealed class UserInfo
     public string DisplayName { get; set; } = "";
     public int SecurityLevel { get; set; }
     public Core.Permission Permissions { get; set; }
+    public bool Enabled { get; set; } = true;
 
     public bool HasPermission(Core.Permission p) => (Permissions & p) == p;
 }
@@ -52,9 +53,24 @@ public interface IAuthService : IDisposable
     /// <summary>检查当前用户安全级别是否满足要求</summary>
     bool HasSecurityLevel(int requiredLevel);
 
+    /// <summary>
+    /// 一次性凭证核验（不改变当前登录状态）——退出系统确认等场景：
+    /// 要求输入的账号启用且持有指定权限、密码正确。失败写审计。
+    /// </summary>
+    bool VerifyCredentials(string username, string password, Core.Permission required);
+
     /// <summary>重置会话超时计时器（用户交互时调用）</summary>
     void Touch();
 
     /// <summary>强制锁定会话（屏保/手动锁定）</summary>
     void Lock();
+
+    /// <summary>
+    /// 修改用户密码（验证旧密码后更新内存中的哈希并写审计）。
+    /// 只改当前进程内存——不回写工程文件，Studio 端修改密码才是持久修改。
+    /// </summary>
+    bool ChangePassword(string username, string currentPassword, string newPassword, out string? error);
+
+    /// <summary>用户数据库快照（仅展示字段，不含密码哈希）。含禁用用户。</summary>
+    IReadOnlyList<UserInfo> ListUsers();
 }

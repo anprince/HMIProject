@@ -27,6 +27,31 @@ public partial class ScreenPropertyDialog : Window
         ShowOverlayCheck.IsChecked = screen.ShowOverlay;
         OverlayColorBox.Text = screen.OverlayColor?.ToString() ?? "#80000000";
 
+        // 安全级别 0~10（运行端进入画面所需的最低用户安全级别）
+        for (var i = 0; i <= 10; i++)
+        {
+            SecurityLevelCombo.Items.Add(new ComboBoxItem { Content = i.ToString(), Tag = i });
+        }
+        SecurityLevelCombo.SelectedIndex = Math.Clamp(screen.MinSecurityLevel, 0, 10);
+        SecurityLevelCombo.SelectionChanged += (_, _) =>
+        {
+            var idx = SecurityLevelCombo.SelectedIndex;
+            SecurityLevelHint.Text = idx switch
+            {
+                0 => "不限制",
+                <= 2 => "操作员可进入",
+                <= 7 => "工程师级别",
+                _ => "仅管理员",
+            };
+        };
+        SecurityLevelHint.Text = screen.MinSecurityLevel switch
+        {
+            0 => "不限制",
+            <= 2 => "操作员可进入",
+            <= 7 => "工程师级别",
+            _ => "仅管理员",
+        };
+
         // 构建引用下拉
         BuildRefCombo(BottomRefCombo, screen.BottomScreenId);
         BuildRefCombo(TopRefCombo, screen.TopScreenId);
@@ -76,6 +101,9 @@ public partial class ScreenPropertyDialog : Window
 
         _screen.BottomScreenId = (BottomRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         _screen.TopScreenId = (TopRefCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        _screen.MinSecurityLevel = SecurityLevelCombo.SelectedIndex < 0
+            ? _screen.MinSecurityLevel
+            : SecurityLevelCombo.SelectedIndex;
 
         _screen.ShowOverlay = ShowOverlayCheck.IsChecked == true;
         _screen.OverlayColor = string.IsNullOrEmpty(OverlayColorBox.Text) ? null : ColorArgb.Parse(OverlayColorBox.Text);

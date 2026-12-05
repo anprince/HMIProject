@@ -23,4 +23,11 @@ public enum ScriptTriggerType
 
     /// <summary>工程退出时触发（TriggerCondition 为空）</summary>
     OnProjectUnload,
+
+    /// <summary>
+    /// 子程序脚本：不自主触发，供其他脚本以函数形式调用（预留值）。
+    /// 注意：本枚举按数字序列化进 .hproj（ProjectService 未启用 JsonStringEnumConverter），
+    /// 只允许在末尾追加新值，插入中间位置会改变既有工程的语义。
+    /// </summary>
+    Function,
 }

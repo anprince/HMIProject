@@ -20,8 +20,16 @@ public static class DevTools
         CancellationToken ct = default)
     {
         var path = string.IsNullOrWhiteSpace(target) ? "Hmi.slnx" : target;
+
+        // 参数直接拼命令行：内嵌引号会破坏引号包参（ProcessStartInfo 的 argv 解析），
+        // 配置收白名单——两者都以结构化错误返回，而不是拼出一条语义不明的 dotnet 命令
+        if (path.Contains('"', StringComparison.Ordinal))
+            return Fail($"target 不能包含引号: {path}");
+        if (!TryNormalizeConfiguration(configuration, out var config, out var configError))
+            return Fail(configError!);
+
         var result = await ProcessRunner.RunAsync(
-            "dotnet", $"build \"{path}\" -c {configuration} -m:1", timeoutMs: 600_000, ct: ct);
+            "dotnet", $"build \"{path}\" -c {config} -m:1", timeoutMs: 600_000, ct: ct);
 
         return AutomationJson.Serialize(new
         {
@@ -41,7 +49,12 @@ public static class DevTools
         CancellationToken ct = default)
     {
         var args = "test Hmi.Tests/Hmi.Tests.csproj -m:1";
-        if (!string.IsNullOrWhiteSpace(filter)) args += $" --filter \"{filter}\"";
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            if (filter.Contains('"', StringComparison.Ordinal))
+                return Fail($"filter 不能包含引号: {filter}");
+            args += $" --filter \"{filter}\"";
+        }
 
         var result = await ProcessRunner.RunAsync("dotnet", args, timeoutMs: 900_000, ct: ct);
 
@@ -58,6 +71,22 @@ public static class DevTools
             tail = Tail(result.StdOut),
         });
     }
+
+    /// <summary>配置收敛为 Debug/Release（大小写不敏感），防止拼进多余的 dotnet CLI 参数。</summary>
+    private static bool TryNormalizeConfiguration(string configuration, out string normalized, out string? error)
+    {
+        normalized = "";
+        error = null;
+
+        if (string.Equals(configuration, "Debug", StringComparison.OrdinalIgnoreCase)) { normalized = "Debug"; return true; }
+        if (string.Equals(configuration, "Release", StringComparison.OrdinalIgnoreCase)) { normalized = "Release"; return true; }
+
+        error = $"不支持的配置 \"{configuration}\"（只接受 Debug / Release）";
+        return false;
+    }
+
+    private static string Fail(string message)
+        => AutomationJson.Serialize(new { ok = false, error = message });
 
     private static int CountLines(string text, string token)
         => text.Split('\n').Count(line => line.Contains(token, StringComparison.OrdinalIgnoreCase));

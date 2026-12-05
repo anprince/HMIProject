@@ -36,15 +36,35 @@ public partial class MainWindow
     }
 
     /// <summary>画面跳转导航（仅切换中层画面，自动解析底/上层引用 + 按需重建扫描组）</summary>
-    private void NavigateTo(string screenId)
+    /// <summary>导航到指定画面。返回是否真的切换了画面（false = 画面不存在或被安全级别拒绝）。</summary>
+    private bool NavigateTo(string screenId, bool promptLogin = true)
     {
-        if (_project == null) return;
+        if (_project == null) return false;
 
         var target = _project.FindScreen(screenId);
         if (target == null)
         {
             ShowStatus($"目标画面不存在: {screenId}");
-            return;
+            return false;
+        }
+
+        // 画面安全级别：对标威纶通「画面安全设定」——当前用户级别不足时拒绝进入。
+        // 之前 Screen.MinSecurityLevel 是死字段。
+        // promptLogin：UI 交互路径（跳转按钮/导航条）在被拒时弹登录框让操作员当场登录后重试；
+        // 自动化路径（MCP navigate）必须传 false——模态对话框会阻塞宿主 OnUi 编组，把工具调用卡死。
+        if (target.MinSecurityLevel > 0 && !_auth.HasSecurityLevel(target.MinSecurityLevel))
+        {
+            Audit("NavDenied", $"Navigate denied: screen={target.Name}, need L{target.MinSecurityLevel}, user={_auth.CurrentUser?.Username ?? "(未登录)"}");
+            if (promptLogin && IsLoaded)
+            {
+                var dlg = new Dialogs.CredentialDialog(_auth) { Owner = this };
+                dlg.ShowDialog();
+            }
+            if (!_auth.HasSecurityLevel(target.MinSecurityLevel))
+            {
+                ShowStatus($"无权进入画面 [{target.Name}]: 需要安全级别 {target.MinSecurityLevel}（请先登录）");
+                return false;
+            }
         }
 
         var oldScreenId = _currentMainScreen?.Id;
@@ -61,6 +81,7 @@ public partial class MainWindow
         _ = _scriptExecutor.ExecuteTriggerAsync(ScriptTriggerType.OnScreenLoad, screenId);
 
         System.Diagnostics.Debug.WriteLine($"Navigated to screen: {target.Name}");
+        return true;
     }
 
     /// <summary>

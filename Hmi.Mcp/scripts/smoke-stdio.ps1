@@ -31,6 +31,8 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
+$psi.StandardInputEncoding = New-Object System.Text.UTF8Encoding($false)
+$psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $p = [System.Diagnostics.Process]::Start($psi)
 try {

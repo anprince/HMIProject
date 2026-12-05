@@ -77,11 +77,16 @@ internal static class HttpBridge
                 using var response = await Http.SendAsync(request);
                 var body = await response.Content.ReadAsStringAsync();
 
-                var payload = ExtractSseData(body);
+                var messages = ExtractSseMessages(body);
 
-                if (!string.IsNullOrWhiteSpace(payload))
+                if (messages.Count > 0)
                 {
-                    await stdout.WriteLineAsync(payload);
+                    // 一响应多事件（如进度通知 + 最终结果）时逐条输出，每条占一行——
+                    // stdio 传输是按行分帧的 JSON-RPC，合并输出会把两条消息粘成非法的一行
+                    foreach (var message in messages)
+                    {
+                        await stdout.WriteLineAsync(message);
+                    }
                     await stdout.FlushAsync();
                 }
                 else if (idToken is not null)
@@ -215,21 +220,40 @@ internal static class HttpBridge
         }
     }
 
-    /// <summary>从 Streamable HTTP 的 SSE 响应体里抽出 data 行（`event: message` + `data: {...}`）。</summary>
-    private static string ExtractSseData(string body)
+    /// <summary>
+    /// 从 Streamable HTTP 的 SSE 响应体里抽出各事件的 data 载荷（`event: message` + `data: {...}`）。
+    /// </summary>
+    /// <remarks>
+    /// 按 SSE 规范处理：空行分隔事件；事件内多个 data 行以换行拼接。
+    /// 拼接后去掉换行再输出——JSON 字符串里不允许裸换行，载荷里的换行只可能出现在
+    /// token 之间的排版位置（紧凑 JSON 没有），去掉不会改变语义，但能保证单行分帧。
+    /// </remarks>
+    private static List<string> ExtractSseMessages(string body)
     {
-        var builder = new StringBuilder();
+        var messages = new List<string>();
+        var dataLines = new List<string>();
+
+        void Flush()
+        {
+            if (dataLines.Count == 0) return;
+            var joined = string.Join("\n", dataLines)
+                .Replace("\r", "", StringComparison.Ordinal)
+                .Replace("\n", "", StringComparison.Ordinal);
+            if (joined.Length > 0) messages.Add(joined);
+            dataLines.Clear();
+        }
 
         foreach (var raw in body.Split('\n'))
         {
             var text = raw.TrimEnd('\r');
-            if (!text.StartsWith("data:", StringComparison.Ordinal)) continue;
-
-            if (builder.Length > 0) builder.Append('\n');
-            builder.Append(text.AsSpan("data:".Length).TrimStart());
+            if (text.StartsWith("data:", StringComparison.Ordinal))
+                dataLines.Add(text.AsSpan("data:".Length).TrimStart().ToString());
+            else if (text.Length == 0)
+                Flush();   // 空行 = 事件边界
         }
 
-        return builder.ToString();
+        Flush();   // 结尾无空行的事件也要收
+        return messages;
     }
 
     private static void ReplyResult(TextWriter stdout, string? idToken, string resultJson)

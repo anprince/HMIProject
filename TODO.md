@@ -152,8 +152,10 @@ MCP 通道此前只在协议层用 curl 验证过。接入真实客户端、用�
 
 ### 6.2 多媒体/系统类控件同样是占位渲染
 
-**状态**: 待办  
-`SoundPlayer` / `VideoPlayer` / `WebBrowser` / `UserLogin` / `RecipeCall` 同在 `DevWipTypes` 名单中。
+**状态**: 部分完成（2026-09-27）  
+`SoundPlayer` 已落地并解除拦截：卡片式播放按钮（点击播放/再点停止、循环、音量、播放中图标切换、相对路径按工程目录解析、画面重建自动停声）。`UserLogin` 已落地。
+仍在 `DevWipTypes` 拦截中的只剩 `VideoPlayer`（待 F04 多路视频统一排期，本地文件可先用 MediaElement、RTSP 需引解码库）与 `RecipeCall`。
+`WebBrowser` 已按决策整体移除（kiosk 场景安全暴露面大，看报表/仪表走内建化方向 F04/F06）；旧工程若残留 `$type:"WebBrowser"`，加载时 check_project 会以 Warning 提示。
 
 ### 6.3 翻译对话框编辑后，设计预览不一定重载词条
 

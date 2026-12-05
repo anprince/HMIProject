@@ -1,6 +1,7 @@
 using Hmi.Core;
 using Hmi.Drivers;
 using Hmi.Engine;
+using Hmi.Scripting;
 
 namespace Hmi.Runtime.Views;
 
@@ -22,8 +23,10 @@ public partial class MainWindow
     /// <summary>当前扫描组里的变量数量。</summary>
     internal int AutomationScanGroupTagCount => _engine.TagCount;
 
-    /// <summary>画面导航（复用私有 NavigateTo：含分层解析、重建扫描组、脚本钩子）。</summary>
-    internal void AutomationNavigateTo(string screenId) => NavigateTo(screenId);
+    /// <summary>画面导航（复用私有 NavigateTo：含分层解析、重建扫描组、脚本钩子），返回是否切换成功。
+    /// promptLogin=false：自动化路径被画面安全级别拦下时只拒绝+提示，绝不弹模态登录框
+    /// （模态框会阻塞宿主 OnUi 编组，把调用方卡死——实测踩过）。</summary>
+    internal bool AutomationNavigateTo(string screenId) => NavigateTo(screenId, promptLogin: false);
 
     /// <summary>
     /// 按 Id / 名称 / 编号解析画面。
@@ -90,6 +93,10 @@ public partial class MainWindow
     /// <summary>当前活动报警。</summary>
     internal IReadOnlyList<AlarmEvent> AutomationActiveAlarms() => _alarmService.GetActiveAlarms();
 
+    /// <summary>脚本运行状态快照（定义 + 执行指标 + 隔离状态）——供 script_status 工具排查「脚本为什么不跑」。</summary>
+    internal IReadOnlyList<ScriptStatusEntry> AutomationScriptStatus()
+        => _scriptExecutor.GetMetricsSnapshot();
+
     /// <summary>供截图使用的画面宿主元素（ScreenHost Canvas）。</summary>
     internal System.Windows.FrameworkElement AutomationScreenHostElement => ScreenHost;
 
@@ -102,9 +109,20 @@ public partial class MainWindow
     /// <summary>该设备是否为仿真/内存驱动（set_sim_* 只对它们生效，绝不碰真实 PLC）。</summary>
     internal bool AutomationIsSimulated(string deviceId) => _dm.Get(deviceId) is SimDriver;
 
-    /// <summary>写入变量（复用私有 PerformWrite：乐观更新 + 抑制窗口 + 后台下发 + 失败回滚）。</summary>
+    /// <summary>认证服务（MCP 用户工具走它做登录/登出/改密/用户清单查询）。</summary>
+    internal IAuthService AutomationAuth => _auth;
+
+    /// <summary>用户管理是否启用（工程配置了至少一个用户）。供 runtime_status 与写权限闸门共用口径。</summary>
+    internal bool AutomationUserManagementEnabled
+        => _project != null && _project.Users.Count > 0;
+
+    /// <summary>
+    /// 写入变量（复用私有 PerformWrite：乐观更新 + 抑制窗口 + 后台下发 + 失败回滚）。
+    /// MCP 自动化通道有自己的令牌权限（WriteRuntime），不受操作员登录状态约束，
+    /// 因此绕过 WriteTag 用户权限检查——否则"没人登录时 agent 无法调试"。
+    /// </summary>
     internal void AutomationWrite(string cacheKey, object value, DataType dataType, string deviceId)
-        => PerformWrite(cacheKey, value, dataType, deviceId);
+        => PerformWrite(cacheKey, value, dataType, deviceId, bypassUserPermission: true);
 
     /// <summary>
     /// 解析写入用的数据类型：显式指定优先 → 当前扫描组声明 → 工程变量表 → Int16 兜底。

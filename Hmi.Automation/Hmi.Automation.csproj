@@ -28,6 +28,8 @@
     <ProjectReference Include="..\Hmi.Engine\Hmi.Engine.csproj" />
     <!-- ProjectService（.hproj / 目录加载 + schema 迁移） -->
     <ProjectReference Include="..\Hmi.Storage\Hmi.Storage.csproj" />
+    <!-- 脚本静态编译检查（ScriptStaticCheck，MCP script_check 用） -->
+    <ProjectReference Include="..\Hmi.Scripting\Hmi.Scripting.csproj" />
   </ItemGroup>
 
 </Project>

@@ -15,4 +15,9 @@
     <ProjectReference Include="..\Hmi.Drivers\Hmi.Drivers.csproj" />
   </ItemGroup>
 
+  <!-- 会话超时的 tick 注入点（SessionTick）是 internal，测试用它做秒级超时验证 -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hmi.Tests" />
+  </ItemGroup>
+
 </Project>

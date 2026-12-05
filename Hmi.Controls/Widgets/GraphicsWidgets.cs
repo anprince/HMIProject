@@ -24,7 +24,9 @@ public sealed class PolylineWidget : Widget
         set
         {
             _segCount = value;
-            if (value > 0)
+            // 顶点数与现有数量一致时不重建：工程加载时 Points 先于本属性回填，
+            // 无条件重建会把刚加载的自定义顶点覆盖成标准等分点（存盘即丢顶点）
+            if (value > 0 && (Points == null || Points.Count != value))
                 Points = GeneratePolylinePoints(value, Width, Height);
         }
     }
@@ -64,7 +66,8 @@ public sealed class PolygonWidget : Widget
         set
         {
             _segCount = value;
-            if (value > 0)
+            // 同 PolylineWidget：数量一致时不重建，避免加载时覆盖刚回填的自定义顶点
+            if (value > 0 && (Points == null || Points.Count != value))
                 Points = GeneratePolygonPoints(value, Width, Height);
         }
     }

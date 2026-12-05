@@ -373,6 +373,10 @@ public sealed class ScreenRenderer : IScreenRenderer
         fe.Visibility = Visibility.Visible;
         if (fe is Control ctrl)
         {
+            // 控件自带背景（如按钮模板按 BackColor/渐变设置的 Background）先上移到包裹层再清空：
+            // 否则圆角按钮的背景会整块消失（IHasBorder.BackgroundColor 未配时包裹层是透明的）
+            if (!b.BackgroundColor.HasValue && ctrl.Background is Brush ownBackground && ownBackground != Brushes.Transparent)
+                wrapper.Background = ownBackground;
             ctrl.Background = Brushes.Transparent;
             ctrl.BorderThickness = new Thickness(0);
         }
@@ -747,17 +751,266 @@ public sealed class ScreenRenderer : IScreenRenderer
         }
     }
 
-    internal FrameworkElement RenderBtn(ButtonWidget w, bool designMode) => SafeDesign(
-        new System.Windows.Controls.Button {
-        Content = T(w.Text), Background = new SolidColorBrush(ToMediaColor(w.BackColor)), Height = w.Height }, designMode);
+    /// <summary>
+    /// 按钮：自定义模板（Border 承载背景）+ 触发器实现悬停/按压/禁用三态色——
+    /// WPF 默认 Button 模板的 Chrome 会无视 Background 自画悬停按压外观，必须换模板才能让
+    /// PressColor/HoverColor/DisabledColor 生效。启用渐变时基础背景为背景色→渐变终止色的垂直渐变。
+    /// </summary>
+    internal FrameworkElement RenderBtn(ButtonWidget w, bool designMode)
+    {
+        // 旧工程可能把颜色配在 IHasBorder.BackgroundColor 上（ApplyCommonStyle 也会按它覆盖背景），
+        // 故它优先；属性面板此后只暴露 BackColor 一套（BackgroundColor 已标记 Browsable(false)）
+        var baseColor = w.BackgroundColor ?? w.BackColor;
+        Brush baseBrush = w.UseGradient
+            ? new LinearGradientBrush(ToMediaColor(baseColor), ToMediaColor(w.GradientEndColor), 90)
+            : new SolidColorBrush(ToMediaColor(baseColor));
 
-    internal FrameworkElement RenderToggle(ToggleSwitchWidget w, bool designMode) => SafeDesign(
-        new System.Windows.Controls.Button {
-        Content = T(w.OffText), Height = w.Height }, designMode);
+        var borderFactory = new FrameworkElementFactory(typeof(Border), "BtnBg");
+        // FrameworkElementFactory.SetBinding 只收 BindingBase，模板绑定用 TemplatedParent 相对源表达
+        borderFactory.SetBinding(Border.BackgroundProperty,
+            new System.Windows.Data.Binding("Background") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+        borderFactory.SetBinding(Border.BorderBrushProperty,
+            new System.Windows.Data.Binding("BorderBrush") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+        borderFactory.SetBinding(Border.BorderThicknessProperty,
+            new System.Windows.Data.Binding("BorderThickness") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(w.BorderRadius));
+        borderFactory.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+
+        var template = new ControlTemplate(typeof(System.Windows.Controls.Button)) { VisualTree = borderFactory };
+
+        // 触发器顺序即优先级：悬停 → 按压 → 禁用，后者覆盖前者
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(ToMediaColor(w.HoverColor)), "BtnBg"));
+        template.Triggers.Add(hover);
+
+        var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(ToMediaColor(w.PressColor)), "BtnBg"));
+        template.Triggers.Add(pressed);
+
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(ToMediaColor(w.DisabledColor)), "BtnBg"));
+        template.Triggers.Add(disabled);
+
+        return SafeDesign(new System.Windows.Controls.Button
+        {
+            Content = T(w.Text),
+            Background = baseBrush,
+            BorderBrush = w.BorderBrush.HasValue ? new SolidColorBrush(ToMediaColor(w.BorderBrush.Value)) : null,
+            BorderThickness = new Thickness(w.BorderThickness),
+            Template = template,
+            Focusable = false,
+            IsTabStop = false,
+        }, designMode);
+    }
+
+    /// <summary>
+    /// 开关控件：轨道 + 胶囊圆钮 + 状态文字（对标威纶通滑动开关）。
+    /// 设计态渲染关闭态；运行时由 ScreenRefresh 按绑定值调 <see cref="ApplyToggleState"/> 刷新——
+    /// 设计/运行共用同一套状态函数，保证所见即所得。
+    /// 点击接线复用 KnifeSwitch 的做法：视觉外面包一层无样式 Button，运行时按 actual is Button 挂 Click。
+    /// </summary>
+    internal FrameworkElement RenderToggle(ToggleSwitchWidget w, bool designMode)
+    {
+        var height = Math.Max(w.Height, 20);
+        var inset = 2d;
+
+        // 两列布局：圆钮占一列，状态文字占另一列；状态切换时对调所在列
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+
+        var track = new Border
+        {
+            CornerRadius = new CornerRadius(height / 2),
+            Tag = "ToggleTrack",
+        };
+        Grid.SetColumnSpan(track, 2);
+        grid.Children.Add(track);
+
+        var text = new TextBlock
+        {
+            Tag = "ToggleText",
+            FontSize = Math.Max(9, height * 0.32),
+            FontWeight = FontWeights.Bold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+
+        var thumb = new Border
+        {
+            // 圆钮直径以高度为准，窄控件（宽度小于两倍高度）时钳到半宽以内，避免溢出所在列
+            Width = Math.Min(height - inset * 2, Math.Max(w.Width / 2 - inset * 2, 10)),
+            Height = height - inset * 2,
+            CornerRadius = new CornerRadius((height - inset * 2) / 2),
+            Background = new SolidColorBrush(ToMediaColor(w.ThumbColor)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0),
+            Tag = "ToggleThumb",
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 4, ShadowDepth = 1, Opacity = 0.35, Direction = 315
+            },
+        };
+        Grid.SetColumn(thumb, 0);
+        grid.Children.Add(thumb);
+
+        ApplyToggleState(grid, w, isOn: false, T);
+
+        var button = new System.Windows.Controls.Button
+        {
+            Content = grid,
+            Focusable = false,
+            IsTabStop = false,
+            Cursor = System.Windows.Input.Cursors.Hand,
+        };
+        // 压掉主题隐式 Button 样式，否则开关四周露出主题底色/聚焦框（与 RenderKnifeSwitch 同款模板）
+        button.Style = new Style(typeof(System.Windows.Controls.Button))
+        {
+            Setters =
+            {
+                new Setter(Control.BackgroundProperty, Brushes.Transparent),
+                new Setter(Control.BorderThicknessProperty, new Thickness(0)),
+                new Setter(Control.PaddingProperty, new Thickness(0)),
+                new Setter(
+                    Control.TemplateProperty,
+                    new ControlTemplate(typeof(System.Windows.Controls.Button))
+                    {
+                        VisualTree = new FrameworkElementFactory(typeof(ContentPresenter))
+                    })
+            }
+        };
+
+        return SafeDesign(button, designMode);
+    }
+
+    /// <summary>
+    /// 开关状态应用（设计/运行共用）：轨道色、圆钮所在侧、状态文字与配色。
+    /// 文字色按当前轨道色的感知亮度自动取黑/白，保证 OnColor 配浅色时文字仍可读。
+    /// </summary>
+    /// <param name="translate">
+    /// 可选文本翻译（@lang:key 解析）。渲染期传 <see cref="T"/>；运行端刷新路径拿不到
+    /// 解析器实例，传 null 按原文显示（与旧版 OnText 行为一致）。
+    /// </param>
+    public static void ApplyToggleState(System.Windows.FrameworkElement root, ToggleSwitchWidget w, bool isOn,
+        Func<string, string>? translate = null)
+    {
+        var trackColor = isOn ? w.OnColor : w.OffColor;
+
+        if (FindTaggedChild<System.Windows.Controls.Border>(root, "ToggleTrack") is { } track)
+            track.Background = new SolidColorBrush(ToMediaColor(trackColor));
+
+        if (FindTaggedChild<System.Windows.FrameworkElement>(root, "ToggleThumb") is { } thumb)
+            System.Windows.Controls.Grid.SetColumn(thumb, isOn ? 1 : 0);
+
+        if (FindTaggedChild<System.Windows.Controls.TextBlock>(root, "ToggleText") is { } text)
+        {
+            Grid.SetColumn(text, isOn ? 0 : 1);
+            var raw = isOn ? w.OnText : w.OffText;
+            text.Text = translate != null ? translate(raw) : raw;
+            var luminance = 0.2126 * trackColor.R + 0.7152 * trackColor.G + 0.0722 * trackColor.B;
+            text.Foreground = luminance > 140 ? Brushes.DimGray : Brushes.White;
+        }
+    }
+
+    /// <summary>
+    /// 音频播放：卡片式按钮（🔊 图标 + 文件名 + 循环徽标）。
+    /// 设计态为静态卡片（SafeDesign 禁点击）；运行端点击播放、再点停止（接线见 Runtime 的
+    /// RegisterWidgetEvents），播放/循环/音量状态由运行端管理，控件模型只存配置。
+    /// 图标在播放中被运行端换成 ⏹（按 Tag "SoundIcon" 查找），提示可再次点击停止。
+    /// </summary>
+    internal FrameworkElement RenderSoundPlayer(SoundPlayerWidget w, bool designMode)
+    {
+        var label = string.IsNullOrEmpty(w.File)
+            ? T("@lang:sound_player")
+            : System.IO.Path.GetFileName(w.File);
+
+        var icon = new TextBlock
+        {
+            Text = "🔊",
+            FontSize = Math.Max(14, w.Height * 0.42),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0),
+            Tag = "SoundIcon",
+        };
+        Grid.SetColumn(icon, 0);
+
+        var text = new TextBlock
+        {
+            Text = label,
+            FontSize = Math.Max(11, w.Height * 0.3),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Tag = "SoundLabel",
+        };
+        Grid.SetColumn(text, 1);
+
+        var card = new Grid();
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        card.Children.Add(icon);
+        card.Children.Add(text);
+
+        if (w.Loop)
+        {
+            var loopBadge = new TextBlock
+            {
+                Text = "循环",
+                FontSize = Math.Max(9, w.Height * 0.22),
+                Foreground = new SolidColorBrush(Color.FromArgb(255, 21, 101, 192)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                Tag = "SoundLoopBadge",
+            };
+            Grid.SetColumn(loopBadge, 2);
+            card.Children.Add(loopBadge);
+        }
+
+        var cardBorder = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(255, 232, 241, 251)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(255, 144, 202, 249)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Child = card,
+        };
+
+        var button = new System.Windows.Controls.Button
+        {
+            Content = cardBorder,
+            Focusable = false,
+            IsTabStop = false,
+            Cursor = System.Windows.Input.Cursors.Hand,
+        };
+        // 压掉主题隐式 Button 样式（与 RenderKnifeSwitch/RenderToggle 同款模板），卡片外观即控件外观
+        button.Style = new Style(typeof(System.Windows.Controls.Button))
+        {
+            Setters =
+            {
+                new Setter(Control.BackgroundProperty, Brushes.Transparent),
+                new Setter(Control.BorderThicknessProperty, new Thickness(0)),
+                new Setter(Control.PaddingProperty, new Thickness(0)),
+                new Setter(
+                    Control.TemplateProperty,
+                    new ControlTemplate(typeof(System.Windows.Controls.Button))
+                    {
+                        VisualTree = new FrameworkElementFactory(typeof(ContentPresenter))
+                    })
+            }
+        };
+
+        return SafeDesign(button, designMode);
+    }
 
     internal FrameworkElement RenderTxtIn(TextInputWidget w, bool designMode) => SafeDesign(
         new TextBox {
         Text = w.DefaultText,
+        MaxLength = Math.Max(0, w.MaxLength),  // 0=不限制；属性面板约定 Min=1
         TextAlignment = w.TextAlignment switch
         {
             WidgetTextAlignment.Left => TextAlignment.Left,

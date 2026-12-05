@@ -370,6 +370,19 @@ public partial class MainWindow
         _ => AlarmHistoryStateKind.Active,
     };
 
+    /// <summary>
+    /// 报警确认统一闸门：画面报警列表（行内按钮/双击/批量确认）共用。
+    /// 无 <see cref="Permission.AckAlarm"/> 权限时拒绝并写审计——此前该权限位定义了却没人消费。
+    /// 仅在工程配置了用户（用户管理启用）时生效——空用户表的存量工程不受影响。
+    /// </summary>
+    private bool RequireAckPermission(string target)
+    {
+        if (!UserManagementEnabled || _auth.HasPermission(Permission.AckAlarm)) return true;
+        Audit("AckDenied", $"Alarm ack denied (no AckAlarm permission): {target}, user={_auth.CurrentUser?.Username ?? "(未登录)"}");
+        ShowStatus("确认被拒绝: 当前账号无确认报警权限");
+        return false;
+    }
+
     private string AlarmStateTextOf(AlarmHistoryStateKind kind) => kind switch
     {
         AlarmHistoryStateKind.Acked => _localizer.GetString("history_state_acked", "已确认"),
@@ -444,7 +457,9 @@ public partial class MainWindow
                     AlarmTimeText.Format(alarm.Timestamp, w.TimeFormat),  // UTC 落库、本地显示
                     alarm.Message, alarm.Priority, alarm.Group, kind, AlarmStateTextOf(kind), alarm.Operator),
                 layout, w.FontSize, isAcked,
-                ackAction: w.ShowAckButtons && !isAcked ? () => _alarmService.Ack(alarm.AlarmId, operatorName) : null,
+                ackAction: w.ShowAckButtons && !isAcked
+                    ? () => { if (RequireAckPermission(alarm.AlarmId)) _alarmService.Ack(alarm.AlarmId, operatorName); }
+                    : null,
                 jumpAction: jumpEnabled ? () => this.NavigateTo(w.TargetScreenId) : null,
                 displayColor,
                 ackText: _localizer.GetString("alarm_ack", "确认"),

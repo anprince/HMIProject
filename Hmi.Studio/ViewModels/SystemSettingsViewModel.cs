@@ -6,11 +6,12 @@ namespace Hmi.Studio.ViewModels;
 /// <summary>系统设置 ViewModel —— 将手动 TextBox/CheckBox 回读替换为 DataBinding</summary>
 public partial class SystemSettingsViewModel : ObservableObject
 {
+    private RuntimeSettings? _source; // 会话超时已迁到「用户管理」对话框编辑；构建时原值透传
+
     // ─── 工程信息 ───
     [ObservableProperty] private string _projectName = "";
 
     // ─── 运行时设置 ───
-    [ObservableProperty] private string _sessionTimeoutMinutes = "30";
     [ObservableProperty] private string _screenSaverMinutes = "10";
 
     // ─── 日志设置 ───
@@ -37,11 +38,11 @@ public partial class SystemSettingsViewModel : ObservableObject
     /// <summary>从 RuntimeSettings 加载值</summary>
     public void LoadFrom(RuntimeSettings? settings, string? projectName, AgentSettings? agentSettings)
     {
+        _source = settings;
         ProjectName = projectName ?? "";
 
         if (settings != null)
         {
-            SessionTimeoutMinutes = settings.SessionTimeoutMinutes.ToString();
             ScreenSaverMinutes = settings.ScreenSaverMinutes.ToString();
             KioskMode = settings.KioskMode;
             AutoStart = settings.AutoStart;
@@ -68,7 +69,8 @@ public partial class SystemSettingsViewModel : ObservableObject
     {
         return new RuntimeSettings
         {
-            SessionTimeoutMinutes = int.TryParse(SessionTimeoutMinutes, out var s) ? s : 30,
+            // 会话超时在「用户管理」对话框编辑，这里透传原值
+            SessionTimeoutMinutes = _source?.SessionTimeoutMinutes ?? 30,
             ScreenSaverMinutes = int.TryParse(ScreenSaverMinutes, out var ss) ? ss : 10,
             KioskMode = KioskMode,
             AutoStart = AutoStart,

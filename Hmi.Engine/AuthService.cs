@@ -27,6 +27,11 @@ public sealed class AuthService : IAuthService
     public event Action<UserInfo?>? OnUserChanged;
     public event Action? OnSessionTimeout;
 
+    /// <summary>
+    /// 超时巡检周期。生产固定 1 分钟；单元测试注入更短的间隔以秒级验证超时逻辑。
+    /// </summary>
+    internal TimeSpan SessionTick { get; set; } = TimeSpan.FromMinutes(1);
+
     public void Initialize(IEnumerable<User> users, int sessionTimeoutMinutes, IDataRecordRepository? repository = null)
     {
         _users.Clear();
@@ -40,9 +45,9 @@ public sealed class AuthService : IAuthService
         _cts?.Dispose();
         _timer?.Dispose();
 
-        // 启动会话超时定时器
+        // 启动会话超时巡检（<=0 = 不自动登出，循环空转）
         _cts = new CancellationTokenSource();
-        _timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        _timer = new PeriodicTimer(SessionTick);
         _ = SessionLoopAsync(_cts.Token);
     }
 
@@ -120,6 +125,23 @@ public sealed class AuthService : IAuthService
     public bool HasSecurityLevel(int requiredLevel) =>
         _currentUserInfo != null && !_locked && _currentUserInfo.SecurityLevel >= requiredLevel;
 
+    public bool VerifyCredentials(string username, string password, Permission required)
+    {
+        if (!_users.TryGetValue(username, out var user))
+        {
+            LogAudit("Verify", "Credential verify failed: user not found", username);
+            return false;
+        }
+        if (!user.Enabled || (user.Permissions & required) != required)
+        {
+            LogAudit("Verify", $"Credential verify failed: disabled or missing {required}", username);
+            return false;
+        }
+        var ok = UserAuth.VerifyPassword(password, user.PasswordHash);
+        LogAudit("Verify", ok ? "Credential verify ok" : "Credential verify failed: wrong password", username);
+        return ok;
+    }
+
     public void Touch()
     {
         _idleMinutes = 0;
@@ -131,6 +153,8 @@ public sealed class AuthService : IAuthService
         {
             while (_timer != null && await _timer.WaitForNextTickAsync(ct))
             {
+                // 超时分钟数 <=0：不自动登出（对齐威纶通 LW-9082 "0=禁用"的语义）
+                if (_sessionTimeoutMinutes <= 0) continue;
                 if (_currentUserInfo == null || _locked) continue;
 
                 _idleMinutes++;
@@ -154,6 +178,44 @@ public sealed class AuthService : IAuthService
         _locked = false;
         _idleMinutes = 0;
     }
+
+    public bool ChangePassword(string username, string currentPassword, string newPassword, out string? error)
+    {
+        error = null;
+        if (!_users.TryGetValue(username, out var user))
+        {
+            error = "用户不存在";
+            return false;
+        }
+        if (!UserAuth.VerifyPassword(currentPassword, user.PasswordHash))
+        {
+            LogAudit("ChangePassword", "Change password failed: wrong current password", username);
+            error = "当前密码错误";
+            return false;
+        }
+        if (string.IsNullOrEmpty(newPassword))
+        {
+            error = "新密码不能为空";
+            return false;
+        }
+
+        user.PasswordHash = UserAuth.HashPassword(newPassword);
+        LogAudit("ChangePassword", "Password changed", username);
+        return true;
+    }
+
+    public IReadOnlyList<UserInfo> ListUsers()
+        => _users.Values
+            .OrderBy(u => u.Username, StringComparer.OrdinalIgnoreCase)
+            .Select(u => new UserInfo
+            {
+                Username = u.Username,
+                DisplayName = u.DisplayName,
+                SecurityLevel = u.SecurityLevel,
+                Permissions = u.Permissions,
+                Enabled = u.Enabled
+            })
+            .ToList();
 
     private void RecordFailedAttempt()
     {

@@ -15,11 +15,17 @@ public static class AutomationContext
 
     public static void Initialize(AutomationOptions options) => _options = options;
 
-    /// <summary>权限校验：不足时抛出带中文说明的异常（MCP 会把它转成 isError 文本返回给 agent）。</summary>
-    public static void Ensure(AutomationPermissions required)
+    /// <summary>
+    /// 权限校验（非抛出版本）：已授予返回 null，不足返回可直接展示的中文原因。
+    /// 工具层 Guard 用它把拒绝转成结构化 <c>{ ok:false, error }</c>——抛异常会被 MCP 宿主
+    /// 换成通用文案，Remedy 指引到不了 agent。
+    /// </summary>
+    public static string? Check(AutomationPermissions required)
     {
+        if (!IsInitialized) return "自动化上下文未初始化（宿主启动顺序有误）";
+
         var granted = Options.Permissions;
-        if ((granted & required) == required) return;
+        if ((granted & required) == required) return null;
 
         var name = required switch
         {
@@ -28,8 +34,14 @@ public static class AutomationContext
             AutomationPermissions.WriteRuntime => "写入运行时变量",
             _ => required.ToString(),
         };
-        throw new InvalidOperationException(
-            $"未授予「{name}」权限，操作被拒绝。{Remedy()}");
+        return $"未授予「{name}」权限，操作被拒绝。{Remedy()}";
+    }
+
+    /// <summary>权限校验：不足时抛出带中文说明的异常（MCP 会把它转成 isError 文本返回给 agent）。</summary>
+    public static void Ensure(AutomationPermissions required)
+    {
+        var denial = Check(required);
+        if (denial != null) throw new InvalidOperationException(denial);
     }
 
     /// <summary>

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Hmi.Core;
+using Hmi.Drivers;
 using Hmi.Engine;
 using Hmi.Scripting;
 
@@ -214,6 +215,7 @@ return Host.ReadTag(""Count"");
         };
 
         executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync(); // 预编译是后台任务：先等编译就绪，断言窗口不再与编译耗时竞速
         executor.Start();
 
         // 发布一个 tag 更新
@@ -248,6 +250,7 @@ return Host.ReadTag(""Count"");
         };
 
         executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync(); // 预编译是后台任务：先等编译就绪，断言窗口不再与编译耗时竞速
         executor.Start();
 
         // 发布另一个 tag 的更新
@@ -283,6 +286,7 @@ return Host.ReadTag(""Count"");
         };
 
         executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync(); // 预编译是后台任务：先等编译就绪，断言窗口不再与编译耗时竞速
         executor.Start();
 
         var update = new BatchUpdate("Count", DataType.Double, 10.0, 10.0, Quality.Good, DateTime.UtcNow);
@@ -391,6 +395,7 @@ return 0;
         };
 
         executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync(); // 预编译是后台任务：先等编译就绪，断言窗口不再与编译耗时竞速
         executor.Start();
 
         // 温度正常，不应设 Alarm
@@ -405,7 +410,417 @@ return 0;
         Assert.Equal(0.0, host.ReadTag("Status"));
     }
 
+    // ===== OnTagChange 值变化过滤 =====
+
+    [Fact]
+    public async Task Executor_TagChange_SameValueRepeated_TriggersOnlyOnChange()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        var channel = Channel.CreateUnbounded<BatchUpdate>();
+        var executor = new ScriptExecutor(channel.Reader, engine, host);
+
+        var scriptDef = new ScriptDef
+        {
+            Id = "chg1",
+            Name = "count changes",
+            TriggerType = ScriptTriggerType.OnTagChange,
+            TriggerCondition = "Trig",
+            ScriptBody = "Host.WriteTag(\"N\", (Host.ReadTag(\"N\") ?? 0) + 1); return 0;"
+        };
+
+        executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync(); // 预编译是后台任务：先等编译就绪，断言窗口不再与编译耗时竞速
+        executor.Start();
+
+        // 首条更新视为变化 → 执行一次
+        await channel.Writer.WriteAsync(new BatchUpdate("Trig", DataType.Int32, 5, 5.0, Quality.Good, DateTime.UtcNow));
+        await Task.Delay(300);
+
+        // 轮询每周期都会发布全部变量：同值重发不应再触发
+        await channel.Writer.WriteAsync(new BatchUpdate("Trig", DataType.Int32, 5, 5.0, Quality.Good, DateTime.UtcNow));
+        await channel.Writer.WriteAsync(new BatchUpdate("Trig", DataType.Int32, 5, 5.0, Quality.Good, DateTime.UtcNow));
+        await Task.Delay(300);
+
+        // 值变化 → 再执行一次
+        await channel.Writer.WriteAsync(new BatchUpdate("Trig", DataType.Int32, 7, 7.0, Quality.Good, DateTime.UtcNow));
+        await Task.Delay(300);
+
+        channel.Writer.Complete();
+        executor.Stop();
+
+        Assert.Equal(2.0, host.ReadTag("N"));
+    }
+
+    // ===== 级联深度熔断（真实链路：ScriptContext 写成功回灌 → 触发自身） =====
+
+    [Fact]
+    public async Task Executor_ScriptSelfWriteLoop_BoundedByCascadeDepth()
+    {
+        var engine = new CSharpScriptEngine();
+        var channel = Channel.CreateUnbounded<BatchUpdate>();
+
+        var tagDefs = new List<Tag>
+        {
+            new()
+            {
+                Name = "LoopTag",
+                DeviceId = ImmediateDriver.DeviceId,
+                Address = "D10",
+                DataType = DataType.Int32,
+                Scale = 1.0,
+                Offset = 0,
+                Scan = ScanClass.Normal
+            }
+        };
+        var cache = new TagCache(tagDefs.ToDictionary(t => t.FullName));
+        var dm = new DeviceManager();
+        dm.Register(new ImmediateDriver());
+
+        // ScriptContext 写成功后把更新回灌到通道——与 Runtime 一致的联动链
+        var ctx = new ScriptContext(
+            tagCache: cache,
+            deviceManager: dm,
+            tagDeviceMap: new Dictionary<string, string> { ["LoopTag"] = ImmediateDriver.DeviceId },
+            tagDefs: tagDefs,
+            publishAction: update => channel.Writer.TryWrite(update));
+
+        var executor = new ScriptExecutor(channel.Reader, engine, ctx);
+        var scriptDef = new ScriptDef
+        {
+            Id = "loop1",
+            Name = "self loop",
+            TriggerType = ScriptTriggerType.OnTagChange,
+            TriggerCondition = "LoopTag",
+            ScriptBody = "Host.WriteTag(\"LoopTag\", (Host.ReadTag(\"LoopTag\") ?? 0) + 1); return 0;"
+        };
+
+        executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync(); // 预编译是后台任务：先等编译就绪，断言窗口不再与编译耗时竞速
+        executor.Start();
+
+        // 自然更新（深度 0）触发首跑；脚本写入逐级 +1 深度回灌，达到上限后必须停住
+        await channel.Writer.WriteAsync(new BatchUpdate("LoopTag", DataType.Int32, 0, 0.0, Quality.Good, DateTime.UtcNow));
+        await Task.Delay(2000);
+
+        channel.Writer.Complete();
+        executor.Stop();
+
+        // 深度 1..MaxCascadeDepth 各执行一次，恰好 MaxCascadeDepth 次自增（结构性上界，与时间无关）
+        Assert.Equal((double)ScriptExecutor.MaxCascadeDepth, ctx.ReadTag("LoopTag"));
+        Assert.False(engine.IsQuarantined("loop1"));
+    }
+
+    // ===== 按脚本独立队列：慢脚本不阻塞其他脚本 =====
+
+    [Fact]
+    public async Task Executor_SlowScript_DoesNotBlockOtherScripts()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        var channel = Channel.CreateUnbounded<BatchUpdate>();
+        var executor = new ScriptExecutor(channel.Reader, engine, host);
+
+        var slowScript = new ScriptDef
+        {
+            Id = "slow",
+            Name = "slow handler",
+            TriggerType = ScriptTriggerType.OnTagChange,
+            TriggerCondition = "SlowTag",
+            ScriptBody = "await Task.Delay(1500); Host.WriteTag(\"ADone\", 1); return 0;"
+        };
+        var fastScript = new ScriptDef
+        {
+            Id = "fast",
+            Name = "fast handler",
+            TriggerType = ScriptTriggerType.OnTagChange,
+            TriggerCondition = "FastTag",
+            ScriptBody = "Host.WriteTag(\"BDone\", 1); return 0;"
+        };
+
+        executor.LoadScripts(new[] { slowScript, fastScript });
+        await executor.WhenScriptsCompiledAsync(); // 预编译是后台任务：先等编译就绪
+        executor.Start();
+
+        await channel.Writer.WriteAsync(new BatchUpdate("SlowTag", DataType.Int32, 1, 1.0, Quality.Good, DateTime.UtcNow));
+        await channel.Writer.WriteAsync(new BatchUpdate("FastTag", DataType.Int32, 1, 1.0, Quality.Good, DateTime.UtcNow));
+
+        // 旧的单循环串行实现下，慢脚本占住消费循环 1.5s，快脚本会被拖到其后；
+        // 独立队列下快脚本应在 1s 内完成
+        Assert.True(await WaitUntilAsync(() => host.ReadTag("BDone") != null, TimeSpan.FromSeconds(1)),
+            "快脚本被慢脚本阻塞——按脚本独立队列未生效");
+        // 快脚本完成时慢脚本必然仍在执行（其最短耗时 1.5s 从派发起算）
+        Assert.Null(host.ReadTag("ADone"));
+
+        // 慢脚本最终也要完成
+        Assert.True(await WaitUntilAsync(() => host.ReadTag("ADone") != null, TimeSpan.FromSeconds(5)),
+            "慢脚本未在期限内完成");
+
+        channel.Writer.Complete();
+        executor.Stop();
+    }
+
+    // ===== 预编译后台化 =====
+
+    [Fact]
+    public async Task LoadScripts_CompilesInBackground_WhenCompiledSignalsReadiness()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        var channel = Channel.CreateUnbounded<BatchUpdate>();
+        var executor = new ScriptExecutor(channel.Reader, engine, host);
+
+        var scriptDef = new ScriptDef
+        {
+            Id = "bg1",
+            Name = "bg compile",
+            TriggerType = ScriptTriggerType.OnTagChange,
+            TriggerCondition = "X",
+            ScriptBody = "Host.WriteTag(\"Compiled\", 1); return 0;"
+        };
+
+        executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync();
+
+        Assert.Equal(1, engine.CacheCount);
+
+        var result = await engine.ExecuteAsync("bg1", host);
+        Assert.True(result.Success);
+        Assert.Equal(1.0, host.ReadTag("Compiled"));
+
+        channel.Writer.Complete();
+    }
+
+    // ===== 死循环脚本：超时放弃 + 隔离 =====
+
+    [Fact]
+    public async Task Execute_StuckScript_TimesOutAndQuarantines()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        // CPU 死循环：不含 await，永不观察取消 token——协作取消无能为力的场景
+        engine.Compile("stuck1", "System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite); return 0;");
+
+        var result = await engine.ExecuteAsync("stuck1", host, timeoutMs: 200);
+
+        Assert.False(result.Success);
+        Assert.True(result.Abandoned);
+        Assert.True(engine.IsQuarantined("stuck1"));
+    }
+
+    [Fact]
+    public async Task Execute_QuarantinedScript_FailsFastAndRecompileClears()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        engine.Compile("stuck2", "System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite); return 0;");
+        await engine.ExecuteAsync("stuck2", host, timeoutMs: 200);
+        Assert.True(engine.IsQuarantined("stuck2"));
+
+        // 隔离中快速失败，不再进入执行
+        var again = await engine.ExecuteAsync("stuck2", host);
+        Assert.False(again.Success);
+        Assert.True(again.Abandoned);
+
+        // 重新编译成功即解除隔离（脚本大概率已被用户修改）
+        var compile = engine.Compile("stuck2", "return 1;");
+        Assert.True(compile.Success, string.Join("; ", compile.Errors));
+        Assert.False(engine.IsQuarantined("stuck2"));
+    }
+
+    [Fact]
+    public async Task Execute_AwaitBasedScript_PastDeadline_IsAbandonedAndQuarantined()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        // 实测：Roslyn 的取消 token 无法中断脚本内部挂起的 await——
+        // 含 await 的脚本超时同样不会自己结束，统一语义 = 超时未完成 → 放弃 + 隔离
+        engine.Compile("coop1", "await Task.Delay(Timeout.InfiniteTimeSpan); return 0;");
+
+        var result = await engine.ExecuteAsync("coop1", host, timeoutMs: 300);
+
+        Assert.False(result.Success);
+        Assert.True(result.Abandoned);
+        Assert.True(engine.IsQuarantined("coop1"));
+    }
+
+    [Fact]
+    public async Task Execute_ExternalCancellation_DoesNotQuarantine()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        engine.Compile("ext1", "await Task.Delay(Timeout.InfiniteTimeSpan); return 0;");
+
+        // 外部停机取消（ct 触发）不算死循环：放弃执行但不隔离
+        using var cts = new CancellationTokenSource(200);
+        var result = await engine.ExecuteAsync("ext1", host, cts.Token);
+
+        Assert.False(result.Success);
+        Assert.False(result.Abandoned);
+        Assert.False(engine.IsQuarantined("ext1"));
+    }
+
+    // ===== Tags 包装类安全转换 =====
+
+    [Fact]
+    public async Task Tags_TypeMismatch_DoesNotThrow()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        engine.SetTags(new List<Tag>
+        {
+            new() { Name = "Num16", DataType = DataType.Int16 },
+            new() { Name = "Text", DataType = DataType.String },
+        });
+
+        // 缓存 Raw 为 int 而定义 Int16（驱动类型不一致的典型场景）：旧实现拆箱强转直接抛异常
+        var r1 = await engine.CompileAndExecuteAsync("conv1", "Host.WriteTagValue(\"Num16\", 7); return Tags.Num16;", host);
+        Assert.True(r1.Success, r1.Error);
+        Assert.Equal((short)7, r1.ReturnValue);
+
+        // 溢出（70000 → short）：回退默认值而不是抛异常
+        var r2 = await engine.CompileAndExecuteAsync("conv2", "Host.WriteTagValue(\"Num16\", 70000); return Tags.Num16;", host);
+        Assert.True(r2.Success, r2.Error);
+        Assert.Equal((short)0, r2.ReturnValue);
+
+        // 类型不符（int → String）：转换成字符串而不是 InvalidCastException
+        var r3 = await engine.CompileAndExecuteAsync("conv3", "Host.WriteTagValue(\"Text\", 123); return Tags.Text;", host);
+        Assert.True(r3.Success, r3.Error);
+        Assert.Equal("123", r3.ReturnValue);
+    }
+
+    // ===== 执行指标与状态快照 =====
+
+    [Fact]
+    public async Task Metrics_RecordExecutionsAndFailures()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+
+        engine.Compile("m_ok", "return 1;");
+        await engine.ExecuteAsync("m_ok", host);
+        await engine.ExecuteAsync("m_ok", host);
+
+        engine.Compile("m_throw", "throw new System.Exception(\"boom\");");
+        await engine.ExecuteAsync("m_throw", host);
+
+        var snapshot = engine.Metrics.Snapshot();
+        var ok = snapshot["m_ok"];
+        Assert.Equal(2, System.Threading.Interlocked.Read(ref ok.Executions));
+        Assert.Equal(0, System.Threading.Interlocked.Read(ref ok.Failures));
+
+        var bad = snapshot["m_throw"];
+        Assert.Equal(1, System.Threading.Interlocked.Read(ref bad.Executions));
+        Assert.Equal(1, System.Threading.Interlocked.Read(ref bad.Failures));
+        Assert.Contains("boom", bad.LastError);
+    }
+
+    [Fact]
+    public async Task Executor_MetricsSnapshot_ReportsStatusAndCounts()
+    {
+        var engine = new CSharpScriptEngine();
+        var host = new TestScriptHost();
+        var channel = Channel.CreateUnbounded<BatchUpdate>();
+        var executor = new ScriptExecutor(channel.Reader, engine, host);
+
+        var scriptDef = new ScriptDef
+        {
+            Id = "ms1",
+            Name = "统计脚本",
+            TriggerType = ScriptTriggerType.OnTagChange,
+            TriggerCondition = "StatTag",
+            ScriptBody = "return 0;"
+        };
+
+        executor.LoadScripts(new[] { scriptDef });
+        await executor.WhenScriptsCompiledAsync();
+        executor.Start();
+
+        await channel.Writer.WriteAsync(new BatchUpdate("StatTag", DataType.Int32, 1, 1.0, Quality.Good, DateTime.UtcNow));
+        await channel.Writer.WriteAsync(new BatchUpdate("StatTag", DataType.Int32, 2, 2.0, Quality.Good, DateTime.UtcNow));
+        Assert.True(await WaitUntilAsync(
+            () => engine.Metrics.Snapshot().TryGetValue("ms1", out var s) && s.Executions >= 2,
+            TimeSpan.FromSeconds(2)),
+            "脚本未被触发两次");
+
+        var snapshot = executor.GetMetricsSnapshot();
+        var entry = Assert.Single(snapshot);
+        Assert.Equal("ms1", entry.Id);
+        Assert.Equal("统计脚本", entry.Name);
+        Assert.True(entry.Enabled);
+        Assert.False(entry.Quarantined);
+        Assert.True(entry.Executions >= 2);
+        Assert.Equal(0, entry.Failures);
+        Assert.Null(entry.LastError);
+
+        channel.Writer.Complete();
+        executor.Stop();
+    }
+
+    // ===== 静态编译检查（MCP script_check 的底层） =====
+
+    [Fact]
+    public void ScriptStaticCheck_ReportsCompileErrorsWithScriptInfo()
+    {
+        var scripts = new List<ScriptDef>
+        {
+            new() { Id = "chk1", Name = "正确脚本", TriggerType = ScriptTriggerType.OnTimer, TriggerCondition = "1000", ScriptBody = "return 1;" },
+            new() { Id = "chk2", Name = "坏脚本", TriggerType = ScriptTriggerType.OnTagChange, TriggerCondition = "X", ScriptBody = "double x = ;" },
+            new() { Id = "chk3", Name = "禁用脚本", TriggerType = ScriptTriggerType.OnTimer, TriggerCondition = "1000", ScriptBody = "double y = ;", Enabled = false },
+        };
+
+        var results = ScriptStaticCheck.Check(scripts);
+
+        Assert.Equal(3, results.Count);
+        Assert.True(results[0].Success);
+        Assert.True(results[0].Enabled);
+
+        Assert.False(results[1].Success);
+        Assert.NotEmpty(results[1].Errors);
+        Assert.Equal("坏脚本", results[1].Name);
+
+        // 禁用脚本不参与编译：标通过并带 Enabled 标记
+        Assert.True(results[2].Success);
+        Assert.False(results[2].Enabled);
+    }
+
     // ===== 辅助：测试用 Host 实现 =====
+
+    /// <summary>轮询等待条件成立（测试异步事件链用），超时返回 false</summary>
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            if (condition()) return true;
+            await Task.Delay(25);
+        }
+        return condition();
+    }
+
+    /// <summary>写入立即成功返回 true 的驱动（真实链路级联测试用，与操作员写入同契约：失败返回 false 不抛异常）</summary>
+    private sealed class ImmediateDriver : IDeviceDriver
+    {
+        public const string DeviceId = "ScriptLoopDev";
+
+        public string DriverId => DeviceId;
+        public bool IsConnected => true;
+        public string? LastError => null;
+        public DriverCapabilities Capabilities =>
+            new(SupportsBatchRead: true, MaxBatchSize: 32, SupportsBlockRead: false, SupportsSubscription: false);
+
+        public Task ConnectAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task DisconnectAsync() => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public Task<object?> ReadAsync(string address, DataType type, CancellationToken ct = default)
+            => Task.FromResult<object?>(null);
+        public Task<TagValue[]> ReadBatchAsync(TagRef[] refs, CancellationToken ct = default)
+            => Task.FromResult(Array.Empty<TagValue>());
+        public Task<bool> WriteAsync(string address, object value, DataType type, CancellationToken ct = default)
+            => Task.FromResult(true);
+        public Task<int> WriteBatchAsync(TagRef[] refs, object[] values, CancellationToken ct = default)
+            => Task.FromResult(0);
+    }
 
     private sealed class TestScriptHost : IScriptHost
     {

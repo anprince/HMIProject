@@ -407,3 +407,4 @@ secrets.json
 
 # AI 开发笔记（含本机绝对路径，不随仓库分发）
 /.codebuddy/memory/
+/.mcpauto_render

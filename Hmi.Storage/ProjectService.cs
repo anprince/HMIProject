@@ -18,6 +18,9 @@ public sealed class ProjectService : IProjectService
         // 实测保存带趋势控件的工程时抛「.NET number values such as ... cannot be written as valid JSON」。
         // 允许具名浮点字面量后写成 "NaN"，读回同样是 NaN，往返无损。
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        // 元组属性（NumStateLamp.Thresholds / StateImage.States 的 (a,b,c)）的字段是 public field，
+        // 不开 IncludeFields 保存后只剩空对象 {}，重新打开工程阈值/状态映射全部丢失
+        IncludeFields = true,
         Converters = { new WidgetJsonConverter(), new ColorArgbJsonConverter() }
     };
 
@@ -44,6 +47,11 @@ public sealed class ProjectService : IProjectService
                 throw new FileNotFoundException("project.json not found in project directory", jsonPath);
 
             var json = await File.ReadAllTextAsync(jsonPath, ct);
+
+            // 开启一次加载会话：本次反序列化因未知 $type 被跳过的控件记入
+            // WidgetJsonConverter.SkippedWidgetTypes，由静态检查（ProjectCheck）显式报告——
+            // 否则丢控件无人知晓，再一保存就永久丢失
+            WidgetJsonConverter.BeginLoadSession();
             var project = JsonSerializer.Deserialize<Project>(json, JsonOptions)
                           ?? throw new InvalidOperationException("Failed to deserialize project.json");
 

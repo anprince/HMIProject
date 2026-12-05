@@ -59,6 +59,13 @@ public partial class ScriptDialog : Window
 
     private void Ok_Click(object sender, RoutedEventArgs e)
     {
+        // 触发条件校验：不合法时留在弹窗内修正，避免无效配置写进工程
+        if (!Editor.ValidateSelectedScriptEdits())
+        {
+            MessageBox.Show(Editor.OutputMessage, "触发条件无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         _committed = true;
         DialogResult = true;
         Close();

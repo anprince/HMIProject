@@ -93,6 +93,10 @@ public sealed class BarItem
     public ColorArgb? Color { get; set; }
     [Description("设计期预览值（运行时由绑定变量覆盖）")]
     public double Value { get; set; }
+
+    /// <summary>深拷贝：Widget.DeepClone 复制 Bars 列表时逐元素调用（可变类必须换新实例）。</summary>
+    public BarItem Clone() => new()
+    { Label = Label, TagName = TagName, Color = Color, Value = Value };
 }
 
 public sealed class ClockWidget : Widget, IHasFont

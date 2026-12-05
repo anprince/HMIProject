@@ -1,0 +1,409 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ==================== 登录/账号类对话框共享样式 ====================
+         样式与配色整体参照 VietnamLabelingMachine/UserManagement.Module 的
+         Styles/DialogStyles.xaml + Themes/DarkTheme.xaml（Login* 画笔键同名同值），
+         使本项目登录窗与该参考实现的观感一致。
+         与参考实现的两点差异：
+         ① 画笔直接内联在本字典（本项目 Runtime 的主题字典没有 Login* 键），
+            后续要接主题切换时把键搬进 Themes/{Dark,Light}Theme.xaml 即可；
+         ② 图标字体沿用运行端已有的 FASolid（DynamicResource），不再自带字体文件。
+         图标字体键 FASolid 由 App 主题资源提供。 -->
+
+    <!-- ─── Login* 画笔（取自参考项目 DarkTheme） ─── -->
+    <LinearGradientBrush x:Key="LoginBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#FF1E1E1E" Offset="0"/>
+        <GradientStop Color="#FF242424" Offset="0.5"/>
+        <GradientStop Color="#FF2A2A2A" Offset="1"/>
+    </LinearGradientBrush>
+    <RadialGradientBrush x:Key="LoginGlowBrush" Center="0.18,0.12" RadiusX="0.75" RadiusY="0.75" GradientOrigin="0.18,0.12">
+        <GradientStop Color="#66007ACC" Offset="0"/>
+        <GradientStop Color="#33007ACC" Offset="0.45"/>
+        <GradientStop Color="#00007ACC" Offset="1"/>
+    </RadialGradientBrush>
+    <SolidColorBrush x:Key="LoginCardBorderBrush" Color="#FF444444"/>
+    <SolidColorBrush x:Key="LoginInputBackgroundBrush" Color="#FF2D2D2D"/>
+    <SolidColorBrush x:Key="LoginInputBorderBrush" Color="#FF444444"/>
+    <SolidColorBrush x:Key="LoginInputHoverBorderBrush" Color="#FF007ACC"/>
+    <SolidColorBrush x:Key="LoginInputFocusBorderBrush" Color="#FF2B9FE0"/>
+    <SolidColorBrush x:Key="LoginInputForegroundBrush" Color="White"/>
+    <SolidColorBrush x:Key="LoginCaretBrush" Color="White"/>
+    <SolidColorBrush x:Key="LoginTitleForegroundBrush" Color="White"/>
+    <SolidColorBrush x:Key="LoginLabelForegroundBrush" Color="#FFAAAAAA"/>
+    <SolidColorBrush x:Key="LoginIconBrush" Color="#FF007ACC"/>
+    <SolidColorBrush x:Key="LoginMessageBrush" Color="#FFC42B1C"/>
+    <LinearGradientBrush x:Key="LoginButtonPrimaryBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF0A86D6" Offset="0"/>
+        <GradientStop Color="#FF0064A8" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="LoginButtonPrimaryHoverBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF1E9BE8" Offset="0"/>
+        <GradientStop Color="#FF007ACC" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="LoginButtonPrimaryForegroundBrush" Color="White"/>
+    <SolidColorBrush x:Key="LoginButtonSecondaryBrush" Color="#FF333333"/>
+    <SolidColorBrush x:Key="LoginButtonSecondaryHoverBrush" Color="#FF3D3D3D"/>
+    <SolidColorBrush x:Key="LoginButtonSecondaryForegroundBrush" Color="#FFAAAAAA"/>
+    <SolidColorBrush x:Key="LoginDropDownBackgroundBrush" Color="#FF2D2D2D"/>
+    <SolidColorBrush x:Key="LoginDropDownBorderBrush" Color="#FF444444"/>
+    <SolidColorBrush x:Key="LoginDropDownHoverBrush" Color="#FF007ACC"/>
+    <SolidColorBrush x:Key="LoginDropDownSelectedBrush" Color="#FF004A80"/>
+    <SolidColorBrush x:Key="LoginDropDownItemForegroundBrush" Color="White"/>
+    <SolidColorBrush x:Key="LoginDropDownItemActiveForegroundBrush" Color="White"/>
+
+    <!-- ─── 样式（与参考项目 DialogStyles.xaml 同名同形） ─── -->
+
+    <!-- 输入框上方标签 -->
+    <Style x:Key="DialogLabelStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource LoginLabelForegroundBrush}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Margin" Value="2,0,0,6"/>
+    </Style>
+
+    <!-- 下拉项：白字 + 悬停/选中高亮（此前默认模板深底深字看不清，就是这里修的） -->
+    <Style x:Key="DialogComboBoxItemStyle" TargetType="ComboBoxItem">
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="12,0"/>
+        <Setter Property="Foreground" Value="{DynamicResource LoginDropDownItemForegroundBrush}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                    <Border x:Name="itemBorder"
+                            Background="Transparent"
+                            CornerRadius="4"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="itemBorder" Property="Background" Value="{DynamicResource LoginDropDownHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource LoginDropDownItemActiveForegroundBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="itemBorder" Property="Background" Value="{DynamicResource LoginDropDownSelectedBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource LoginDropDownItemActiveForegroundBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 主按钮：蓝渐变 + 8px 圆角 -->
+    <Style x:Key="DialogPrimaryButtonStyle" TargetType="Button">
+        <Setter Property="MinWidth" Value="88"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Foreground" Value="{DynamicResource LoginButtonPrimaryForegroundBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border"
+                            Background="{DynamicResource LoginButtonPrimaryBrush}"
+                            CornerRadius="8"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="border" Property="Background" Value="{DynamicResource LoginButtonPrimaryHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="border" Property="Opacity" Value="0.86"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 次按钮（取消） -->
+    <Style x:Key="DialogSecondaryButtonStyle" TargetType="Button">
+        <Setter Property="MinWidth" Value="88"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Foreground" Value="{DynamicResource LoginButtonSecondaryForegroundBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border"
+                            Background="{DynamicResource LoginButtonSecondaryBrush}"
+                            CornerRadius="8"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="border" Property="Background" Value="{DynamicResource LoginButtonSecondaryHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="border" Property="Opacity" Value="0.86"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 下拉框：完整重写模板——圆角输入底 + 右侧箭头 + 圆角深底弹层（白字可读） -->
+    <Style x:Key="DialogComboBoxStyle" TargetType="ComboBox">
+        <Setter Property="Background" Value="{DynamicResource LoginInputBackgroundBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource LoginInputForegroundBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource LoginInputBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="Padding" Value="12,0,34,0"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <Border x:Name="InputBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                SnapsToDevicePixels="True"/>
+
+                        <!-- 下拉触发热区（覆盖整框，箭头靠右） -->
+                        <ToggleButton x:Name="ToggleButton"
+                                      Background="Transparent"
+                                      BorderThickness="0"
+                                      ClickMode="Press"
+                                      Focusable="False"
+                                      IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border Background="Transparent" CornerRadius="8">
+                                        <Path Data="M0,0 L4,4 L8,0"
+                                              Fill="{DynamicResource LoginIconBrush}"
+                                              Stroke="{DynamicResource LoginIconBrush}"
+                                              StrokeThickness="1"
+                                              HorizontalAlignment="Right"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,13,0"
+                                              Width="9" Height="5"/>
+                                    </Border>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+
+                        <ContentPresenter x:Name="ContentSite"
+                                          Content="{TemplateBinding SelectionBoxItem}"
+                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Margin="12,0,34,0"
+                                          IsHitTestVisible="False"/>
+
+                        <Popup x:Name="Popup"
+                               Placement="Bottom"
+                               IsOpen="{TemplateBinding IsDropDownOpen}"
+                               AllowsTransparency="True"
+                               Focusable="False"
+                               PopupAnimation="Slide">
+                            <Grid SnapsToDevicePixels="True"
+                                  MinWidth="{TemplateBinding ActualWidth}"
+                                  MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                <Border Background="{DynamicResource LoginDropDownBackgroundBrush}"
+                                        BorderBrush="{DynamicResource LoginDropDownBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Margin="0,3,0,0">
+                                    <Border.Effect>
+                                        <DropShadowEffect Color="Black" Opacity="0.35" BlurRadius="14" ShadowDepth="0"/>
+                                    </Border.Effect>
+                                </Border>
+                                <ScrollViewer Margin="4,6" SnapsToDevicePixels="True">
+                                    <StackPanel IsItemsHost="True"
+                                                KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                </ScrollViewer>
+                            </Grid>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource LoginInputHoverBorderBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource LoginInputFocusBorderBrush}"/>
+                            <Setter TargetName="InputBorder" Property="Effect">
+                                <Setter.Value>
+                                    <DropShadowEffect Color="#FF7C6BE6" Opacity="0.45" BlurRadius="8" ShadowDepth="0"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 密码输入框（密文）：PART_ContentHost 是必需部件名 -->
+    <Style x:Key="DialogPasswordBoxStyle" TargetType="PasswordBox">
+        <Setter Property="Background" Value="{DynamicResource LoginInputBackgroundBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource LoginInputForegroundBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource LoginInputBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource LoginCaretBrush}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="Padding" Value="12,0,40,0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="PasswordBox">
+                    <Border x:Name="InputBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="8"
+                            SnapsToDevicePixels="True">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource LoginInputHoverBorderBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource LoginInputFocusBorderBrush}"/>
+                            <Setter TargetName="InputBorder" Property="Effect">
+                                <Setter.Value>
+                                    <DropShadowEffect Color="#FF7C6BE6" Opacity="0.45" BlurRadius="8" ShadowDepth="0"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 密码明文切换态文本框：与密文态视觉一致 -->
+    <Style x:Key="DialogTextBoxStyle" TargetType="TextBox">
+        <Setter Property="Background" Value="{DynamicResource LoginInputBackgroundBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource LoginInputForegroundBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource LoginInputBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource LoginCaretBrush}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="Padding" Value="12,0,40,0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="InputBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="8"
+                            SnapsToDevicePixels="True">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource LoginInputHoverBorderBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource LoginInputFocusBorderBrush}"/>
+                            <Setter TargetName="InputBorder" Property="Effect">
+                                <Setter.Value>
+                                    <DropShadowEffect Color="#FF7C6BE6" Opacity="0.45" BlurRadius="8" ShadowDepth="0"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 输入框内右侧图标按钮（密码显隐切换） -->
+    <Style x:Key="DialogIconButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="34"/>
+        <Setter Property="Height" Value="30"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="Transparent" CornerRadius="6">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 标题栏关闭按钮（悬停变危险色） -->
+    <Style x:Key="DialogCloseButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border" Background="Transparent" CornerRadius="6">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="border" Property="Background" Value="{DynamicResource ThemeDangerColor}"/>
+                            <Setter Property="Foreground" Value="White"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

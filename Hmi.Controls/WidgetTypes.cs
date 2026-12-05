@@ -34,7 +34,7 @@ public enum WidgetType
     DropdownSelect, Slider, ScreenKeyboard, BitStateSet,
     Gauge, LiquidLevel, PieChart,
     AlarmDisplay, AlarmBar, AlarmHistory, EventDisplay,
-    SoundPlayer, VideoPlayer, WebBrowser, UserLogin, RecipeCall,
+    SoundPlayer, VideoPlayer, UserLogin, RecipeCall,
     // 样式美化类 (M4)
     Progress, Step, Panel,
     // 数据显示扩展 (M4)
@@ -95,7 +95,6 @@ public static class WidgetTypeRegistration
         WidgetJsonConverter.Register(nameof(WidgetType.EventDisplay), typeof(EventDisplayWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.SoundPlayer), typeof(SoundPlayerWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.VideoPlayer), typeof(VideoPlayerWidget));
-        WidgetJsonConverter.Register(nameof(WidgetType.WebBrowser), typeof(WebBrowserWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.UserLogin), typeof(UserLoginWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.RecipeCall), typeof(RecipeCallWidget));
         // 样式美化类 (M4)

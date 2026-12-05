@@ -227,6 +227,8 @@ public partial class MainWindow : Window, IDisposable
             Application.Current.Dispatcher.BeginInvoke(new Action(() =>
             {
                 UpdateUserDisplay(user);
+                // 同步回填画面上的「当前用户」显示元件（UserLoginWidget.DisplayMode=CurrentUser）
+                RefreshUserDisplays();
             }));
         };
 
@@ -407,8 +409,11 @@ public partial class MainWindow : Window, IDisposable
         // ─── 初始化脚本引擎 ───
         progress?.Report("正在加载脚本…");
         await Task.Yield();
-        InitScriptEngine();
+        await InitScriptEngineAsync();
     }
+
+    /// <summary>脚本被隔离的操作员警示（去重挂接：工程可重载，避免重复订阅弹多次框）</summary>
+    private Action<string, string>? _scriptQuarantineHandler;
 
     /// <summary>SHModbusPro 持久化目录（按方案隔离）；Demo 模式 null 不持久化</summary>
     private string? GetModbusDataDir()
@@ -422,8 +427,8 @@ public partial class MainWindow : Window, IDisposable
     {
         if (users.Count > 0)
         {
-            var timeout = timeoutMinutes > 0 ? timeoutMinutes : 30;
-            _auth.Initialize(users, timeout, _auditRepo);
+            // 直接透传：<=0 = 不自动登出（此前 0 会被兜成 30，导致想禁用都禁不掉）
+            _auth.Initialize(users, timeoutMinutes, _auditRepo);
         }
         else
         {
@@ -441,8 +446,9 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    /// <summary>初始化脚本引擎：创建真实 ScriptContext → 更新 Host → 加载脚本 → 启动执行器</summary>
-    private void InitScriptEngine()
+    /// <summary>初始化脚本引擎：创建真实 ScriptContext → 更新 Host → 后台预编译脚本 → 编译完成后启动执行器。
+    /// Roslyn 编译是 CPU 密集操作，全部移出 UI 线程——脚本多时启动不再卡界面。</summary>
+    private async Task InitScriptEngineAsync()
     {
         if (_project == null) return;
 
@@ -462,10 +468,23 @@ public partial class MainWindow : Window, IDisposable
         _scriptExecutor.SetHost(host);
         _scriptScheduler.SetHost(host);
 
-        // 加载脚本（传递工程目录、引用路径和 Tags 定义）
+        // 脚本被隔离（超时未完成，疑似死循环）时向操作员警示：这是运行期大事，只进日志会被淹没
+        _scriptQuarantineHandler ??= (scriptId, reason) => Dispatcher.InvokeAsync(() =>
+        {
+            var name = _project?.Scripts.FirstOrDefault(s => s.Id == scriptId)?.Name ?? scriptId;
+            MessageBox.Show(
+                $"脚本「{name}」已被隔离：{reason}\n\n该脚本在重新编译或重新加载工程前不会被执行，请修正后重载工程。",
+                "HMI Runtime", MessageBoxButton.OK, MessageBoxImage.Error);
+        });
+        _scriptEngine.ScriptQuarantined -= _scriptQuarantineHandler;
+        _scriptEngine.ScriptQuarantined += _scriptQuarantineHandler;
+
+        // 加载脚本（传递工程目录、引用路径和 Tags 定义）；预编译在后台进行
         if (_project.Scripts.Count > 0)
         {
             _scriptExecutor.LoadScripts(_project.Scripts, _projectDirectory, _project.ScriptReferences, _project.AllTags.ToList());
+            await _scriptExecutor.WhenScriptsCompiledAsync(); // await 挂起即让出 UI 线程，界面保持响应
+
             _scriptExecutor.Start();
             _scriptScheduler.LoadAndStart(_project.Scripts);
 

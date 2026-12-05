@@ -25,6 +25,8 @@ public static class ScriptReferenceResolver
         "System.Math",
         "System.Linq",
         "System.Collections.Generic",
+        "System.Threading",
+        "System.Threading.Tasks",
         "System.Windows",
         "Hmi.Core",
         "Hmi.Scripting",

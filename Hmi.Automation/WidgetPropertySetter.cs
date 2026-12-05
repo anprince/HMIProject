@@ -7,7 +7,8 @@ namespace Hmi.Automation;
 
 /// <summary>
 /// 按属性名给控件赋值（供 agent 的 update_widget / add_widget 使用）。
-/// 支持 JsonElement（MCP 参数反序列化后的形态）、颜色 hex、枚举名、数值互转。
+/// 支持 JsonElement（MCP 参数反序列化后的形态）、颜色 hex、枚举名、数值互转、
+/// JSON 对象 → 结构/类（PointD、PieSlice）与 JSON 对象/数组 → 元组（Thresholds、States）。
 /// </summary>
 public static class WidgetPropertySetter
 {
@@ -27,7 +28,9 @@ public static class WidgetPropertySetter
 
         try
         {
-            prop.SetValue(widget, Convert(rawValue, prop.PropertyType));
+            // 元组声明名挂在属性上（如 List<(double Min,...)> 的 Min/Max/...），不挂在 ValueTuple 类型上
+            var tupleNames = GetTupleElementNames(prop);
+            prop.SetValue(widget, Convert(rawValue, prop.PropertyType, tupleNames));
             return true;
         }
         catch (Exception ex)
@@ -37,7 +40,7 @@ public static class WidgetPropertySetter
         }
     }
 
-    private static object? Convert(object? value, Type target)
+    private static object? Convert(object? value, Type target, IReadOnlyList<string>? tupleNames = null)
     {
         // 先剥掉 Nullable<T>：否则下面所有 `target == typeof(X)` 的判断对可空属性全部落空，
         // 最终落到 Convert.ChangeType 抛「String 不能转换为 Nullable<ColorArgb>」。
@@ -60,7 +63,7 @@ public static class WidgetPropertySetter
             // 空串按"清空"处理：agent 用 "" 撤销一个颜色设置比传 null 更自然
             if (value is string nullableText && string.IsNullOrWhiteSpace(nullableText)) return null;
 
-            return Convert(value, underlying);
+            return Convert(value, underlying, tupleNames);
         }
 
         if (value == null)
@@ -72,7 +75,7 @@ public static class WidgetPropertySetter
             // 缺了这段的表现是"写入报成功但列表仍为空"——数组既不是 string 也不是数值，
             // 一路落到末尾的 return null，SetValue 把属性设成 null 而调用方看到 ok=true（参数被静默丢弃）。
             if (el.ValueKind == JsonValueKind.Array
-                && TryConvertCollection(el.EnumerateArray().Cast<object>(), target, out var collection))
+                && TryConvertCollection(el.EnumerateArray().Cast<object>(), target, out var collection, tupleNames))
                 return collection;
 
             if (target == typeof(string))
@@ -98,13 +101,24 @@ public static class WidgetPropertySetter
                 return DateTimeText.Parse(el.ValueKind == JsonValueKind.String ? el.GetString() : el.ToString());
             if (target.IsEnum) return Enum.Parse(target, el.ToString(), ignoreCase: true);
 
-            // JSON 对象 → 普通类（如饼图扇区 PieSlice）：逐个属性递归转换。
-            // 缺了这段的表现是"列表里塞进一堆 null"——对象既不是字符串也不是数值，一路落到末尾的
-            // return null，而 List<T>.Add(null) 完全合法，直到渲染时才空引用崩溃。
-            if (el.ValueKind == JsonValueKind.Object && TryConvertObject(el, target, out var obj))
-                return obj;
+            // JSON 数组 → 元组（如 NumStateLamp.Thresholds 的 (double,double,ColorArgb)）：按位置递归转换。
+            if (el.ValueKind == JsonValueKind.Array && IsValueTuple(target))
+                return ConvertValueTuple(el, target);
+
+            // JSON 对象 → 结构/类（PointD、PieSlice、PointD 列表元素等）：优先逐属性赋值，
+            // 没有无参构造（record struct、带主构造的类型）时改按构造参数绑定。
+            if (el.ValueKind == JsonValueKind.Object)
+            {
+                if (IsValueTuple(target))
+                    return ConvertValueTupleFromObject(el, target, tupleNames);
+                if (TryConvertObject(el, target, out var obj))
+                    return obj;
+                throw new InvalidOperationException($"无法把 JSON 对象转换为 {target.Name}（属性名与构造参数都不匹配）");
+            }
 
             if (el.ValueKind == JsonValueKind.String) return el.GetString();
+            if (el.ValueKind is JsonValueKind.Array)
+                throw new InvalidOperationException($"无法把 JSON 数组转换为 {target.Name}");
             return null;
         }
 
@@ -118,7 +132,7 @@ public static class WidgetPropertySetter
 
         // 宿主内部直接传数组/List 时也支持（MCP 路径传的是 JsonElement，见 Convert 开头那段）
         if (value is System.Collections.IEnumerable enumerable and not string
-            && TryConvertCollection(enumerable, target, out var fromClr))
+            && TryConvertCollection(enumerable, target, out var fromClr, tupleNames))
             return fromClr;
 
         return System.Convert.ChangeType(value, target, CultureInfo.InvariantCulture);
@@ -137,7 +151,7 @@ public static class WidgetPropertySetter
         if (target == typeof(string) || target.IsAbstract || target.IsInterface) return false;
 
         var ctor = target.GetConstructor(Type.EmptyTypes);
-        if (ctor == null) return false;
+        if (ctor == null) return TryCreateViaConstructor(obj, target, out result);
 
         var instance = ctor.Invoke(null);
         foreach (var prop in obj.EnumerateObject())
@@ -153,9 +167,134 @@ public static class WidgetPropertySetter
     }
 
     /// <summary>
+    /// 无参构造缺失时的兜底：按「构造参数名 = JSON 键」绑定调用构造函数。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Hmi.Core.PointD"/> 这类 record struct（带主构造）反射里拿不到无参构造，
+    /// 之前直接返回 false → 单值属性被 <c>SetValue(null)</c> 静默归零（Line 起终点塌成 (0,0) 还报成功），
+    /// 集合属性则抛 List.Add(null)。这里把主构造的参数名（X/Y）与 JSON 键对上，值经 <see cref="Convert"/> 递归。
+    /// </remarks>
+    private static bool TryCreateViaConstructor(JsonElement obj, Type target, out object? result)
+    {
+        result = null;
+        foreach (var ctor in target.GetConstructors().OrderByDescending(c => c.GetParameters().Length))
+        {
+            var parameters = ctor.GetParameters();
+            if (parameters.Length == 0) continue;
+
+            var jsonProps = obj.EnumerateObject().ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+            var args = new object?[parameters.Length];
+            var matched = true;
+            for (var i = 0; i < parameters.Length; i++)
+            {
+                if (!jsonProps.TryGetValue(parameters[i].Name!, out var prop))
+                {
+                    matched = false;
+                    break;
+                }
+                args[i] = Convert(prop.Value, parameters[i].ParameterType);
+            }
+
+            if (!matched) continue;
+            result = ctor.Invoke(args);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 是否元组类型（如 (double Min, double Max, ColorArgb Color)）。系统的 <c>System.Tuple</c> 不在范围内。
+    /// </summary>
+    private static bool IsValueTuple(Type t)
+        => t.IsValueType && t.IsGenericType && t.Name.StartsWith("ValueTuple`", StringComparison.Ordinal);
+
+    /// <summary>
+    /// 属性上的元组声明名（如 (double Min, double Max, ColorArgb Color) 的 Min/Max/Color）。
+    /// </summary>
+    /// <remarks>
+    /// 元组参数名是编译期语法糖，运行期以 <see cref="System.Runtime.CompilerServices.TupleElementNamesAttribute"/>
+    /// 形式挂在**使用它的属性**上（如 <c>List&lt;(double Min,...)&gt; Thresholds</c>），不在 ValueTuple 类型上——
+    /// 所以只能从 PropertyInfo 取，取不到（裸 ValueTuple）返回 null，由调用方退回按顺序映射。
+    /// </remarks>
+    private static IReadOnlyList<string>? GetTupleElementNames(PropertyInfo prop)
+    {
+        var names = prop.GetCustomAttribute<System.Runtime.CompilerServices.TupleElementNamesAttribute>()?.TransformNames;
+        return names is { Count: > 0 } ? names.OfType<string>().ToArray() : null;
+    }
+
+    /// <summary>在声明名表里找键的位置（忽略大小写）；找不到返回 -1。</summary>
+    private static int IndexOfName(IReadOnlyList<string> names, string key)
+    {
+        for (var i = 0; i < names.Count; i++)
+            if (string.Equals(names[i], key, StringComparison.OrdinalIgnoreCase))
+                return i;
+        return -1;
+    }
+
+    /// <summary>JSON 数组 → ValueTuple：按位置递归转换（[min, max, "#FF9E9E9E"]）。</summary>
+    private static object ConvertValueTuple(JsonElement array, Type target)
+    {
+        var fields = target.GetFields(BindingFlags.Public | BindingFlags.Instance);
+        var items = array.EnumerateArray().ToList();
+        if (items.Count != fields.Length)
+            throw new InvalidOperationException(
+                $"{target.Name} 需要 {fields.Length} 个元素，收到 {items.Count} 个");
+        var args = new object?[fields.Length];
+        for (var i = 0; i < fields.Length; i++)
+            args[i] = Convert(items[i], fields[i].FieldType);
+        return Activator.CreateInstance(target, args)!;
+    }
+
+    /// <summary>
+    /// JSON 对象 → ValueTuple：有声明名时按键名定位（{"min":0,"max":100,"color":"#FF000000"}，
+    /// 也接受 item1..N）；没有声明名（裸 ValueTuple）退回「键出现顺序 = 元组位置」。
+    /// </summary>
+    /// <remarks>
+    /// 声明名匹配是主路径：agent 送的 JSON 键序不保证是声明序（很多序列化器按字母序输出），
+    /// 按顺序映射会把 color 塞进 double 字段。
+    /// </remarks>
+    private static object ConvertValueTupleFromObject(JsonElement obj, Type target, IReadOnlyList<string>? names)
+    {
+        var fields = target.GetFields(BindingFlags.Public | BindingFlags.Instance);
+        var useNames = names is { Count: > 0 } && names.Count == fields.Length;
+        var args = new object?[fields.Length];
+        var filled = new bool[fields.Length];
+        var count = 0;
+
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (count >= fields.Length)
+                throw new InvalidOperationException($"{target.Name} 只有 {fields.Length} 个字段，JSON 对象键更多");
+
+            var index = count;
+            if (useNames)
+            {
+                index = IndexOfName(names!, prop.Name);
+                if (index < 0 && prop.Name.StartsWith("item", StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(prop.Name[4..], out var n) && n >= 1 && n <= fields.Length)
+                    index = n - 1;
+                if (index < 0)
+                    throw new InvalidOperationException(
+                        $"字段 '{prop.Name}' 不属于 {target.Name}（声明名: {string.Join("/", names!)}）");
+            }
+            if (filled[index])
+                throw new InvalidOperationException($"{target.Name} 第 {index + 1} 个字段被赋值了两次");
+
+            args[index] = Convert(prop.Value, fields[index].FieldType);
+            filled[index] = true;
+            count++;
+        }
+
+        if (count < fields.Length)
+            throw new InvalidOperationException($"{target.Name} 需要 {fields.Length} 个字段，只收到 {count} 个");
+        return Activator.CreateInstance(target, args)!;
+    }
+
+    /// <summary>
     /// 集合 → <c>List&lt;T&gt;</c> 或 <c>T[]</c>（元素递归走本类转换，因此颜色/枚举/数值元素同样支持）。
     /// </summary>
-    private static bool TryConvertCollection(System.Collections.IEnumerable items, Type target, out object? result)
+    private static bool TryConvertCollection(System.Collections.IEnumerable items, Type target, out object? result,
+        IReadOnlyList<string>? tupleNames = null)
     {
         result = null;
 
@@ -171,8 +310,10 @@ public static class WidgetPropertySetter
         var list = (System.Collections.IList)Activator.CreateInstance(
             typeof(List<>).MakeGenericType(elementType))!;
 
+        // tupleNames 是属性上的声明名：List<(a,b)> 时即元素元组的名字；元素不是元组时忽略
+        var elementNames = IsValueTuple(elementType) ? tupleNames : null;
         foreach (var item in items)
-            list.Add(Convert(item, elementType));
+            list.Add(Convert(item, elementType, elementNames));
 
         if (!isArray)
         {

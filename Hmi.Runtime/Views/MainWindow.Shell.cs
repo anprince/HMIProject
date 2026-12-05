@@ -112,12 +112,25 @@ public partial class MainWindow
 
     private void Exit_Click(object sender, RoutedEventArgs e)
     {
-        // TODO: 正式发布时恢复权限检查
+        // 退出权限检查（此前是 TODO 挂着，PasswordExit 死设置）：工程开启「退出时验证管理员密码」时，
+        // 当前账号须持有系统配置权限；不足时弹一次性管理员凭证验证，取消则不退出。
+        if (_project?.Runtime.PasswordExit == true && !_auth.HasPermission(Permission.SystemConfig))
+        {
+            var verify = new Dialogs.CredentialDialog(_auth, Permission.SystemConfig,
+                "退出运行系统需要管理员验证\n请选择拥有系统配置权限的账号")
+                { Owner = this };
+            if (verify.ShowDialog() != true)
+            {
+                Audit("ExitDenied", "Exit cancelled: admin verification failed");
+                return;
+            }
+        }
+
         var result = MessageBox.Show("确认退出运行系统?", "HMI Runtime",
             MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (result == MessageBoxResult.Yes)
         {
-            Audit("Exit", "Runtime shutdown");
+            Audit("Exit", $"Runtime shutdown, user={_auth.CurrentUser?.Username ?? "(未登录)"}");
 
             // 触发 OnProjectUnload 全局脚本
             _ = _scriptExecutor.ExecuteGlobalTriggerAsync(ScriptTriggerType.OnProjectUnload);
@@ -228,17 +241,103 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// 用户管理是否启用：工程里配置了至少一个用户。
+    /// 对标威纶通「权限是选配的」（对象没设类别谁都能操作）：空用户表 = 未启用用户管理，
+    /// 写值/确认报警沿用旧行为不设闸（运行端自动带内置 admin 兜底）；配了用户才启用完整权限体系。
+    /// </summary>
+    private bool UserManagementEnabled => (_project?.Users.Count ?? 0) > 0;
+
     private void Login_Click(object sender, RoutedEventArgs e)
+    {
+        // 已登录 → 弹出账号菜单（修改密码 / 登出）；未登录 → 直接弹登录框。
+        // 画面上的「用户登录」元件（UserLoginWidget）点击走 ToggleLogin：已登录直接登出，对标威纶通。
+        if (_auth.IsLoggedIn)
+        {
+            var menu = new System.Windows.Controls.ContextMenu();
+
+            var changePwd = new System.Windows.Controls.MenuItem { Header = "修改密码…" };
+            changePwd.Click += (_, _) => ShowChangePasswordDialog();
+            menu.Items.Add(changePwd);
+
+            var logout = new System.Windows.Controls.MenuItem { Header = "登出" };
+            logout.Click += (_, _) => _auth.Logout();
+            menu.Items.Add(logout);
+
+            menu.PlacementTarget = LoginBtn;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+            return;
+        }
+
+        ToggleLogin();
+    }
+
+    /// <summary>登录/登出切换：未登录弹登录框；已登录直接登出（供状态栏与画面登录元件共用）。</summary>
+    private void ToggleLogin()
     {
         if (_auth.IsLoggedIn)
         {
-            // 已登录 → 登出
             _auth.Logout();
             return;
         }
 
-        var loginDlg = new Dialogs.LoginDialog(_auth) { Owner = this };
+        var loginDlg = new Dialogs.CredentialDialog(_auth) { Owner = this };
         loginDlg.ShowDialog();
+        RefreshUserDisplays();
+    }
+
+    /// <summary>修改密码对话框：验证旧密码后在内存会话中生效（不回写工程文件，Studio 端才是持久修改）。</summary>
+    private void ShowChangePasswordDialog()
+    {
+        var user = _auth.CurrentUser;
+        if (user == null)
+        {
+            MessageBox.Show("尚未登录，无法修改密码。", "HMI Runtime", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new Dialogs.ChangePasswordDialog(_auth, user.Username) { Owner = this };
+        dlg.ShowDialog();
+    }
+
+    /// <summary>
+    /// 回填画面上的用户元件（UserLoginWidget）——「当前用户」显示文本 与 登录/登出按钮标签。
+    /// 登录/登出/超时后与画面重建后各调一次。
+    /// </summary>
+    private void RefreshUserDisplays()
+    {
+        var loggedIn = _auth.IsLoggedIn;
+
+        var text = _auth.CurrentUser is { } cu
+            ? $"{(string.IsNullOrEmpty(cu.DisplayName) ? cu.Username : cu.DisplayName)}（级别 {cu.SecurityLevel}）"
+            : _localizer.GetString("not_logged_in", "未登录");
+
+        var loginLabel = loggedIn
+            ? _localizer.GetString("logout", "登出")
+            : _localizer.GetString("login", "登录");
+
+        foreach (var fe in CollectDescendants(ScreenHost))
+        {
+            if (fe is System.Windows.Controls.TextBlock tb && tb.Tag as string == "UserDisplayText")
+                tb.Text = text;
+            else if (fe is System.Windows.Controls.Button btn && btn.Tag is UserLoginWidget ulw
+                     && ulw.DisplayMode == UserLoginDisplayMode.Login)
+                btn.Content = loginLabel;
+        }
+    }
+
+    /// <summary>深度遍历可视树（不含重复进入同一对象的场景，ScreenHost 子树规模有限）。</summary>
+    private static IEnumerable<System.Windows.DependencyObject> CollectDescendants(System.Windows.DependencyObject root)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var desc in CollectDescendants(child))
+                yield return desc;
+        }
     }
 
     private void SimBtn_Click(object sender, RoutedEventArgs e)

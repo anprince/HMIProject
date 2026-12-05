@@ -117,7 +117,7 @@ JSON 反序列化用 `PropertyNameCaseInsensitive = true`，兼容 LLM 输出的
 
 > 代码注释里写的「28 种」以及分节注释 `指示类 (7)` / `数据显示 (2)` **均不准确**，以 HashSet 实际条目数 **27** 为准。
 
-**尚未解锁（代码内 TODO，共 12 种）**：ScreenKeyboard、PieChart、RealtimeTrend、HistoricalTrend、AlarmDisplay、AlarmBar、EventDisplay、SoundPlayer、VideoPlayer、WebBrowser、UserLogin、RecipeCall。
+**尚未解锁（代码内 TODO，共 2 种）**：VideoPlayer、RecipeCall。（SoundPlayer 已落地并解锁；WebBrowser 已整体移除；UserLogin 等其余均已落地）
 
 公共 API：`BuildWidgetSchemaSection()`、`StableWidgetCount`、`IsStableType(string)`。
 
@@ -195,7 +195,7 @@ AgentResponse
 | **流式输出未实现** | `StreamChunk` 模型已定义但**无任何引用**；`LlmAgentService` 用非流式 `PostAsJsonAsync`，UI 无打字机效果 |
 | **会话持久化未接线** | `ChatSession` / `ChatMessageRecord` / `ChatHistoryEntry` 仅有定义，无消费方；面板消息不随工程保存 |
 | `suggested_tags` 未使用 | LLM 建议的新变量不会自动创建（UI 未消费） |
-| 控件覆盖有限 | 白名单 27 / 51；趋势、报警显示、多媒体、用户登录、配方调用等不可生成 |
+| 控件覆盖有限 | 白名单 48 / 50；视频播放、配方调用不可生成（见 TODO F04） |
 | 无自动化测试 | `Hmi.Tests` 无 Agent 用例，Prompt 变更无回归保护 |
 | 依赖外网 | 默认端点需 API Key；未配置时面板提示不可用，不阻断其他功能 |
 

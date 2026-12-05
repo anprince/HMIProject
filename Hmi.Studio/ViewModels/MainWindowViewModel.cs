@@ -444,7 +444,7 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = $"已打开: {System.IO.Path.GetFileName(filePath)}";
         ProjectTree.LoadProject(Project);
         BindingPanel.LoadTags(Project.TagGroups);
-        ScriptEditor.LoadFromProject(Project);
+        ScriptEditor.LoadFromProject(Project, ResolveProjectDirectory(filePath));
         AgentPanel.RefreshModelList();
         RefreshCanvas();
 
@@ -453,16 +453,25 @@ public partial class MainWindowViewModel : ObservableObject
         Log($"工程已打开: {filePath}");
     }
 
+    /// <summary>由工程路径解析工程目录（兼容 .hproj 文件与工程文件夹两种形态），无路径时返回 null</summary>
+    private static string? ResolveProjectDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var full = System.IO.Path.GetFullPath(path);
+        return System.IO.Directory.Exists(full) ? full : System.IO.Path.GetDirectoryName(full);
+    }
+
     // ─── 控件操作 ───
 
     /// <summary>功能开发中、暂不可添加到画布的控件类型（优化完成后从数组移除对应项即可恢复）</summary>
     private static readonly Type[] DevWipTypes =
     {
         // 图表类：实时趋势（TrendChart）、历史趋势（HistoryChart）、饼图（PieChart）均已落地，不再拦截
-        // 多媒体（占位渲染）
-        typeof(SoundPlayerWidget), typeof(VideoPlayerWidget), typeof(WebBrowserWidget),
-        // 系统（占位渲染）
-        typeof(UserLoginWidget), typeof(RecipeCallWidget),
+        // 多媒体：音频播放（SoundPlayer）已落地，不再拦截；视频播放（VideoPlayer）待 F04 多路视频统一排期。
+        // 浏览器（WebBrowser）已按决策整体移除：kiosk 场景安全暴露面大，看报表/仪表走内建化方向（F04/F06）。
+        typeof(VideoPlayerWidget),
+        // 系统（占位渲染）。用户登录（UserLogin）已落地：登录/登出按钮 + 当前用户显示，不再拦截
+        typeof(RecipeCallWidget),
     };
 
     /// <summary>从工具箱添加控件到画布（交互路径：被拒时弹窗提示）</summary>
@@ -1024,7 +1033,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (result != null)
         {
             Project.Scripts = result;
-            ScriptEditor.LoadFromProject(Project); // 同步底部面板
+            ScriptEditor.LoadFromProject(Project, ResolveProjectDirectory(CurrentProjectPath)); // 同步底部面板
             ProjectTree.LoadProject(Project);      // 刷新树节点计数
             MarkDirty();
             Log($"脚本编辑已保存 ({Project.Scripts.Count} 个脚本)");
@@ -1068,6 +1077,21 @@ public partial class MainWindowViewModel : ObservableObject
             UpdateTitle();
             MarkDirty();
             Log("系统设置已更新");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenUserManager()
+    {
+        if (Project == null) return;
+        var result = _studioDialogService.ShowUserDialog(Project.Users, Project.Runtime.SessionTimeoutMinutes);
+        if (result != null)
+        {
+            Project.Users.Clear();
+            Project.Users.AddRange(result.Users);
+            Project.Runtime.SessionTimeoutMinutes = result.SessionTimeoutMinutes;
+            MarkDirty();
+            Log($"用户管理已更新 ({result.Users.Count} 个账号，闲置自动登出 {(result.SessionTimeoutMinutes > 0 ? $"{result.SessionTimeoutMinutes} 分钟" : "已禁用")})");
         }
     }
 

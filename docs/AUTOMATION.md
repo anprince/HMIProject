@@ -116,14 +116,19 @@ MCP 客户端配置（stdio）：
 
 ### 工具
 
-Studio（22 个）：
+Studio（27 个）：
 - 读：`studio_status` / `list_widget_types` / `get_project_info` / `list_screens` / `get_screen` / `list_tags` / `list_devices` / `list_alarms` / `check_project` / `analyze_layout` / `render_screen`
 - 写：`add_widget` / `update_widget` / `delete_widget` / `move_widget` / `select_widget` / `undo` / `redo` / `save_project`
-- 画面：`open_screen`（切换当前编辑画面，之后的写操作都作用于它）/ `add_screen`（新建画面）/ `update_screen`（改画面属性：名称 / 分辨率 / 底层引用 / 上层引用 / 遮罩，可撤销）
+- 画面：`open_screen`（切换当前编辑画面，之后的写操作都作用于它）/ `add_screen`（新建画面）/ `update_screen`（改画面属性：名称 / 分辨率 / 底层引用 / 上层引用 / 遮罩 / 最低安全级别，可撤销）
+- 用户：`list_users` / `add_user` / `update_user` / `delete_user`（与 Studio「用户管理」对话框同一套校验：用户名唯一 + 至少一个启用管理员）
 
-Runtime（13 个）：
-- 读：`runtime_status` / `dump_tag_quality` / `read_tag` / `dump_trend` / `dump_history` / `list_screens` / `navigate` / `list_active_alarms` / `screenshot`
+Runtime（21 个）：
+- 读：`runtime_status` / `dump_tag_quality` / `read_tag` / `dump_trend` / `dump_history` / `list_screens` / `navigate` / `list_active_alarms` / `screenshot` / `script_status`
 - 写：`write_tag` / `set_sim_value` / `set_sim_behavior` / `ack_alarm`
+- 用户与会话：`list_users` / `current_user` / `check_permission`（读）；`login` / `logout` / `change_password`（需 WriteRuntime——登录改的是操作员会话，不碰变量，但通道上仍按写权限闸门管理；**只读部署下无法远程登录**，被画面安全级别拦住的 navigate 会提示这一点）
+- 探针：`automation_probe`
+
+> 两端各含 1 个 `automation_probe` 探针（Studio 27、Runtime 21 的计数都含它）。
 
 趋势曲线为空的排查顺序：`dump_trend(tag)` 看 `tracked`（false → 该变量没有被任何趋势控件的「变量列表」引用，缓冲不会采）
 → 看 `sampleCount`（0 → 变量没在被轮询，检查变量名拼写与设备连接）→ 看 `last`（有样本但界面无曲线 → 检查控件的时间窗口与 Y 轴上下限）。
@@ -145,10 +150,22 @@ Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 - **一次调用 = 一步撤销**：`add_widget`（新增 + N 个属性）与 `update_widget`（N 个属性）会在撤销栈里合并成一步，用户按一次 Ctrl+Z 就能回退 agent 的一次操作。
 - **文本类控件自动撑开**：调用方未显式给 `Width`/`Height` 时，实现 `IHasMeasurableText` 的控件（如 `TextLabel`）会按文本量算尺寸并撑开——**只增不减**，不覆盖有意设置的尺寸；`add_widget` 返回值里带 `autoFitWidth`/`autoFitHeight`。
 - **撤销后清理选中**：撤销/重做把控件从画面上移除时，会剔除已失效的选中项，避免属性面板显示幽灵控件、后续按该 Id 的操作命中无效对象。
-- **可预期的失败不抛异常**：画面键写错、控件类型写错这类输入问题返回 `{ "ok": false, "error": "..." }`（错误文本里带可用画面清单／可用类型名），而不是抛异常——MCP 宿主会把异常文本替换成 `An error occurred invoking ...` 这类通用文案，agent 就看不到它必须据以自我纠正的信息了（实测得出）。
+- **可预期的失败不抛异常**：画面键写错、控件类型写错、工程路径不存在、权限不足这类输入问题返回 `{ "ok": false, "error": "..." }`（错误文本里带可用画面清单／可用类型名／权限开启指引），而不是抛异常——MCP 宿主会把异常文本替换成 `An error occurred invoking ...` 这类通用文案，agent 就看不到它必须据以自我纠正的信息了（实测得出）。**读工具同样适用**（`get_screen` / `analyze_layout` / `render_screen` 传错画面键同契约，由 `ProjectProjection.TryResolveScreen` 支撑）。
 - **`update_screen` 先全量校验再落值**：一个字段非法（如宽度 ≤ 0、重名、悬空引用）时**整次调用一个字段都不改**，避免留下半改状态；分层引用可传 `"none"` 清除该层；引用成环、缩小画面导致控件越界属于**警告**（`ok: true` + `warnings`），与 `check_project` 的 Error/Warning 分级一致。
+- **`update_user` 校验失败整体回滚**：快照旧值→落值→校验，失败即还原——不会出现「拒绝了的改动留在内存里、随后跟着别的保存落盘」。
 
 配套 skill：`.codebuddy/skills/hmi-studio-automation/`。
+
+**脚本功能真机冒烟**：`pwsh -NoProfile -File Hmi.Mcp/scripts/smoke-runtime-scripts.ps1` —— 验证 Runtime 内置冒烟脚本（MCPAuto 工程：SmokeTest 组绑 ModbusPro 本机内存 + smoke-timer/smoke-cascade 两脚本）的定时触发、级联联动、script_status 指标增长与写入落库。
+
+**真机冒烟**：`pwsh -NoProfile -File Hmi.Mcp/scripts/smoke-studio-tools.ps1` —— 27 个 Studio 工具全触达 + 错误契约 + undo/redo 往返 + 用户增改删，自清理不留痕（需 Studio 在运行且开启自动化服务）。`smoke-write-undo.ps1` 则专测写工具的四条不变式。
+
+**属性写入的转换口径**（`WidgetPropertySetter`，agent 侧可直接照此传参）：
+- 颜色 `#RRGGBB` / `#AARRGGBB`，空串 = 清空可空颜色；枚举名大小写不敏感；数值互转。
+- 数组 → `List<T>` / `T[]`（趋势 TagNames、表格 HeaderTexts/CellTexts）。
+- JSON 对象 → 结构/类：无参构造走属性赋值（PieSlice、BarItem）；没有无参构造（`PointD` 这类 record struct）按构造参数名绑定。
+- **元组**（`NumStateLamp.Thresholds` / `StateImage.States`）：对象形态按**声明名**匹配（`{"min":0,"max":1000,"color":"#FF9E9E9E"}`，名字来自 `TupleElementNamesAttribute`），也可用位置数组（`[0,1000,"#FF9E9E9E"]`）。
+- 元组/结构数据能被 `get_screen` 看到、随工程保存加载（两处 JSON options 都开了 `IncludeFields`）。
 
 ---
 
@@ -175,7 +192,7 @@ Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 | 工具报「未授予…权限」 | 到设置里勾选对应权限并重启 |
 | `studio_status` 显示有画面但没有工程 | Studio 启动时 `Project` 本就为 null（欢迎页状态），需先新建/打开工程 |
 | 日志文件是空的 | 确认 `nlog.config` 已随构建输出到 exe 同目录（曾被漏掉，导致 Studio 全程无日志） |
-| 离线工具返回 `isError` | 消息文本即原因；常见是路径不对或工程 JSON 里枚举写成了字符串（枚举须用数字或省略） |
+| 工具返回 `isError`、只有 `An error occurred invoking 'xxx'.` | 说明是**非预期异常**（可预期的输入错误都已改成结构化 `{ok:false,error}` 返回）。看 `%LOCALAPPDATA%\HmiStudio\automation.log` 拿真实堆栈 |
 
 ---
 

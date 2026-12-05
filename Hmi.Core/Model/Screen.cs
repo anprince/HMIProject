@@ -78,6 +78,13 @@ public sealed class Screen
                     if (!string.IsNullOrEmpty(tn)) names.Add(tn);
             }
 
+            // 2.5 IExtraTagNamesSource（多绑定扩展点，如气缸控件的到位信号；始终为变量模式）
+            if (w is IExtraTagNamesSource extraSource)
+            {
+                foreach (var tn in extraSource.GetExtraTagNames())
+                    if (!string.IsNullOrEmpty(tn)) names.Add(tn);
+            }
+
             // 3. 子类 Slices（如 PieChartWidget 的 List<(string Label, string TagName)>，始终为变量模式）
             var slicesProp = w.GetType().GetProperty("Slices", BindingFlags.Public | BindingFlags.Instance);
             if (slicesProp?.GetValue(w) is IEnumerable<object> slices)

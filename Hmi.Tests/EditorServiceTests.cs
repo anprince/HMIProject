@@ -281,8 +281,31 @@ int y = 2;
         Assert.Contains("public static double Temperature", code);
         Assert.Contains("public static bool Motor_Run", code);
         Assert.Contains("public static string? ProductName", code);
-        Assert.Contains("ReadTagValue(", code);
+        // getter 统一经 TagValueConverter 安全转换（Raw 类型与定义不一致时不再拆箱崩溃）
+        Assert.Contains("TagValueConverter.Get(", code);
         Assert.Contains("WriteTagValue(", code);
+    }
+
+    [Fact]
+    public void TagWrapperGenerator_ShouldEscapeKeywordsAndHostField()
+    {
+        var tags = new[]
+        {
+            new Tag { Name = "class", DataType = DataType.Int32 },
+            new Tag { Name = "event", DataType = DataType.Int32 },
+            new Tag { Name = "__host", DataType = DataType.Int32 },
+        };
+
+        var code = TagWrapperGenerator.Generate(tags);
+
+        // C# 严格关键字与生成的 __host 字段重名都会让整个包装类编译失败，必须转义
+        Assert.Contains("public static int _class", code);
+        Assert.Contains("public static int _event", code);
+        // 连续下划线会被合并：__host → _host，天然避开生成的 __host 字段
+        Assert.Contains("public static int _host", code);
+        // 转义后仍是合法属性名
+        Assert.DoesNotContain("public static int class ", code);
+        Assert.DoesNotContain("public static int event ", code);
     }
 
     [Fact]

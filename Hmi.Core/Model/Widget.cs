@@ -1,3 +1,4 @@
+using System.Collections;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
@@ -100,11 +101,7 @@ public abstract class Widget : INotifyPropertyChanged, IRotatable
         foreach (var prop in type.GetProperties())
         {
             if (prop.Name == nameof(Id) || !prop.CanRead || !prop.CanWrite) continue;
-            // byte[] 深拷贝（如图片的 ImageData），避免两个 Widget 共享同一数组引用
-            if (prop.PropertyType == typeof(byte[]))
-                prop.SetValue(clone, ((byte[]?)prop.GetValue(this))?.Clone());
-            else
-                prop.SetValue(clone, prop.GetValue(this));
+            prop.SetValue(clone, DeepCopyValue(prop.GetValue(this)));
         }
 
         // 深拷贝 Bindings 列表
@@ -116,6 +113,50 @@ public abstract class Widget : INotifyPropertyChanged, IRotatable
         }).ToList();
 
         return clone;
+    }
+
+    /// <summary>
+    /// 属性值深拷贝。集合属性必须换新容器——否则复制/粘贴、克隆画面后，原控件与克隆共享同一列表，
+    /// 任何一方原地增删（组容器的 Children、趋势的 TagNames、表格的 CellTexts…）都会同时改掉另一方。
+    /// 元素级拷贝规则：<see cref="Widget"/> → DeepClone()；提供公共无参 <c>Clone()</c> 的可变类
+    /// （BarItem/PieSlice 等）→ 调用之；结构/字符串等不可变元素直接装入新列表（语义即拷贝）。
+    /// 新增带可变集合元素的控件时，请给元素类补一个 <c>Clone()</c>。
+    /// </summary>
+    private static object? DeepCopyValue(object? value)
+    {
+        switch (value)
+        {
+            case null:
+            case string _:
+                return value;
+            case byte[] bytes:
+                return bytes.Clone();
+            case IList list when list.GetType().IsGenericType
+                && list.GetType().GetGenericTypeDefinition() == typeof(List<>):
+            {
+                var copy = (IList)Activator.CreateInstance(list.GetType())!;
+                foreach (var item in list)
+                    copy.Add(DeepCopyCollectionElement(item));
+                return copy;
+            }
+            default:
+                return value;
+        }
+    }
+
+    private static object? DeepCopyCollectionElement(object? item)
+    {
+        switch (item)
+        {
+            case null:
+                return null;
+            case Widget widget:
+                return widget.DeepClone();
+            default:
+                // 可变引用元素按约定提供公共无参 Clone()；其余（结构/字符串）引用即拷贝
+                var cloneMethod = item.GetType().GetMethod("Clone", Type.EmptyTypes);
+                return cloneMethod != null ? cloneMethod.Invoke(item, null) : item;
+        }
     }
 }
 

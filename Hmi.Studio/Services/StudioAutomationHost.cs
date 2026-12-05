@@ -65,6 +65,7 @@ public sealed class StudioAutomationHost
                 services.AddSingleton(_vm);
                 services.AddSingleton<StudioMcpTools>();
                 services.AddSingleton<StudioMcpWriteTools>();
+                services.AddSingleton<StudioMcpUserTools>();
             },
             typeof(StudioMcpTools).Assembly);
 

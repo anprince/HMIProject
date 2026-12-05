@@ -33,6 +33,8 @@
     <ProjectReference Include="..\Hmi.Engine\Hmi.Engine.csproj" />
     <ProjectReference Include="..\Hmi.Drivers\Hmi.Drivers.csproj" />
     <ProjectReference Include="..\Hmi.Automation\Hmi.Automation.csproj" />
+    <ProjectReference Include="..\Hmi.Studio\Hmi.Studio.csproj" />
+    <ProjectReference Include="..\Hmi.Runtime\Hmi.Runtime.csproj" />
   </ItemGroup>
 
 </Project>

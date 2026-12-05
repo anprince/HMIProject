@@ -24,6 +24,9 @@ public class SampleWidgetModule : IModule
     /// <summary>示例控件的类型鉴别名（注册表主键）</summary>
     public const string OutputCounterDiscriminator = "OutputCounter";
 
+    /// <summary>气缸操作控件的类型鉴别名（注册表主键）</summary>
+    public const string CylinderDiscriminator = "Cylinder";
+
     public void RegisterTypes(IContainerRegistry containerRegistry)
     {
     }
@@ -46,5 +49,15 @@ public class SampleWidgetModule : IModule
             "TachometerAlt",
             OutputCounterRenderer.Render,
             OutputCounterRenderer.Update);
+
+        // 气缸操作：点击写值由 IWriteActionSource 通用接线（Runtime 按 ElementTag 定位挂事件），
+        // 两个到位信号经 IExtraTagNamesSource 进入画面级轮询，ValueUpdater 刷新活塞与指示灯
+        registry.RegisterWidget<CylinderWidget>(
+            CylinderDiscriminator,
+            "气缸",
+            "插件示例",
+            "Sliders",
+            CylinderRenderer.Render,
+            CylinderRenderer.Update);
     }
 }

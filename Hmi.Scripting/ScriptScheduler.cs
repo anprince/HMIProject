@@ -56,24 +56,57 @@ public sealed class ScriptScheduler
 
     private async Task RunLoopAsync(ScriptDef script, PeriodicTimer timer, int periodMs, CancellationToken ct)
     {
-        while (await timer.WaitForNextTickAsync(ct))
-        {
-            var timeoutMs = script.TimeoutMs > 0 ? script.TimeoutMs : _executionTimeoutMs;
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(timeoutMs);
+        var timeoutMs = script.TimeoutMs > 0 ? script.TimeoutMs : _executionTimeoutMs;
+        var quarantineLogged = false;
 
-            try
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
             {
-                await _engine.ExecuteAsync(script.Id, _host, cts.Token).ConfigureAwait(false);
+                // 超时由引擎内部强制；未响应取消的死循环会被引擎放弃并隔离，此后跳过执行
+                if (_engine.IsQuarantined(script.Id))
+                {
+                    if (!quarantineLogged)
+                    {
+                        quarantineLogged = true;
+                        Logger.Error("Timer script [{Id}] {Name} 已被隔离（疑似死循环）——重新编译/重新加载工程前跳过执行",
+                            script.Id, script.Name);
+                    }
+                    continue;
+                }
+
+                try
+                {
+                    var result = await _engine.ExecuteAsync(script.Id, _host, ct, timeoutMs).ConfigureAwait(false);
+                    if (!result.Success)
+                    {
+                        if (result.Abandoned)
+                        {
+                            Logger.Error("Timer script [{Id}] {Name} 已放弃执行并隔离（{Period}ms 周期）：{Error}",
+                                script.Id, script.Name, periodMs, result.Error);
+                        }
+                        else
+                        {
+                            Logger.Warn("Timer script [{Id}] {Name} execution failed: {Error}",
+                                script.Id, script.Name, result.Error);
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    Logger.Warn("Timer script [{Id}] {Name} timed out ({Period}ms cycle)", script.Id, script.Name, periodMs);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, "Timer script [{Id}] {Name} error", script.Id, script.Name);
+                }
             }
-            catch (OperationCanceledException)
-            {
-                Logger.Warn("Timer script [{Id}] {Name} timed out ({Period}ms cycle)", script.Id, script.Name, periodMs);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "Timer script [{Id}] {Name} error", script.Id, script.Name);
-            }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+        finally
+        {
+            timer.Dispose();
         }
     }
 

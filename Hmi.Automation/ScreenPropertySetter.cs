@@ -28,6 +28,9 @@ public sealed record ScreenUpdate
 
     /// <summary>遮罩颜色 #AARRGGBB / #RRGGBB；空串 = 清空</summary>
     public string? OverlayColor { get; init; }
+
+    /// <summary>安全级别（0~10）：运行端进入该画面所需的最低用户安全级别，0 = 不限制</summary>
+    public int? MinSecurityLevel { get; init; }
 }
 
 /// <summary>
@@ -58,6 +61,7 @@ public static class ScreenPropertySetter
         nameof(Screen.TopScreenId),
         nameof(Screen.ShowOverlay),
         nameof(Screen.OverlayColor),
+        nameof(Screen.MinSecurityLevel),
     };
 
     /// <summary>引用类字段的"清除"哨兵（大小写不敏感，忽略首尾空白）。</summary>
@@ -143,6 +147,18 @@ public static class ScreenPropertySetter
 
         var showOverlay = update.ShowOverlay ?? screen.ShowOverlay;
 
+        var securityLevel = screen.MinSecurityLevel;
+        if (update.MinSecurityLevel.HasValue)
+        {
+            var level = update.MinSecurityLevel.Value;
+            if (level < 0 || level > 10)
+            {
+                error = $"安全级别必须在 0~10（收到 {level}）；0 = 不限制，10 = 管理员";
+                return false;
+            }
+            securityLevel = level;
+        }
+
         var overlayColor = screen.OverlayColor;
         if (update.OverlayColor != null)
         {
@@ -173,6 +189,7 @@ public static class ScreenPropertySetter
         screen.TopScreenId = topId;
         screen.ShowOverlay = showOverlay;
         screen.OverlayColor = overlayColor;
+        screen.MinSecurityLevel = securityLevel;
 
         // ── 3) 事后提醒（不阻断）──
 

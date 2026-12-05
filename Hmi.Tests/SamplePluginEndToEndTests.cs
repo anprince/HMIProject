@@ -101,9 +101,10 @@ public class SamplePluginEndToEndTests
         registry.SchemasChanged += (_, _) => Interlocked.Increment(ref fired);
 
         // 模拟插件在 IModule.OnInitialized（Shell 之后）注册
+        // （每个 RegisterWidget 各触发一次事件：产出计数 + 气缸 = 2 次）
         SampleWidgetModule.RegisterWidgets(registry);
 
-        Assert.Equal(1, fired);
+        Assert.Equal(2, fired);
         // 事件触发后读到的必须是完整 Schema（事件在写入完成之后触发）
         Assert.NotNull(registry.GetSchema(Disc)?.RenderFactory);
     }

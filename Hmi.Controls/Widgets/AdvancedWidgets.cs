@@ -183,6 +183,10 @@ public sealed class PieSlice
 
     [Category("外观"), DisplayName("颜色"), Description("扇区颜色（#RRGGBB / #AARRGGBB）；留空则用内置调色板")]
     public ColorArgb? Color { get; set; }
+
+    /// <summary>深拷贝：Widget.DeepClone 复制 Slices 列表时逐元素调用（可变类必须换新实例）。</summary>
+    public PieSlice Clone() => new()
+    { Label = Label, TagName = TagName, Value = Value, Color = Color };
 }
 
 // ---- 报警与事件 ----
@@ -571,6 +575,15 @@ public sealed class ScreenJumpWidget : Widget, IHasBorder
     public ColorArgb? ActiveFontColor { get; set; }
 }
 
+/// <summary>用户登录元件的显示模式（对标威纶通：登录/登出元件 与 当前使用者显示元件）</summary>
+public enum UserLoginDisplayMode
+{
+    /// <summary>按钮：未登录点击弹登录框，已登录点击登出</summary>
+    Login,
+    /// <summary>只读显示当前登录用户（未登录时显示「未登录」）</summary>
+    CurrentUser,
+}
+
 public sealed class UserLoginWidget : Widget, IHasBorder
 {
     public UserLoginWidget()
@@ -590,9 +603,11 @@ public sealed class UserLoginWidget : Widget, IHasBorder
     [Category("外观"), Description("圆角半径")]
     public double BorderRadius { get; set; }
 
-    [Category("安全"), DisplayName("安全级别"), Description("登录所需的最低安全级别"),
-     WidgetEditor("Numeric", Min = 0, Max = 99)]
-    public new int MinSecurityLevel { get; set; } = 0;
+    [Category("行为"), DisplayName("显示模式"), Description("登录按钮：点击登录/登出；当前用户：只读显示已登录用户")]
+    public UserLoginDisplayMode DisplayMode { get; set; } = UserLoginDisplayMode.Login;
+
+    // 「安全级别」直接用基类 Widget.MinSecurityLevel（运行时 ApplySecurityLevel 按它灰显禁用）。
+    // ⚠️ 不要在这里用 new 隐藏同名属性：安全门读的是基类引用，隐藏会让配置变成死旋钮。
 }
 
 public sealed class RecipeCallWidget : Widget, IHasBorder
@@ -639,9 +654,10 @@ public sealed class SoundPlayerWidget : Widget, IHasBorder
     [Category("外观"), Description("圆角半径")]
     public double BorderRadius { get; set; }
 
-    [Category("内容"), DisplayName("音频文件"), Description("音频文件路径")]
+    [Category("内容"), DisplayName("音频文件"), Description("音频文件路径（wav/mp3/wma 等；相对路径按工程目录解析）"),
+     HasBrowseButton(Filter = "音频文件|*.wav;*.mp3;*.wma;*.m4a;*.flac|所有文件|*.*")]
     public string File { get; set; } = "";
-    [Category("行为"), DisplayName("循环播放"), Description("是否循环播放")]
+    [Category("行为"), DisplayName("循环播放"), Description("播放到结尾后是否从头循环；关闭则播完即止")]
     public bool Loop { get; set; }
     [Category("行为"), DisplayName("音量"), Description("音量（0~100）"),
      WidgetEditor("Numeric", Min = 0, Max = 100)]
@@ -654,10 +670,4 @@ public sealed class VideoPlayerWidget : Widget
     public string Source { get; set; } = "";
     [Category("行为"), DisplayName("自动播放"), Description("是否自动播放")]
     public bool AutoPlay { get; set; }
-}
-
-public sealed class WebBrowserWidget : Widget
-{
-    [Category("内容"), DisplayName("网页地址"), Description("网页URL")]
-    public string Url { get; set; } = "";
 }

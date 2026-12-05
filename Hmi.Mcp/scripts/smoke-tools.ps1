@@ -1,5 +1,5 @@
-# 离线工程 MCP 工具的端到端冒烟：
-#   1) 工具发现（9 个）
+﻿# 离线工程 MCP 工具的端到端冒烟：
+#   1) 工具发现（10 个）
 #   2) project_info / get_screen 能读工程
 #   3) check_project 能报出越界警告
 #   4) render_screen 真的产出 PNG
@@ -56,6 +56,8 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
+$psi.StandardInputEncoding = New-Object System.Text.UTF8Encoding($false)
+$psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $p = [System.Diagnostics.Process]::Start($psi)
 $script:nextId = 1
@@ -95,7 +97,7 @@ try {
   $names = $tools.result.tools | ForEach-Object { $_.name }
   Write-Host "工具列表: $($names -join ', ')"
   foreach ($expected in @("project_info", "list_screens", "get_screen", "list_tags",
-                          "list_devices", "list_alarms", "check_project",
+                          "list_devices", "list_alarms", "check_project", "script_check",
                           "analyze_layout", "render_screen")) {
     if ($names -notcontains $expected) { throw "缺少工具: $expected" }
   }

@@ -84,6 +84,16 @@ public class StudioDialogService : IStudioDialogService
         return dlg.GetResult();
     }
 
+    public UserDialogResult? ShowUserDialog(List<User> currentUsers, int sessionTimeoutMinutes)
+    {
+        var dlg = new UserDialog(currentUsers, sessionTimeoutMinutes, _messageDialogService)
+        {
+            Owner = Application.Current.MainWindow
+        };
+        if (dlg.ShowDialog() != true) return null;
+        return new UserDialogResult(dlg.Result, dlg.SessionTimeoutMinutes);
+    }
+
     public (RuntimeSettings? runtime, string? projectName) ShowSystemSettingsDialog(
         RuntimeSettings? currentRuntime, string? projectName, AgentSettings? agentSettings)
     {

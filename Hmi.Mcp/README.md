@@ -73,6 +73,7 @@ dotnet build Hmi.Mcp/Hmi.Mcp.csproj -c Release
 | `list_devices` | 设备清单（含 Options **键名**，不含值） |
 | `list_alarms` | 报警定义（条件/阈值/优先级/是否启用/数据来源） |
 | `check_project` | 静态检查：变量引用、启动画面、跳转目标、资源引用、越界 |
+| `script_check` | 脚本编译检查：真实 Roslyn 编译全部启用的脚本，逐脚本错误清单（含行号） |
 | `analyze_layout` | 布局分析：越界 / 零尺寸 / 负坐标 / 同层重叠（纯计算，比截图快） |
 | `render_screen` | 画面渲染成 PNG（可指定路径与缩放倍数） |
 | `build` | 构建解决方案或单个项目（默认 `Hmi.slnx -c Debug -m:1`） |
@@ -80,7 +81,7 @@ dotnet build Hmi.Mcp/Hmi.Mcp.csproj -c Release
 | `echo` | 连通性自检 |
 
 联机模式（`--http-bridge`）：工具由目标进程提供——Studio 侧 21 个（`studio_status` / `list_widget_types` /
-`add_widget` / `update_widget` / `undo` / `render_screen` …），Runtime 侧 13 个（`runtime_status` /
+`add_widget` / `update_widget` / `undo` / `render_screen` …），Runtime 侧 21 个（`runtime_status` / `script_status` /
 `dump_tag_quality` / `write_tag` / `set_sim_value` / `dump_history` / `screenshot` …）。完整清单见 `docs/AUTOMATION.md`。
 
 ## 标准工作流
@@ -108,6 +109,7 @@ pwsh -File Hmi.Mcp/scripts/smoke-stdio.ps1                    # 默认模式连�
 pwsh -File Hmi.Mcp/scripts/smoke-tools.ps1                    # 离线端到端（造最小工程 → 查询/检查/渲染/脱敏）
 pwsh -File Hmi.Mcp/scripts/smoke-bridge.ps1 -Role studio      # 联机转发（Studio 侧：握手 + 工具表 + 真实调用）
 pwsh -File Hmi.Mcp/scripts/smoke-bridge.ps1 -Role runtime     # 联机转发（运行端侧）
+pwsh -File Hmi.Mcp/scripts/smoke-runtime-scripts.ps1          # 脚本功能真机冒烟（定时/联动触发 + script_status 指标 + 写入落库）
 pwsh -File Hmi.Mcp/scripts/smoke-bridge.ps1                   # 自动模式：两目标并存时必须明确报错
 pwsh -File Hmi.Mcp/scripts/smoke-write-undo.ps1               # 写工具不变式（一次调用一步撤销、无幽灵选中）
 ```

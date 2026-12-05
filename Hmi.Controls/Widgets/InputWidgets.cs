@@ -31,7 +31,11 @@ public sealed class ButtonWidget : DataBoundWidget, IHasBorder, IHasInteraction
         IsEnabled = true;
     }
 
-    [Category("外观"), Description("控件背景色")]
+    // IHasBorder 实现。曾与 BackColor 并存两个"背景色"（RenderBtn 用 BackColor、ApplyCommonStyle
+    // 用 BackgroundColor 覆盖），行为取决于设置顺序。现在渲染统一以 BackgroundColor ?? BackColor 为准，
+    // 面板只暴露 BackColor 一套；本属性保留以兼容旧工程序列化（JSON 属性名不能变）。
+    [Browsable(false)]
+    [Category("外观"), Description("控件背景色（已并入按钮背景色，旧工程兼容保留）")]
     public ColorArgb? BackgroundColor { get; set; }
     [Category("外观"), Description("边框颜色")]
     public ColorArgb? BorderBrush { get; set; }

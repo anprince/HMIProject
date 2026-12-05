@@ -299,13 +299,9 @@ public sealed class WidgetRegistry
         RegisterWidget<EventDisplayWidget>(r, nameof(WidgetType.EventDisplay), "事件列表", "系统", "List",
             static (rd, w, _) => rd.RenderEventDisplay((EventDisplayWidget)w));
 
-        // ─── 多媒体 & 其他 (4) ───
+        // ─── 多媒体 & 其他 (3) ───
         RegisterWidget<SoundPlayerWidget>(r, nameof(WidgetType.SoundPlayer), "音频播放", "多媒体", "VolumeUp",
-            static (rd, w, dm) => ScreenRenderer.SafeDesign(new System.Windows.Controls.Button
-            {
-                Content = rd.T("@lang:sound_player"),
-                Background = System.Windows.Media.Brushes.LightGray
-            }, dm));
+            static (rd, w, dm) => rd.RenderSoundPlayer((SoundPlayerWidget)w, dm));
         RegisterWidget<VideoPlayerWidget>(r, nameof(WidgetType.VideoPlayer), "视频播放", "多媒体", "Video",
             static (rd, w, _) => new System.Windows.Controls.Border
             {
@@ -316,22 +312,34 @@ public sealed class WidgetRegistry
                     Foreground = System.Windows.Media.Brushes.White
                 }
             });
-        RegisterWidget<WebBrowserWidget>(r, nameof(WidgetType.WebBrowser), "浏览器", "多媒体", "Globe",
-            static (rd, w, _) => new System.Windows.Controls.Border
-            {
-                Background = System.Windows.Media.Brushes.White,
-                Child = new System.Windows.Controls.TextBlock
-                {
-                    Text = rd.T("@lang:web_browser"),
-                    Foreground = System.Windows.Media.Brushes.Gray
-                }
-            });
         RegisterWidget<UserLoginWidget>(r, nameof(WidgetType.UserLogin), "用户登录", "系统", "User",
-            static (rd, w, dm) => ScreenRenderer.SafeDesign(new System.Windows.Controls.Button
+            static (rd, w, dm) =>
             {
-                Content = rd.T("@lang:login"),
-                Background = System.Windows.Media.Brushes.LightBlue
-            }, dm));
+                var ulw = (UserLoginWidget)w;
+                if (ulw.DisplayMode == UserLoginDisplayMode.CurrentUser)
+                {
+                    // 当前用户显示：运行时由 MainWindow 在登录状态变化时回填文本
+                    // （按 Tag=UserDisplayText 查找，与报警条计数同一路径）。设计态给占位文案。
+                    return ScreenRenderer.SafeDesign(new System.Windows.Controls.Border
+                    {
+                        Background = System.Windows.Media.Brushes.Transparent,
+                        Child = new System.Windows.Controls.TextBlock
+                        {
+                            Tag = "UserDisplayText",
+                            Text = rd.T("@lang:not_logged_in"),
+                            Foreground = System.Windows.Media.Brushes.DimGray,
+                            TextAlignment = System.Windows.TextAlignment.Center,
+                            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+                            TextTrimming = System.Windows.TextTrimming.CharacterEllipsis,
+                        }
+                    }, dm);
+                }
+                return ScreenRenderer.SafeDesign(new System.Windows.Controls.Button
+                {
+                    Content = rd.T("@lang:login"),
+                    Background = System.Windows.Media.Brushes.LightBlue
+                }, dm);
+            });
         RegisterWidget<RecipeCallWidget>(r, nameof(WidgetType.RecipeCall), "配方调用", "系统", "Book",
             static (rd, w, dm) => ScreenRenderer.SafeDesign(new System.Windows.Controls.Button
             {
@@ -474,8 +482,9 @@ public sealed class WidgetRegistry
             allProps.AddRange(extraProps);
 
         // ── 数据控件统一定向 TagPicker 编辑器：绑定变量 → 只读输入框 + 弹窗搜索选择。
-        //    1) 派生类 override TagName 时已生成 PropertyDef（多因丢失基类 [Browsable(false)] 而走了 TextBox），此处强制改回 TagPicker。
-        //    2) TagName 被基类排除未入 allProps 时，注入 Editor="TagPicker" 的 PropertyDef。
+        //    注意：派生类 override 的 TagName 与基类同名，在上面的 widgetBasePropNames 按名排除时
+        //    一并被跳过，因此这里**必然走注入分支**（existing == null）——统一注入 Editor="TagPicker"
+        //    的 PropertyDef，绑定变量的编辑器口径对所有数据控件保持一致。
         if (typeof(IHasDataBinding).IsAssignableFrom(typeInfo))
         {
             var existing = allProps.FirstOrDefault(p =>

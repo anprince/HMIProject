@@ -10,8 +10,14 @@ public interface ILocalizationService
     /// <summary>当前语言代码</summary>
     string CurrentLanguage { get; }
 
-    /// <summary>初始化：从 Project.Languages 加载语言包</summary>
-    void Initialize(Dictionary<string, string>? languages);
+    /// <summary>
+    /// 初始化：从 Project.Languages 加载语言包。
+    /// </summary>
+    /// <param name="languages">语言代码 → JSON 词条表。</param>
+    /// <param name="fallbackLanguage">
+    /// 缺词条/空译文时的回退语种（通常传工程 DefaultLanguage）；空则回退到第一张语言表。
+    /// </param>
+    void Initialize(Dictionary<string, string>? languages, string? fallbackLanguage = null);
 
     /// <summary>切换语言</summary>
     void SetLanguage(string lang);

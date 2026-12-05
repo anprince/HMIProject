@@ -19,7 +19,8 @@ public partial class SystemSettingsDialog : Window
     public string? ProjectName { get; private set; }
 
     public SystemSettingsDialog(RuntimeSettings? settings = null, string? projectName = null,
-        AgentSettings? agentSettings = null, IFileDialogService? fileDialogService = null)
+        AgentSettings? agentSettings = null, IFileDialogService? fileDialogService = null,
+        IEnumerable<Screen>? screens = null)
     {
         InitializeComponent();
 
@@ -27,7 +28,7 @@ public partial class SystemSettingsDialog : Window
         _fileDialogService = fileDialogService!;
 
         _vm = new SystemSettingsViewModel();
-        _vm.LoadFrom(settings, projectName, agentSettings);
+        _vm.LoadFrom(settings, projectName, agentSettings, screens);
         DataContext = _vm;
     }
 

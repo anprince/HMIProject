@@ -46,8 +46,10 @@ public sealed class ButtonWidget : DataBoundWidget, IHasBorder, IHasInteraction
     [Category("通用"), Description("是否启用交互")]
     public bool IsEnabled { get; set; }
 
-    [Category("内容"), DisplayName("文本"), Description("按钮显示文本")]
+    [Category("内容"), DisplayName("文本"), Description("按钮显示文本（文本Key 为空时使用）")]
     public string Text { get; set; } = "Button";
+    [Category("多语言"), DisplayName("文本Key"), Description("多语言词条 Key，约定 画面名.控件名.用途（如 MainScreen.BtnStart.Text）；留空则直接显示文本"), WidgetEditor("LangKey")]
+    public string? TextKey { get; set; }
     [Category("外观"), DisplayName("背景色"), Description("按钮背景颜色"), WidgetEditor("ColorPicker")]
     public ColorArgb BackColor { get; set; } = new(255, 224, 224, 224);
     [Category("外观"), DisplayName("按下色"), Description("按下时的背景颜色"), WidgetEditor("ColorPicker")]
@@ -160,10 +162,14 @@ public sealed class ToggleSwitchWidget : DataBoundWidget, IHasBorder, IHasIntera
     public override DataType? DirectDataType { get; set; }
     [Category("数据"), DisplayName("目标设备"), Description("直接地址模式下的目标设备ID（不填则使用工程首个设备）"), WidgetEditor("DeviceSelector")]
     public override string? DirectDeviceId { get; set; }
-    [Category("内容"), DisplayName("开文字"), Description("打开状态显示文本")]
+    [Category("内容"), DisplayName("开文字"), Description("打开状态显示文本（开文字Key 为空时使用）")]
     public string OnText { get; set; } = "ON";
-    [Category("内容"), DisplayName("关文字"), Description("关闭状态显示文本")]
+    [Category("内容"), DisplayName("关文字"), Description("关闭状态显示文本（关文字Key 为空时使用）")]
     public string OffText { get; set; } = "OFF";
+    [Category("多语言"), DisplayName("开文字Key"), Description("打开状态的多语言词条 Key；留空则直接显示开文字"), WidgetEditor("LangKey")]
+    public string? OnTextKey { get; set; }
+    [Category("多语言"), DisplayName("关文字Key"), Description("关闭状态的多语言词条 Key；留空则直接显示关文字"), WidgetEditor("LangKey")]
+    public string? OffTextKey { get; set; }
     [Category("外观"), DisplayName("开背景色"), Description("打开状态的轨道背景色"), WidgetEditor("ColorPicker")]
     public ColorArgb OnColor { get; set; } = new(255, 76, 175, 80);
     [Category("外观"), DisplayName("关背景色"), Description("关闭状态的轨道背景色"), WidgetEditor("ColorPicker")]
@@ -308,6 +314,8 @@ public sealed class BitStateSetWidget : DataBoundWidget, IHasBorder, IHasInterac
     public int Bit { get; set; }
     [Category("行为"), DisplayName("写入值"), Description("写入值（0或1）")]
     public object Value { get; set; } = 1;
-    [Category("内容"), DisplayName("按钮标签"), Description("按钮显示标签")]
+    [Category("内容"), DisplayName("按钮标签"), Description("按钮显示标签（标签Key 为空时使用）")]
     public string Label { get; set; } = "";
+    [Category("多语言"), DisplayName("标签Key"), Description("按钮标签的多语言词条 Key；留空则直接显示标签"), WidgetEditor("LangKey")]
+    public string? LabelKey { get; set; }
 }

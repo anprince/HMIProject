@@ -12,15 +12,22 @@ namespace Hmi.Storage;
 /// </summary>
 public sealed class ProjectLoadResult
 {
-    public ProjectLoadResult(Project? project, ProjectFormatReport? report)
+    public ProjectLoadResult(Project? project, ProjectFormatReport? report, int migratedTextKeys = 0)
     {
         Project = project;
         Report = report;
+        MigratedTextKeys = migratedTextKeys;
     }
 
     public Project? Project { get; }
 
     public ProjectFormatReport? Report { get; }
+
+    /// <summary>
+    /// 加载时从 <c>@lang:</c> 前缀迁移到显式 <c>*Key</c> 字段的条数（0 = 无需迁移）。
+    /// 迁移只改内存，保存工程后才落盘；提示用户不必为它单独弹窗。
+    /// </summary>
+    public int MigratedTextKeys { get; }
 
     /// <summary>是否成功加载。</summary>
     public bool Success => Project != null;

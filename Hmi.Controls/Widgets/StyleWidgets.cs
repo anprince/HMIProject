@@ -178,8 +178,10 @@ public sealed class PanelWidget : Widget, IHasBorder, IHasFont
     [Category("外观"), Description("标题垂直对齐")]
     public WidgetVerticalAlignment VerticalAlignment { get; set; }
 
-    [Category("内容"), DisplayName("标题"), Description("面板标题文本（留空则不显示标题栏）")]
+    [Category("内容"), DisplayName("标题"), Description("面板标题文本（标题Key 为空时使用；留空则不显示标题栏）")]
     public string Title { get; set; } = "";
+    [Category("多语言"), DisplayName("标题Key"), Description("标题的多语言词条 Key；留空则直接显示标题"), WidgetEditor("LangKey")]
+    public string? TitleKey { get; set; }
     [Category("外观"), DisplayName("标题高度"), Description("标题栏高度（0=默认28）"), WidgetEditor("Numeric", Min = 0, Max = 100)]
     public double TitleHeight { get; set; }
     [Category("外观"), DisplayName("标题背景色"), Description("标题栏背景色（留空则用背景色）"), WidgetEditor("ColorPicker")]

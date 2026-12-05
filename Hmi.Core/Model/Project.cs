@@ -7,7 +7,7 @@ public sealed class Project
     /// 工程格式版本。<see cref="Hmi.Core"/> 不持有"当前版本"常量（它属于 Hmi.Storage 的 IProjectService），
     /// 这里只给新建工程的默认值，须与 <c>ProjectService.CurrentSchemaVersion</c> 保持一致。
     /// </summary>
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 3;
 
     public int SchemaVersion { get; set; } = CurrentFormatVersion;
     public string Name { get; set; } = "";

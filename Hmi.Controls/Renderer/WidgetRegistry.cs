@@ -256,6 +256,12 @@ public sealed class WidgetRegistry
         RegisterWidget<ScreenKeyboardWidget>(r, nameof(WidgetType.ScreenKeyboard), "软键盘", "输入类", "Keyboard",
             static (rd, w, dm) => rd.RenderScreenKeyboard((ScreenKeyboardWidget)w, dm));
 
+        RegisterWidget<FunctionKeyWidget>(r, nameof(WidgetType.FunctionKey), "功能键", "输入类", "Keyboard",
+            static (rd, w, dm) => rd.RenderFunctionKey((FunctionKeyWidget)w, dm));
+
+        RegisterWidget<KeypadDisplayWidget>(r, nameof(WidgetType.KeypadDisplay), "键盘显示", "指示类", "Font",
+            static (rd, w, dm) => rd.RenderKeypadDisplay((KeypadDisplayWidget)w, dm));
+
         // ─── 数据显示 (2) ───
         RegisterWidget<BarGraphWidget>(r, nameof(WidgetType.BarGraph), "柱状图", "数据显示", "ChartBar",
             static (rd, w, _) => rd.RenderBar((BarGraphWidget)w));

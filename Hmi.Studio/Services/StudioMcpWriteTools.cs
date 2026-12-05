@@ -10,9 +10,11 @@ using ModelContextProtocol.Server;
 namespace Hmi.Studio.Services;
 
 /// <summary>
-/// 面向 MCP 的 Studio 写工具。全部要求 <see cref="AutomationPermissions.WriteProject"/>，
-/// 且全部经 <see cref="ViewModels.MainWindowViewModel.UndoRedo"/> 落栈——agent 的每次改动
-/// 用户都能 Ctrl+Z 撤销，也能在画布上立刻看到。
+/// 面向 MCP 的 Studio 写工具。全部要求 <see cref="AutomationPermissions.WriteProject"/>。
+/// 控件与画面属性改动经 <see cref="ViewModels.MainWindowViewModel.UndoRedo"/> 落栈，用户可 Ctrl+Z 撤销；
+/// 例外：<c>add_screen</c>（画面增删不落栈）、<c>generate_language_keys</c>（批量词条生成不落栈），
+/// 以及 <c>new_project</c> / <c>open_project</c> / <c>generate_project_from_config</c>
+/// 等工程生命周期工具（替换整个工程，不落栈）。其余改动都能在画布上立刻看到。
 /// </summary>
 [McpServerToolType]
 public sealed class StudioMcpWriteTools
@@ -548,6 +550,24 @@ public sealed class StudioMcpWriteTools
             throw;
         }
     }
+
+    [McpServerTool, Description("扫描画面中带词条 Key 配对的文本，批量生成显式 *Key（原文写入默认语言词条表，其它语言建空条目待翻译）。dryRun=true 只预览不修改工程。该工具不进撤销栈，误生成需手动回退或不保存")]
+    public string generate_language_keys(
+        [Description("可选：只预览不写入，默认 false")] bool dryRun = false)
+        => Guard("generate_language_keys", new { dryRun }, () => _host.OnUi(() =>
+        {
+            var result = _vm.GenerateLanguageKeysForAutomation(dryRun);
+            return AutomationJson.Serialize(new
+            {
+                ok = true,
+                total = result.Total,
+                written = result.Written,
+                language = result.Language,
+                dryRun = result.DryRun,
+                summary = result.Summary,
+                sample = result.Sample,
+            });
+        }));
 
     private async Task<string> GuardAsync(string tool, object? args, Func<Task<string>> body)
     {

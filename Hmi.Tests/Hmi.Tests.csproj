@@ -24,6 +24,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 主题 XAML 复制到输出目录：测试用 XamlReader 直接加载，避免依赖 pack:// 方案注册 -->
+    <None Include="..\Hmi.Controls\Themes\CommonControls.xaml" Link="Themes\CommonControls.xaml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Hmi.Core\Hmi.Core.csproj" />
     <ProjectReference Include="..\Hmi.Controls\Hmi.Controls.csproj" />
     <!-- 插件端到端集成测试：验证第三方控件经 SampleWidgetModule 注册后的完整链路 -->

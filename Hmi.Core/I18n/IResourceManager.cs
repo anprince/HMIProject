@@ -23,6 +23,12 @@ public interface IResourceManager
     /// <summary>获取指定 key 的翻译文本，fallback 默认返回 key 本身</summary>
     string Get(string key, string? fallback = null);
 
+    /// <summary>
+    /// 尝试取指定语言下某个 key 的原始译文（不做任何回退）。
+    /// 用于"当前语言缺词条/译文为空 → 回退默认语言"的链路，需要区分"缺失"与"值为空"。
+    /// </summary>
+    bool TryGet(string lang, string key, out string value);
+
     /// <summary>添加或更新单个翻译条目</summary>
     void Set(string lang, string key, string value);
 

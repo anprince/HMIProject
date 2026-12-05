@@ -87,12 +87,192 @@ public static class ProjectChecker
             });
         }
 
+        // 多语言词条一致性：引用缺失 / 孤立词条 / 命名不符合约定
+        CheckLocalization(project, report);
+
+        // 自定义数字键盘：引用悬空 / 键盘画面缺显示或 Enter/Esc
+        CheckKeypadScreens(project, screenIds, report);
+
         report.Items.Add(new CheckItem { Level = CheckItem.Severity.Info,
             Message = $"工程 '{project.Name}' 包含 {project.Screens.Count} 画面、" +
                       $"{project.AllTags.Count()} 变量、{CountAllWidgets(project.Screens)} 控件、" +
                       $"{project.AllAlarms.Count()} 报警" });
 
         return report;
+    }
+
+    /// <summary>
+    /// 自定义数字键盘检查。Hmi.Engine 不能引用 Hmi.Controls，故用类型名/反射读取控件属性。
+    /// </summary>
+    private static void CheckKeypadScreens(Project project, HashSet<string> screenIds, CheckReport report)
+    {
+        var defaultId = project.Runtime.DefaultKeypadScreenId;
+        if (!string.IsNullOrWhiteSpace(defaultId) && !screenIds.Contains(defaultId))
+        {
+            report.Items.Add(new CheckItem
+            {
+                Level = CheckItem.Severity.Warning,
+                Source = "Project.Runtime.DefaultKeypadScreenId",
+                Message = $"工程默认数字键盘画面 '{defaultId}' 不存在（运行时会回退系统小键盘）",
+            });
+        }
+
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var screen in project.Screens)
+        {
+            foreach (var widget in Screen.EnumerateWidgets(new[] { screen }))
+            {
+                if (widget.GetType().Name != "NumericWidget") continue;
+                var keypadId = widget.GetType().GetProperty("KeypadScreenId")?.GetValue(widget) as string;
+                if (string.IsNullOrWhiteSpace(keypadId)) continue;
+
+                referenced.Add(keypadId);
+                if (!screenIds.Contains(keypadId))
+                {
+                    report.Items.Add(new CheckItem
+                    {
+                        Level = CheckItem.Severity.Warning,
+                        Source = $"Screen:{screen.Name}/{widget.Name}",
+                        Message = $"控件引用的数字键盘画面 '{keypadId}' 不存在（运行时会回退）",
+                    });
+                }
+            }
+        }
+
+        foreach (var screen in project.Screens)
+        {
+            var isReferenced = referenced.Contains(screen.Id)
+                               || string.Equals(defaultId, screen.Id, StringComparison.Ordinal);
+            if (!isReferenced) continue;
+
+            var hasDisplay = false;
+            var hasCommit = false;
+            var hasCancel = false;
+
+            foreach (var widget in Screen.EnumerateWidgets(new[] { screen }))
+            {
+                if (widget.GetType().Name == "KeypadDisplayWidget") hasDisplay = true;
+                if (widget.GetType().Name != "FunctionKeyWidget") continue;
+
+                var action = widget.GetType().GetProperty("Action")?.GetValue(widget)?.ToString();
+                if (action == "Commit") hasCommit = true;
+                if (action == "Cancel") hasCancel = true;
+            }
+
+            if (!hasDisplay)
+            {
+                report.Items.Add(new CheckItem
+                {
+                    Level = CheckItem.Severity.Warning,
+                    Source = $"Keypad:{screen.Name}",
+                    Message = "数字键盘画面没有 KeypadDisplay 控件，输入时看不到当前值",
+                });
+            }
+
+            if (!hasCommit || !hasCancel)
+            {
+                report.Items.Add(new CheckItem
+                {
+                    Level = CheckItem.Severity.Warning,
+                    Source = $"Keypad:{screen.Name}",
+                    Message = "数字键盘画面缺少 Commit 或 Cancel 功能键（物理 Enter/Esc 仍可用）",
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    /// 多语言词条检查：引用了不存在的 Key / 工程自定义词条无人引用 / Key 不符合 画面.控件.用途 约定。
+    /// 全部按 Warning 报——运行时只会显示键名或回退原文，不影响工程打开。
+    /// </summary>
+    private static void CheckLocalization(Project project, CheckReport report)
+    {
+        var builtInKeys = new HashSet<string>(BuiltInLanguagePack.AllKeys(null), StringComparer.Ordinal);
+        var allKeys = new HashSet<string>(BuiltInLanguagePack.AllKeys(project.Languages), StringComparer.Ordinal);
+
+        // 内建词条量大且多数当前没被引用，孤立/命名检查只针对工程自己加的 Key
+        var projectKeys = new HashSet<string>(allKeys, StringComparer.Ordinal);
+        projectKeys.ExceptWith(builtInKeys);
+
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var screen in project.Screens)
+        {
+            WalkWidgets(screen.Widgets, (widget, path) =>
+            {
+                var source = $"Screen:{screen.Name}{path}/{widget.GetType().Name}";
+
+                foreach (var (key, propertyName) in CollectTranslationKeys(widget))
+                {
+                    referenced.Add(key);
+                    if (allKeys.Contains(key)) continue;
+
+                    report.Items.Add(new CheckItem
+                    {
+                        Level = CheckItem.Severity.Warning,
+                        Source = source,
+                        Message = $"{propertyName} 引用的词条 '{key}' 不存在（运行时会显示键名）",
+                    });
+                }
+            });
+        }
+
+        foreach (var key in projectKeys)
+        {
+            // 旧式短 Key（title/alarm_title 这类历史词条）只保留可用性检查，不参与孤立/命名告警，
+            // 否则一打开老工程就刷出几十条噪音。
+            if (!IsKeyConventionOk(key)) continue;
+            if (referenced.Contains(key)) continue;
+
+            report.Items.Add(new CheckItem
+            {
+                Level = CheckItem.Severity.Warning,
+                Source = "Translations",
+                Message = $"词条 '{key}' 没有被任何控件引用（孤立词条）",
+            });
+        }
+
+        // 命名规范只对"控件正在引用的工程自定义 Key"报：这是用户新加词条的入口，
+        // 写错在这里提醒最有价值。
+        foreach (var key in referenced)
+        {
+            if (builtInKeys.Contains(key) || IsKeyConventionOk(key)) continue;
+
+            report.Items.Add(new CheckItem
+            {
+                Level = CheckItem.Severity.Warning,
+                Source = "Translations",
+                Message = $"词条 '{key}' 不符合命名约定 画面名.控件名.用途（至少 3 段）",
+            });
+        }
+    }
+
+    /// <summary>控件上所有 <c>*Key</c> 属性与遗留的 <c>@lang:</c> 前缀文本（迁移未覆盖的属性）。</summary>
+    private static IEnumerable<(string Key, string PropertyName)> CollectTranslationKeys(Widget widget)
+    {
+        foreach (var prop in widget.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (prop.PropertyType != typeof(string) || !prop.CanRead) continue;
+            if (prop.GetIndexParameters().Length > 0) continue;
+            if (prop.GetValue(widget) is not string value || string.IsNullOrWhiteSpace(value)) continue;
+
+            if (prop.Name.EndsWith("Key", StringComparison.Ordinal))
+            {
+                yield return (value.Trim(), prop.Name);
+            }
+            else if (value.StartsWith("@lang:", StringComparison.Ordinal))
+            {
+                var key = value[6..].Trim();
+                if (key.Length > 0) yield return (key, prop.Name);
+            }
+        }
+    }
+
+    /// <summary>Key 是否符合 <c>画面名.控件名.用途</c>（至少 3 段且每段非空）。</summary>
+    private static bool IsKeyConventionOk(string key)
+    {
+        var parts = key.Split('.');
+        return parts.Length >= 3 && parts.All(p => !string.IsNullOrWhiteSpace(p));
     }
 
     private static void CheckScreenWidgets(Project project, Screen screen,

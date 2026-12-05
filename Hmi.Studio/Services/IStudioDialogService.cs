@@ -68,9 +68,11 @@ public interface IStudioDialogService
     /// <param name="currentRuntime">当前运行时设置</param>
     /// <param name="projectName">当前工程名称</param>
     /// <param name="agentSettings">AI Agent 设置</param>
+    /// <param name="screens">可选画面列表（默认数字键盘下拉）</param>
     /// <returns>(runtime, projectName)；runtime=null 表示取消</returns>
     (RuntimeSettings? runtime, string? projectName) ShowSystemSettingsDialog(
-        RuntimeSettings? currentRuntime, string? projectName, AgentSettings? agentSettings);
+        RuntimeSettings? currentRuntime, string? projectName, AgentSettings? agentSettings,
+        IEnumerable<Screen>? screens = null);
 
     /// <summary>SHModbusPro 设置对话框</summary>
     /// <param name="current">当前 SHModbusPro 设置</param>
@@ -89,9 +91,10 @@ public interface IStudioDialogService
     SimSceneData? ShowSimSceneDialog(IEnumerable<string> tagNames);
 
     /// <summary>翻译管理对话框</summary>
-    /// <param name="currentLanguages">当前语言数据</param>
-    /// <returns>用户确认后返回的语言字典；null=取消</returns>
-    Dictionary<string, string>? ShowTranslationDialog(Dictionary<string, string> currentLanguages);
+    /// <param name="currentLanguages">当前语言数据（语言代码 → JSON）</param>
+    /// <param name="defaultLanguage">当前工程默认语言</param>
+    /// <returns>用户确认后返回的语言表与默认语言；null=取消</returns>
+    TranslationDialogResult? ShowTranslationDialog(Dictionary<string, string> currentLanguages, string? defaultLanguage);
 
     /// <summary>工程检查报告对话框</summary>
     void ShowCheckReportDialog(CheckReport report);
@@ -111,4 +114,14 @@ public interface IStudioDialogService
 
     /// <summary>自动化（MCP）服务设置对话框：开关 / 端口 / 权限分级 / 令牌。保存即写入本机设置（重启生效）。</summary>
     void ShowAutomationSettingsDialog();
+}
+
+/// <summary>翻译管理对话框的返回值：语言表 + 工程默认语言。</summary>
+public sealed class TranslationDialogResult
+{
+    /// <summary>语言代码 → JSON（key → 译文）。</summary>
+    public Dictionary<string, string> Languages { get; set; } = new();
+
+    /// <summary>工程默认语言（运行端首次启动的语种）。</summary>
+    public string DefaultLanguage { get; set; } = "zh";
 }

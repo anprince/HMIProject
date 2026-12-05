@@ -236,6 +236,33 @@
                                           HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="Center"
                                           Margin="8,5,25,5" IsHitTestVisible="False"/>
+                        <!-- IsEditable=True 时必须存在：ComboBox 只把 Text 写进这个部件，
+                             没有它既看不到已有 Key，也输不进新 Key（SelectionBoxItem 不会更新）。
+                             内联样式去掉边框/底色，避免套用全局 TextBox 模板后出现双边框。 -->
+                        <TextBox x:Name="PART_EditableTextBox"
+                                 Margin="8,5,25,5"
+                                 Foreground="{TemplateBinding Foreground}"
+                                 VerticalAlignment="Center"
+                                 IsReadOnly="{TemplateBinding IsReadOnly}"
+                                 Visibility="Collapsed">
+                            <TextBox.Style>
+                                <Style TargetType="TextBox">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Setter Property="BorderThickness" Value="0"/>
+                                    <Setter Property="CaretBrush" Value="{DynamicResource ThemePrimaryText}"/>
+                                    <Setter Property="VerticalContentAlignment" Value="Center"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="TextBox">
+                                                <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                                              HorizontalScrollBarVisibility="Hidden"
+                                                              VerticalScrollBarVisibility="Hidden"/>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </TextBox.Style>
+                        </TextBox>
                         <Popup x:Name="Popup" Placement="Bottom"
                                IsOpen="{TemplateBinding IsDropDownOpen}"
                                AllowsTransparency="True" Focusable="False"
@@ -254,6 +281,13 @@
                             </Grid>
                         </Popup>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <!-- 可编辑模式：显示输入框、隐藏只读的选中项展示（SelectionBoxItem 此时不更新） -->
+                        <Trigger Property="IsEditable" Value="True">
+                            <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="ContentSite" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

@@ -121,8 +121,10 @@ public sealed class ScrollLabelWidget : DataBoundWidget, IHasFont
     [Category("外观"), Description("垂直对齐")]
     public WidgetVerticalAlignment VerticalAlignment { get; set; }
 
-    [Category("内容"), DisplayName("文本"), Description("滚动标签内容")]
+    [Category("内容"), DisplayName("文本"), Description("滚动标签内容（文本Key 为空时使用）")]
     public string Text { get; set; } = "请输入滚动标签";
+    [Category("多语言"), DisplayName("文本Key"), Description("多语言词条 Key，约定 画面名.控件名.用途（如 MainScreen.Marquee.Text）；留空则直接显示文本"), WidgetEditor("LangKey")]
+    public string? TextKey { get; set; }
     [Category("外观"), DisplayName("字体色"), Description("字体颜色，默认钢蓝色 #2D82D2"), WidgetEditor("ColorPicker")]
     public ColorArgb FontColor { get; set; } = new(255, 45, 130, 210);
     [Category("行为"), DisplayName("滚动速度"), Description("滚动速度（数值越大越快）"),

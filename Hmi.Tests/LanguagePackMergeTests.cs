@@ -82,6 +82,34 @@ public class LanguagePackMergeTests
         Assert.Equal(BuiltInLanguagePack.Default()["zh"], BuiltInLanguagePack.Merge(new Dictionary<string, string>())["zh"]);
     }
 
+    [Fact]
+    public void Merge_EmptyProjectValue_DoesNotMaskBuiltInText()
+    {
+        // 空译文 = 待翻译（批量生成会给其它语言建空条目），不能把内建词条抹成空串
+        var project = new Dictionary<string, string> { ["zh"] = "{\"no_alarm\":\"\"}" };
+
+        var zh = JsonSerializer.Deserialize<Dictionary<string, string>>(BuiltInLanguagePack.Merge(project)["zh"])!;
+        Assert.Equal("无报警", zh["no_alarm"]);
+
+        var en = JsonSerializer.Deserialize<Dictionary<string, string>>(BuiltInLanguagePack.Merge(project)["en"])!;
+        Assert.Equal("No Alarm", en["no_alarm"]);
+    }
+
+    [Fact]
+    public void AllKeys_KeepsKeysThatOnlyExistAsEmptyEntry()
+    {
+        var project = new Dictionary<string, string>
+        {
+            ["zh"] = "{\"主画面.Title.Text\":\"标题\"}",
+            ["en"] = "{\"主画面.Title.Text\":\"\"}",
+        };
+
+        var keys = BuiltInLanguagePack.AllKeys(project);
+
+        Assert.Contains("主画面.Title.Text", keys);
+        Assert.Contains("no_alarm", keys);   // 内建词条仍在
+    }
+
     /// <summary>
     /// 真机缺陷的回归：内建词条里必须存在历史报警控件用到的每一个 @lang 键。
     /// 解析器把缺失键标成 MISSING:xxx，任何一处漏词条都会在这里变红，而不是等到出图上看见键名。

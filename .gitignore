@@ -408,3 +408,6 @@ secrets.json
 # AI 开发笔记（含本机绝对路径，不随仓库分发）
 /.codebuddy/memory/
 /.mcpauto_render
+
+# AI 工作流设计/计划文档（本地保留，不入库）
+/docs/superpowers/

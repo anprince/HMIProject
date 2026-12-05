@@ -7,8 +7,9 @@ using ModelContextProtocol.Server;
 namespace Hmi.Studio.Services;
 
 /// <summary>
-/// 面向 MCP 的 Studio 只读工具：负责「在 UI 线程取工程快照 + 审计」，业务逻辑复用
-/// <see cref="StudioReadTools"/> 的纯函数（那部分已被单元测试覆盖）。
+/// 面向 MCP 的 Studio 工具：在 UI 线程取工程快照 + 审计（读），并可切换设计画布预览语种
+/// （只影响显示，不改工程数据）；业务逻辑复用 <see cref="StudioReadTools"/> 的纯函数
+/// （那部分已被单元测试覆盖）。
 /// </summary>
 [McpServerToolType]
 public sealed class StudioMcpTools
@@ -70,13 +71,40 @@ public sealed class StudioMcpTools
     public string analyze_layout([Description("画面 Id / 名称 / 编号")] string screen)
         => Guard("analyze_layout", new { screen }, () => StudioReadTools.analyze_layout(RequireProject(), screen));
 
-    [McpServerTool, Description("把画面渲染成 PNG（设计模式，不含选中手柄），返回落盘路径与像素尺寸")]
+    [McpServerTool, Description("把画面渲染成 PNG（设计模式，不含选中手柄），返回落盘路径与像素尺寸；使用当前设计画布预览语种出图")]
     public string render_screen(
         [Description("画面 Id / 名称 / 编号")] string screen,
         [Description("可选：输出 PNG 路径，缺省写入临时目录")] string? outputPath = null,
         [Description("可选：缩放倍数，默认 1.0")] double scale = 1.0)
         => Guard("render_screen", new { screen, outputPath, scale }, () =>
-            StudioReadTools.render_screen(RequireProject(), screen, outputPath, scale));
+        {
+            var (project, language) = _host.OnUi(() => (
+                _host.CurrentProject ?? throw new InvalidOperationException("Studio 当前没有打开工程"),
+                _host.ViewModel.PreviewLanguage));
+            return StudioReadTools.render_screen(project, screen, outputPath, scale, language);
+        });
+
+    [McpServerTool, Description("切换 Studio 设计画布的预览语言（只影响画布显示，不改工程数据）")]
+    public string set_preview_language(
+        [Description("语言代码，如 zh / en")] string language)
+        => Guard("set_preview_language", new { language }, () => _host.OnUi(() =>
+        {
+            var available = _host.ViewModel.LanguageOptions.ToList();
+            var match = available.FirstOrDefault(
+                l => string.Equals(l, language, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+            {
+                return AutomationJson.Serialize(new
+                {
+                    ok = false,
+                    error = $"语言 '{language}' 不在可选列表",
+                    available,
+                });
+            }
+
+            _host.ViewModel.PreviewLanguage = match;
+            return AutomationJson.Serialize(new { ok = true, language = match, available });
+        }));
 
     private Project RequireProject() => _host.OnUi(() =>
         _host.CurrentProject ?? throw new InvalidOperationException("Studio 当前没有打开工程"));

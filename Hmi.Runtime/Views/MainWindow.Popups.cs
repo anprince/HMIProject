@@ -40,6 +40,8 @@ public partial class MainWindow
         Navigation,
         /// <summary>自动化（MCP / 脚本）关闭</summary>
         Automation,
+        /// <summary>切换界面语言（弹窗内文案也要跟着换，先关掉）</summary>
+        LanguageSwitch,
     }
 
     private sealed class PopupInstance
@@ -66,12 +68,14 @@ public partial class MainWindow
     /// <summary>每 tick 复用的位触发候选缓冲（避免 5Hz 反复分配）。</summary>
     private readonly List<(FrameworkElement Actual, PopupWindowWidget Widget)> _bitTriggerCandidates = new();
 
-    /// <summary>依次遍历"画面宿主 + 全部打开中的弹窗内容"的渲染根。</summary>
-    private IEnumerable<Panel> VisibleRenderRoots()
+    /// <summary>依次遍历"画面宿主 + 全部打开中的弹窗内容 + 自定义键盘内容"的渲染根。</summary>
+    private IEnumerable<FrameworkElement> VisibleRenderRoots()
     {
         yield return ScreenHost;
         foreach (var popup in _popups)
             yield return popup.Content;
+        if (_keypad.ActiveSurface?.ContentRoot is { } keypadRoot)
+            yield return keypadRoot;
     }
 
     // ─── 打开 ───
@@ -252,9 +256,12 @@ public partial class MainWindow
         var bar = new Grid { Height = PopupLayout.TitleBarHeight, Cursor = Cursors.Hand };
         bar.SetResourceReference(Panel.BackgroundProperty, "ThemeChromeBackground");
 
+        var titleText = _renderer.ResolveWidgetText(widget.Title, widget.TitleKey);
+        if (string.IsNullOrWhiteSpace(titleText)) titleText = screen.Name;
+
         var title = new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(widget.Title) ? screen.Name : widget.Title,
+            Text = titleText,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 36, 0),

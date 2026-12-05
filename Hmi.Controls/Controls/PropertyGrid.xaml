@@ -380,6 +380,25 @@
             </DockPanel>
         </DataTemplate>
 
+        <!-- LangKeyEditor: 多语言词条 Key——可编辑下拉（已有 Key）+ 新建按钮（宿主按 画面名.控件名.用途 建词条并填入） -->
+        <DataTemplate x:Key="LangKeyEditor">
+            <DockPanel Margin="4,3" VerticalAlignment="Stretch">
+                <Button DockPanel.Dock="Right" Width="26" Margin="3,0,0,0"
+                        Click="OnLangKeyAddClick" Cursor="Hand"
+                        ToolTip="新建词条：画面名.控件名.用途"
+                        Style="{StaticResource BrowseButtonStyle}">
+                    <TextBlock Text="&#xf067;" FontFamily="{DynamicResource FASolid}" FontSize="12"
+                               VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                </Button>
+                <ComboBox ItemsSource="{Binding LanguageKeys}"
+                          Text="{Binding Value, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}"
+                          IsEditable="True" IsTextSearchEnabled="True"
+                          VerticalAlignment="Stretch" VerticalContentAlignment="Center"
+                          ToolTip="{Binding Description}"
+                          PreviewKeyDown="OnComboEditorKeyDown"/>
+            </DockPanel>
+        </DataTemplate>
+
         <!-- PropertyRow template -->
         <DataTemplate x:Key="PropertyRowTemplate">
             <Border x:Name="RowBorder"

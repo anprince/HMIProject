@@ -58,6 +58,25 @@ public class TagPickerEventArgs : RoutedEventArgs
     }
 }
 
+/// <summary>
+/// 词条 Key 新建请求（路由事件）——宿主负责把 Key 写进工程语言表，然后回填控件的 *Key 属性。
+/// </summary>
+public class LanguageKeyCreateEventArgs : RoutedEventArgs
+{
+    /// <summary>触发新建的属性行（宿主用它的 Value 写回 Key，走上正常的属性改动通道）。</summary>
+    public PropertyItem Item { get; }
+
+    /// <summary>按 <c>画面名.控件名.用途</c> 约定生成、且当前不存在的建议 Key。</summary>
+    public string Key { get; }
+
+    public LanguageKeyCreateEventArgs(RoutedEvent routedEvent, PropertyItem item, string key)
+        : base(routedEvent)
+    {
+        Item = item;
+        Key = key;
+    }
+}
+
 /// <summary>PropertyGrid 的内部事件宿主接口，解耦 PropertyItem 对 PropertyGrid 的循环依赖</summary>
 internal interface IPropertyGridOwner
 {
@@ -226,6 +245,40 @@ public partial class PropertyGrid : UserControl, IPropertyGridOwner
             pg._tagAllItems = null;
     }
 
+    public static readonly DependencyProperty LanguageKeysSourceProperty =
+        DependencyProperty.Register(nameof(LanguageKeysSource), typeof(IEnumerable<string>), typeof(PropertyGrid),
+            new PropertyMetadata(null, OnLanguageKeysSourceChanged));
+
+    /// <summary>
+    /// 可用词条 Key（属性面板 LangKey 编辑器的下拉数据源）。由宿主（Studio）注入工程语言表的 key 并集。
+    /// </summary>
+    public IEnumerable<string>? LanguageKeysSource
+    {
+        get => (IEnumerable<string>?)GetValue(LanguageKeysSourceProperty);
+        set => SetValue(LanguageKeysSourceProperty, value);
+    }
+
+    private static void OnLanguageKeysSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        // 词条列表变了（翻译管理新增/删除 key）→ 重建属性行，让下拉拿到新数据源
+        if (d is PropertyGrid pg && pg.TargetObject != null)
+            pg.RebuildProperties(pg.TargetObject);
+    }
+
+    public static readonly DependencyProperty LanguageKeySuggestionProperty =
+        DependencyProperty.Register(nameof(LanguageKeySuggestion), typeof(Func<string, string?>), typeof(PropertyGrid),
+            new PropertyMetadata(null));
+
+    /// <summary>
+    /// 新建词条 Key 的建议器：入参属性名（如 <c>TextKey</c>），返回建议 Key；
+    /// 返回 null 表示宿主不支持自动命名（"＋"按钮点击无效）。
+    /// </summary>
+    public Func<string, string?>? LanguageKeySuggestion
+    {
+        get => (Func<string, string?>?)GetValue(LanguageKeySuggestionProperty);
+        set => SetValue(LanguageKeySuggestionProperty, value);
+    }
+
     public static readonly DependencyProperty FilterTextProperty =
         DependencyProperty.Register(nameof(FilterText), typeof(string), typeof(PropertyGrid),
             new PropertyMetadata("", OnFilterTextChanged));
@@ -321,6 +374,17 @@ public partial class PropertyGrid : UserControl, IPropertyGridOwner
         remove => RemoveHandler(TagPickerRequestedEvent, value);
     }
 
+    /// <summary>词条 Key 新建请求路由事件（由宿主层把 Key 写进工程语言表）</summary>
+    public static readonly RoutedEvent LanguageKeyCreateRequestedEvent =
+        EventManager.RegisterRoutedEvent(nameof(LanguageKeyCreateRequested), RoutingStrategy.Bubble,
+            typeof(EventHandler<LanguageKeyCreateEventArgs>), typeof(PropertyGrid));
+
+    public event EventHandler<LanguageKeyCreateEventArgs> LanguageKeyCreateRequested
+    {
+        add => AddHandler(LanguageKeyCreateRequestedEvent, value);
+        remove => RemoveHandler(LanguageKeyCreateRequestedEvent, value);
+    }
+
     private INotifyPropertyChanged? _observedTarget;
 
     private static void OnTargetObjectChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -340,6 +404,9 @@ public partial class PropertyGrid : UserControl, IPropertyGridOwner
     private void RebuildProperties(object? target)
     {
         PropertyItemsControl.ItemsSource = null;
+
+        // 同一控件重复重建（如词条列表变化）时先退订，避免重复挂 PropertyChanged
+        UnsubscribeTarget(_observedTarget);
 
         if (target is INotifyPropertyChanged inpc)
         {
@@ -379,6 +446,16 @@ public partial class PropertyGrid : UserControl, IPropertyGridOwner
         {
             allItems.Add(item);
             BuildChildren(item, allItems);
+        }
+
+        // ── LangKey 编辑器：把宿主注入的词条列表落到对应属性行 ──
+        if (LanguageKeysSource != null)
+        {
+            foreach (var item in allItems)
+            {
+                if (string.Equals(item.EditorType, "LangKey", StringComparison.OrdinalIgnoreCase))
+                    item.LanguageKeys = LanguageKeysSource;
+            }
         }
 
         // ── DataSource 条件可见性：根据选择器动态显示/隐藏对应字段 ──
@@ -545,6 +622,22 @@ public partial class PropertyGrid : UserControl, IPropertyGridOwner
 
         if (!string.IsNullOrEmpty(args.SelectedTag))
             item.Value = args.SelectedTag;
+    }
+
+    /// <summary>
+    /// LangKey 编辑器"＋"按钮：按宿主约定生成建议 Key，交给宿主建词条后再写回控件属性。
+    /// </summary>
+    private void OnLangKeyAddClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+
+        if (sender is not FrameworkElement { DataContext: PropertyItem item }) return;
+
+        var suggestion = LanguageKeySuggestion?.Invoke(item.Name);
+        if (string.IsNullOrWhiteSpace(suggestion)) return;
+
+        var args = new LanguageKeyCreateEventArgs(LanguageKeyCreateRequestedEvent, item, suggestion!) { Source = this };
+        RaiseEvent(args);
     }
 
     /// <summary>
@@ -994,6 +1087,9 @@ public class PropertyItem : INotifyPropertyChanged
     /// <summary>编辑器附加参数</summary>
     public object? EditorParams { get; set; }
 
+    /// <summary>LangKey 编辑器的候选 Key（宿主通过 LanguageKeysSource 注入，仅该编辑器类型使用）</summary>
+    public IEnumerable<string>? LanguageKeys { get; set; }
+
     /// <summary>是否为需要专用编辑器的集合属性（Points/Thresholds/States）</summary>
     public bool IsCollectionEditor { get; }
 
@@ -1353,6 +1449,7 @@ public sealed class PropertyEditorTemplateSelector : DataTemplateSelector
                 "ScreenSelector" => fe.FindResource("ScreenSelectorEditor") as DataTemplate,
                 "TagSelector" => fe.FindResource("TagSelectorEditor") as DataTemplate,
                 "TagPicker" => fe.FindResource("TagPickerEditor") as DataTemplate,
+                "LangKey" => fe.FindResource("LangKeyEditor") as DataTemplate,
                 "CheckBox" => fe.FindResource("BoolEditor") as DataTemplate,
                 "Numeric" => fe.FindResource("DoubleEditor") as DataTemplate,
                 "DateTime" => fe.FindResource("DateTimeEditor") as DataTemplate,

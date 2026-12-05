@@ -4,6 +4,17 @@ namespace Hmi.Core;
 public sealed class RuntimeSettings
 {
     public string DefaultScreenId { get; set; } = "";
+
+    /// <summary>工程默认数字键盘画面 Id（空 = 系统小键盘）。NumericWidget.KeypadScreenId 优先。</summary>
+    public string DefaultKeypadScreenId { get; set; } = "";
+
+    /// <summary>
+    /// 运行端上次选择的界面语种（如 "zh"/"en"/"vi"）。null = 从未选择过，按
+    /// <see cref="Project.DefaultLanguage"/> 启动。运行端切换语言时只改内存，
+    /// 退出时随工程一起写回 .hproj，换机跟着走。
+    /// </summary>
+    public string? LastLanguage { get; set; }
+
     public bool KioskMode { get; set; } = true;
     public bool AutoStart { get; set; }
     public bool PasswordExit { get; set; } = true;

@@ -1,6 +1,7 @@
 <Window x:Class="Hmi.Runtime.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:Hmi.Runtime.Views.Controls"
         Title="HMI Runtime" WindowStyle="None"
         Width="1024" Height="828" MinHeight="200" MinWidth="400"
         WindowStartupLocation="CenterScreen"
@@ -195,112 +196,7 @@
 
         <!-- 数字小键盘浮动层（威纶通 EBPro 风格：跟随触发控件浮动、标题栏可拖动） -->
         <Canvas x:Name="FloatingKeypadHost" Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="900">
-            <Border x:Name="NumericKeypadOverlay" Width="300" Height="388"
-                    Visibility="Collapsed"
-                    Background="{DynamicResource ThemeSecondaryBackground}"
-                    BorderBrush="{DynamicResource ThemeAccentColor}"
-                    BorderThickness="1" CornerRadius="6">
-                <Border.Effect>
-                    <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="4" Opacity="0.45"/>
-                </Border.Effect>
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="30"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- 标题栏：鼠标/触摸拖动，✕ 关闭 -->
-                    <Border Grid.Row="0" x:Name="KeypadTitleBar"
-                            Background="{DynamicResource ThemeChromeBackground}"
-                            CornerRadius="6,6,0,0" Cursor="SizeAll"
-                            PreviewMouseLeftButtonDown="KeypadTitleBar_PreviewMouseLeftButtonDown"
-                            PreviewMouseMove="KeypadTitleBar_PreviewMouseMove"
-                            PreviewMouseLeftButtonUp="KeypadTitleBar_PreviewMouseLeftButtonUp"
-                            PreviewTouchDown="KeypadTitleBar_PreviewTouchDown"
-                            PreviewTouchMove="KeypadTitleBar_PreviewTouchMove"
-                            PreviewTouchUp="KeypadTitleBar_PreviewTouchUp">
-                        <Grid>
-                            <TextBlock x:Name="KeypadTitleText" Text="数值输入"
-                                       FontSize="12" Foreground="{DynamicResource ThemeSecondaryText}"
-                                       VerticalAlignment="Center" Margin="10,0,0,0"/>
-                            <Button HorizontalAlignment="Right" Width="32" Height="30"
-                                    Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                    Foreground="{DynamicResource ThemeSecondaryText}"
-                                    Click="NumPadCancel_Click" ToolTip="关闭（放弃修改）">
-                                <TextBlock Text="&#xf00d;" FontFamily="{DynamicResource FASolid}" FontSize="12"/>
-                            </Button>
-                        </Grid>
-                    </Border>
-
-                    <!-- 数值预览区：弹出即全选，输入直接覆盖；点击/拖选后转入插入模式 -->
-                    <Border Grid.Row="1" Background="#333333" CornerRadius="4" Margin="6,6,6,4" Padding="8,4">
-                        <TextBox x:Name="NumericInput" Text="0"
-                                 FontSize="26" FontFamily="Consolas"
-                                 Foreground="White" Background="Transparent"
-                                 BorderThickness="0" CaretBrush="White"
-                                 TextAlignment="Right" VerticalContentAlignment="Center"
-                                 IsReadOnly="True"
-                                 IsInactiveSelectionHighlightEnabled="True"
-                                 IsReadOnlyCaretVisible="True"
-                                 InputMethod.IsInputMethodEnabled="False"
-                                 SelectionBrush="{DynamicResource ThemeAccentColor}" SelectionOpacity="0.7"
-                                 SelectionChanged="NumericInput_SelectionChanged"/>
-                    </Border>
-
-                    <!-- 数字键区 -->
-                    <Grid Grid.Row="2" Margin="2">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-
-                        <Button Grid.Row="0" Grid.Column="0" Content="7" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="0" Grid.Column="1" Content="8" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="0" Grid.Column="2" Content="9" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="0" Grid.Column="3" Content="DEL" Margin="2" FontSize="16" Click="NumPadDel_Click"/>
-
-                        <Button Grid.Row="1" Grid.Column="0" Content="4" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="1" Grid.Column="1" Content="5" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="1" Grid.Column="2" Content="6" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="1" Grid.Column="3" Content="CLR" Margin="2" FontSize="16" Click="NumPadClr_Click"/>
-
-                        <Button Grid.Row="2" Grid.Column="0" Content="1" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="2" Grid.Column="1" Content="2" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="2" Grid.Column="2" Content="3" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="2" Grid.Column="3" Content="±" Margin="2" FontSize="20" Click="NumPadSign_Click"/>
-
-                        <Button Grid.Row="3" Grid.Column="0" Content="0" Margin="2" FontSize="22" Click="NumPadKey_Click"/>
-                        <Button Grid.Row="3" Grid.Column="1" Content="." Margin="2" FontSize="22" Click="NumPadDot_Click"/>
-                        <Button Grid.Row="3" Grid.Column="2" Margin="2" FontSize="14" Click="NumPadLeft_Click" ToolTip="光标左移">
-                            <TextBlock Text="&#xf060;" FontFamily="{DynamicResource FASolid}"/>
-                        </Button>
-                        <Button Grid.Row="3" Grid.Column="3" Margin="2" FontSize="14" Click="NumPadRight_Click" ToolTip="光标右移">
-                            <TextBlock Text="&#xf061;" FontFamily="{DynamicResource FASolid}"/>
-                        </Button>
-
-                        <Button Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Content="取消" Margin="2" FontSize="16"
-                                Background="{DynamicResource ThemeDangerColor}" Foreground="White" Click="NumPadCancel_Click"/>
-                        <Button Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="2" Content="确认" Margin="2" FontSize="16"
-                                Background="#4CAF50" Foreground="White" Click="NumPadOk_Click"/>
-                    </Grid>
-
-                    <!-- 底部提示区 -->
-                    <TextBlock Grid.Row="3" Text="外接键盘可直接输入（自动转为控件内编辑）"
-                               Foreground="{DynamicResource ThemeSecondaryText}"
-                               FontSize="11" HorizontalAlignment="Center" Margin="0,2,0,4"/>
-                </Grid>
-            </Border>
+            <controls:NumericKeypadView x:Name="NumericKeypad"/>
         </Canvas>
     </Grid>
 </Window>

@@ -30,7 +30,7 @@ public partial class MainWindow
         // 浮动小键盘/就地编辑区域内的触摸必须原样放行：在此设 Handled=true 会取消 WPF 的
         // touch→mouse 提升，导致键盘按钮的 Click 永远不触发（键盘改成浮动后会盖在画面上，
         // 触点落在画面控件矩形内，HitTestWidget 会误命中并吞掉事件）。
-        if (IsPointOverKeypad(pt) || _editingWidget != null) return;
+        if (_keypad.ContainsPoint(pt) || _keypad.IsInlineEditing) return;
 
         // 弹窗（含遮罩）上的触摸原样放行：遮罩要能触发"点窗外关闭"、弹窗内控件要能正常点击；
         // 交给 HitTestWidget 会被判成画面控件而 Handled=true。

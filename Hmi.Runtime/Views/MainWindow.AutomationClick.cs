@@ -3,13 +3,16 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Hmi.Automation;
+using Hmi.Controls;
 using Hmi.Core;
+using Hmi.Runtime.Views.Controls;
 
 namespace Hmi.Runtime.Views;
 
@@ -39,7 +42,8 @@ public partial class MainWindow
         string Id, string Type, string Name,
         double X, double Y, double Width, double Height,
         bool Clickable, string? BindingKey,
-        string Layer, string ScreenId, string ScreenName);
+        string Layer, string ScreenId, string ScreenName,
+        string? Text = null, string? TextKey = null);
 
     /// <summary>`click_widget` / `click_at` 的结果（含点击前后的画面/弹窗差异，供调用方判断"有没有生效"）。</summary>
     internal sealed record AutomationClickResult(
@@ -96,6 +100,7 @@ public partial class MainWindow
             if (filter != null && !string.Equals(meta.ScreenId, filter.Id, StringComparison.Ordinal)) continue;
 
             var bounds = GetBoundsInHost(actual);
+            var (text, textKey) = WidgetTextProbe.Read(actual, widget);
             list.Add(new AutomationWidgetInfo(
                 widget.Id,
                 _widgetRegistry.GetDiscriminator(widget) ?? widget.GetType().Name,
@@ -103,7 +108,8 @@ public partial class MainWindow
                 bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 WidgetClickPlanner.IsClickable(widget),
                 (widget as IHasDataBinding)?.GetBindingKey(),
-                meta.Layer, meta.ScreenId, meta.ScreenName));
+                meta.Layer, meta.ScreenId, meta.ScreenName,
+                text, textKey));
         }
 
         return list;
@@ -116,6 +122,7 @@ public partial class MainWindow
         if (string.Equals(_currentBottomScreen?.Id, screenId, StringComparison.Ordinal)) return true;
         if (string.Equals(_currentMiddleScreen?.Id, screenId, StringComparison.Ordinal)) return true;
         if (string.Equals(_currentTopScreen?.Id, screenId, StringComparison.Ordinal)) return true;
+        if (string.Equals(_keypad.ActiveSurface?.SourceScreen?.Id, screenId, StringComparison.Ordinal)) return true;
 
         return _popups.Any(p => string.Equals(p.ScreenId, screenId, StringComparison.Ordinal));
     }
@@ -142,6 +149,9 @@ public partial class MainWindow
             foreach (var popup in _popups)
                 Tag(_project.FindScreen(popup.ScreenId), "popup");
         }
+
+        if (_keypad.ActiveSurface?.SourceScreen is { } keypadScreen)
+            Tag(keypadScreen, "keypad");
 
         return map;
     }
@@ -190,8 +200,10 @@ public partial class MainWindow
         var isDesignSpace = string.Equals(space, "screen", StringComparison.OrdinalIgnoreCase);
         var point = isDesignSpace ? ToHostPoint(ScreenHost, new Point(x, y)) : new Point(x, y);
 
-        // 与 Window_TouchDown 同口径：弹窗层（含遮罩）优先命中，其次才是画面
-        IInputElement? hit = _popups.Count > 0 ? PopupHost.InputHitTest(point) : null;
+        // 与 Window_TouchDown 同口径：谁在最上层谁先命中。
+        // 数字小键盘（ZIndex 900）浮在弹窗与画面之上，必须最先命中，否则坐标点击会穿透到下层控件。
+        IInputElement? hit = FloatingKeypadHost.InputHitTest(point);
+        hit ??= _popups.Count > 0 ? PopupHost.InputHitTest(point) : null;
         hit ??= ScreenHost.InputHitTest(point);
 
         if (hit is not FrameworkElement hitElement)
@@ -199,9 +211,9 @@ public partial class MainWindow
             return Fail($"坐标 ({x:0},{y:0}) 处没有可点击元素（空白/透明区域）");
         }
 
-        // 命中点常是按钮内部的 TextBlock：向上找带 Widget Tag 的可交互元素，
-        // 找不到（如弹窗遮罩）就用命中元素本身——遮罩的关闭逻辑就挂在自己身上。
-        var element = FindWidgetAncestor(hitElement) ?? hitElement;
+        // 命中点常是按钮内部的 TextBlock：向上找带 Widget Tag 的可交互元素；
+        // 键盘按钮没有 Widget Tag，退而找最近的 ButtonBase，保证 Click 能被派发。
+        var element = FindWidgetAncestor(hitElement) ?? FindButtonAncestor(hitElement) ?? hitElement;
         var widget = element.Tag as Widget;
 
         var before = ClickSnapshot();
@@ -285,6 +297,101 @@ public partial class MainWindow
             current = VisualTreeHelper.GetParent(current);
         }
         return null;
+    }
+
+    /// <summary>命中点若在键盘按钮内部的文字上，向上找最近的 ButtonBase（键盘按钮没有 Widget Tag）。</summary>
+    private static FrameworkElement? FindButtonAncestor(FrameworkElement element)
+    {
+        DependencyObject? current = element;
+        while (current != null)
+        {
+            if (current is System.Windows.Controls.Primitives.ButtonBase button) return button;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 数字小键盘的自动化视图：是否打开、视口位置/尺寸、每个按钮的中心坐标。
+    /// 键盘按钮不是 Widget，click_at 需要这份坐标才能稳定命中。
+    /// </summary>
+    internal object AutomationKeypadInfo()
+    {
+        var surface = _keypad.ActiveSurface;
+        if (!_keypad.IsOpen || surface == null)
+            return new { isOpen = false };
+
+        var buttons = new List<object>();
+        if (surface is ScreenKeypadSurface custom)
+        {
+            CollectCustomKeypadButtons(custom.ContentRoot!, buttons);
+            return new
+            {
+                isOpen = true,
+                isCustom = true,
+                screenId = custom.SourceScreen?.Id,
+                screenName = custom.SourceScreen?.Name,
+                left = Canvas.GetLeft(surface.Root),
+                top = Canvas.GetTop(surface.Root),
+                width = surface.Root.ActualWidth,
+                height = surface.Root.ActualHeight,
+                displayText = custom.DisplayText,
+                buttons,
+            };
+        }
+
+        CollectKeypadButtons(surface.Root, buttons);
+        return new
+        {
+            isOpen = true,
+            isCustom = false,
+            left = Canvas.GetLeft(surface.Root),
+            top = Canvas.GetTop(surface.Root),
+            width = surface.Root.ActualWidth,
+            height = surface.Root.ActualHeight,
+            buttons,
+        };
+    }
+
+    private void CollectKeypadButtons(DependencyObject root, List<object> buttons)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+
+            if (child is Button { IsVisible: true } button && button.Content is string text)
+            {
+                var center = button.TransformToVisual(this)
+                    .Transform(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
+                buttons.Add(new { text, x = center.X, y = center.Y });
+            }
+
+            CollectKeypadButtons(child, buttons);
+        }
+    }
+
+    private void CollectCustomKeypadButtons(DependencyObject root, List<object> buttons)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+
+            if (child is Button { IsVisible: true, Tag: FunctionKeyWidget key } button)
+            {
+                var center = button.TransformToVisual(this)
+                    .Transform(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
+                buttons.Add(new
+                {
+                    text = button.Content as string ?? key.Label,
+                    action = key.Action.ToString(),
+                    value = key.Value,
+                    x = center.X,
+                    y = center.Y,
+                });
+            }
+
+            CollectCustomKeypadButtons(child, buttons);
+        }
     }
 
     private void FlushUiEvents()

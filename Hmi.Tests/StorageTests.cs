@@ -53,6 +53,51 @@ public class StorageTests
     }
 
     /// <summary>
+    /// 多语言新增字段的往返契约：控件显式 TextKey 与运行端语种记忆都要随工程保存。
+    /// （旧工程的 @lang: 前缀迁移由 WidgetTextKeyMigration 负责，另有专项测试。）
+    /// </summary>
+    [Fact]
+    public async Task RoundTrip_LanguageFields_Preserved()
+    {
+        var project = new Project
+        {
+            Name = "I18nProj",
+            DefaultLanguage = "vi",
+        };
+        project.Languages["vi"] = "{\"Main.BtnStart.Text\":\"Bắt đầu\"}";
+        project.Runtime.LastLanguage = "vi";
+
+        var screen = new Screen { Name = "Main", ScreenNumber = 1 };
+        screen.Widgets.Add(new Hmi.Controls.TextLabelWidget
+        {
+            Name = "BtnStart",
+            Text = "",
+            TextKey = "Main.BtnStart.Text",
+        });
+        project.Screens.Add(screen);
+
+        var service = new ProjectService();
+        var dir = Path.Combine(Path.GetTempPath(), $"HmiTest_{Guid.NewGuid():N}");
+
+        try
+        {
+            await service.SaveAsync(project, dir);
+            var loaded = await service.LoadAsync(dir);
+
+            Assert.Equal("vi", loaded.DefaultLanguage);
+            Assert.Equal("vi", loaded.Runtime.LastLanguage);
+            Assert.True(loaded.Languages["vi"].Contains("Main.BtnStart.Text", StringComparison.Ordinal));
+
+            var label = Assert.IsType<Hmi.Controls.TextLabelWidget>(loaded.Screens[0].Widgets[0]);
+            Assert.Equal("Main.BtnStart.Text", label.TextKey);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    /// <summary>
     /// 地址偏移是新增的可缺省字段：必须能随工程往返保存，且加载后不携带运行期解析结果
     /// （否则换了索引变量仍读旧地址）。
     /// </summary>

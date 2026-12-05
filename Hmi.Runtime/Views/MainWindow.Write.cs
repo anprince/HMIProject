@@ -226,8 +226,18 @@ public partial class MainWindow
     /// "画面重建 → 停掉旧画面的音频"由调用点负责（见 RefreshScreen 的 _needsFullRender 分支）。
     /// </remarks>
     private void RegisterWidgetEvents(Panel root)
+        => RegisterWidgetEvents(EnumerateWidgets(root), refreshUserDisplays: true);
+
+    /// <summary>
+    /// 给单个已渲染元素注册交互事件——语言切换后按元素替换时用，避免整树重复订阅。
+    /// </summary>
+    private void RegisterWidgetEventsFor(FrameworkElement actual, Widget w)
+        => RegisterWidgetEvents(new[] { (actual, w) }, refreshUserDisplays: false);
+
+    private void RegisterWidgetEvents(
+        IEnumerable<(FrameworkElement actual, Widget w)> widgets, bool refreshUserDisplays)
     {
-        foreach (var (actual, w) in EnumerateWidgets(root))
+        foreach (var (actual, w) in widgets)
         {
             switch (w)
             {
@@ -470,7 +480,7 @@ public partial class MainWindow
 
         // 画面重建后回填「当前用户」显示元件（DisplayMode=CurrentUser）——
         // 登录状态在两次重建之间可能已经变化，不能只依赖 OnUserChanged 事件
-        RefreshUserDisplays();
+        if (refreshUserDisplays) RefreshUserDisplays();
     }
 
     /// <summary>确认写入：Clamp 到控件量程后按"直接地址/变量"两条路径下发（内部 Task.Run 后台写）。</summary>

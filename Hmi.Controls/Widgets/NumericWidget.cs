@@ -53,6 +53,10 @@ public sealed class NumericWidget : DataBoundWidget, IHasBorder, IHasFont, IHasI
     [Category("行为"), DisplayName("允许输入"), Description("允许输入：点击弹出数字小键盘写回PLC；关闭则仅只读显示"), WidgetEditor("Boolean")]
     public bool AllowInput { get; set; }
 
+    [Category("行为"), DisplayName("自定义键盘"), Description("键盘画面 Id；留空使用工程默认键盘，工程默认也为空时使用系统小键盘"),
+     WidgetEditor("ScreenSelector")]
+    public string KeypadScreenId { get; set; } = "";
+
     [Category("数据"), DisplayName("绑定变量"), Description("绑定的PLC变量名")]
     public override string TagName { get; set; } = "";
     [Category("数据"), DisplayName("数据来源"), Description("数据来源：变量（从工程变量表读取）或直接地址（直连PLC）"), WidgetEditor("ComboBox", Options = new[] { "Variable:变量", "DirectAddress:直接地址" })]
@@ -67,8 +71,10 @@ public sealed class NumericWidget : DataBoundWidget, IHasBorder, IHasFont, IHasI
     [Category("数据"), DisplayName("小数位"), Description("显示小数位数"),
      WidgetEditor("Numeric", Min = 0, Max = 10)]
     public int Decimals { get; set; } = 1;
-    [Category("数据"), DisplayName("单位"), Description("显示单位（如℃、mm）")]
+    [Category("数据"), DisplayName("单位"), Description("显示单位（如℃、mm）（单位Key 为空时使用）")]
     public string Unit { get; set; } = "";
+    [Category("多语言"), DisplayName("单位Key"), Description("单位的多语言词条 Key；留空则直接显示单位"), WidgetEditor("LangKey")]
+    public string? UnitKey { get; set; }
 
     [Category("数据"), DisplayName("最小值"), Description("最小值限制"), WidgetEditor("Numeric")]
     public double Min { get; set; } = 0;

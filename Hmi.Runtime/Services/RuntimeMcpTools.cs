@@ -9,7 +9,7 @@ namespace Hmi.Runtime.Services;
 
 /// <summary>
 /// 运行端 MCP 工具。读工具需 <see cref="AutomationPermissions.Read"/>，
-/// 写/仿真/确认报警需 <see cref="AutomationPermissions.WriteRuntime"/>。
+/// 写/仿真/确认报警/切换语种需 <see cref="AutomationPermissions.WriteRuntime"/>。
 /// </summary>
 /// <remarks>
 /// 所有写操作都经 <c>MainWindow.AutomationWrite</c> → 私有 <c>PerformWrite</c>，
@@ -38,6 +38,8 @@ public sealed class RuntimeMcpTools
             : null,
         userManagementEnabled = _host.Window.AutomationUserManagementEnabled,
         activeAlarms = _host.Window.AutomationActiveAlarms().Count,
+        language = _host.Window.AutomationCurrentLanguage,
+        availableLanguages = _host.Window.AutomationAvailableLanguages,
     })));
 
     [McpServerTool, Description("变量质量位汇总：总数、Good 数、非 Good 变量清单（排障首查：谁在 CommError / Bad）")]
@@ -189,6 +191,21 @@ public sealed class RuntimeMcpTools
             }
         }));
 
+    [McpServerTool, Description("切换运行端界面语种（需 WriteRuntime）。lang 取自 runtime_status.availableLanguages；切换会关闭已打开的弹窗，语种随退出保存到工程")]
+    public string set_language([Description("语言代码，如 zh / en")] string lang)
+        => GuardWrite("set_language", new { lang }, () => _host.OnUi(() =>
+        {
+            var result = _host.Window.AutomationSetLanguage(lang);
+            return AutomationJson.Serialize(new
+            {
+                ok = result.Ok,
+                changed = result.Changed,
+                language = result.Language,
+                available = result.Available,
+                error = result.Error,
+            });
+        }));
+
     [McpServerTool, Description("列出当前打开的弹窗（画面/标题/打开时刻/是否模态/来源）。排查「弹窗为什么没出来 / 为什么关不掉」的第一步")]
     public string list_popups() => Guard("list_popups", null, () => AutomationJson.Serialize(_host.OnUi(() =>
         _host.Window.AutomationPopupList().Select(p => new
@@ -245,7 +262,7 @@ public sealed class RuntimeMcpTools
 
     // ─── 控件与点击 ───
 
-    [McpServerTool, Description("列出画面上的控件（Id/类型/名称/位置尺寸/是否可点击/绑定变量/所属图层），是 click_widget 取目标的入口。默认返回当前画面 + 打开中的弹窗")]
+    [McpServerTool, Description("列出画面上的控件（Id/类型/名称/位置尺寸/是否可点击/绑定变量/所属图层）；文本类控件额外返回 text/textKey（渲染后的实际文案，可直接验证语种切换）。默认返回当前画面 + 打开中的弹窗")]
     public string list_widgets(
         [Description("可选：画面（Id / 名称 / 编号）；省略 = 当前画面的可见控件")] string? screen = null,
         [Description("是否包含打开中的弹窗里的控件（默认 true）")] bool includePopups = true)
@@ -270,6 +287,8 @@ public sealed class RuntimeMcpTools
                     height = Math.Round(w.Height, 1),
                     clickable = w.Clickable,
                     bindingKey = w.BindingKey,
+                    text = w.Text,
+                    textKey = w.TextKey,
                     layer = w.Layer,
                     screenId = w.ScreenId,
                     screenName = w.ScreenName,
@@ -325,6 +344,10 @@ public sealed class RuntimeMcpTools
                 })
                 : AutomationJson.Serialize(new { ok = false, error = result.Error });
         }));
+
+    [McpServerTool, Description("数字小键盘状态：是否打开、视口位置/尺寸与每个带文字按钮的中心坐标（供 click_at 精确点击）")]
+    public string keypad_info() => Guard("keypad_info", null, () => AutomationJson.Serialize(
+        _host.OnUi(() => _host.Window.AutomationKeypadInfo())));
 
     [McpServerTool, Description("列出当前活动报警（Id/消息/优先级/变量/触发时间/事件类型/确认人）")]
     public string list_active_alarms() => Guard("list_active_alarms", null, () => AutomationJson.Serialize(

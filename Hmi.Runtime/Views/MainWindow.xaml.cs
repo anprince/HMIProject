@@ -13,6 +13,7 @@ using Hmi.Controls;
 using Hmi.Core;
 using Hmi.Drivers;
 using Hmi.Engine;
+using Hmi.Runtime.Views.Controls;
 using Hmi.Scripting;
 using Hmi.Storage;
 
@@ -73,6 +74,9 @@ public partial class MainWindow : Window, IDisposable
     // SHModbusPro 生命周期服务（实现在 Hmi.Drivers.ShModbusProService，本窗口仅 Start/Stop）
     private readonly Hmi.Core.IShModbusProService _modbus;
 
+    /// <summary>数字小键盘会话宿主（视图 + 编辑器 + 定位/就地编辑）。</summary>
+    private readonly NumericKeypadPresenter _keypad;
+
     /// <summary>标题栏+状态栏高度补偿（px）</summary>
     private const double ChromeHeight = 60; // 32 title + 28 status
 
@@ -96,6 +100,12 @@ public partial class MainWindow : Window, IDisposable
         ScriptScheduler scriptScheduler)
     {
         InitializeComponent();
+
+        _keypad = new NumericKeypadPresenter(
+            FloatingKeypadHost, ScreenHost,
+            new ProjectKeypadSurfaceFactory(NumericKeypad, () => _project, renderer),
+            message => StatusMessageText.Text = message,
+            FontFamily);
 
         _projectService = projectService;
         _dm = deviceManager;
@@ -158,6 +168,9 @@ public partial class MainWindow : Window, IDisposable
             await Task.Yield();
             SetupUITimer();
             RefreshScreen();
+
+            // 诊断：首帧渲染后确认界面语种（现场排查"为什么还是中文"）
+            Logger.Info("[Language] 首帧渲染完成: 当前={Lang}", _localizer.CurrentLanguage);
         }
         catch (ProjectFormatException formatEx)
         {
@@ -232,21 +245,98 @@ public partial class MainWindow : Window, IDisposable
             DragMove();
     }
 
+    private LanguageSelector? _langSelector;
+
     private void SetupLanguage()
     {
-        // 将 LanguageSelector 添加到状态栏
-        var selector = new LanguageSelector(_localizer);
-        LangSelectorHost.Content = selector;
+        // 语言下拉挂到状态栏。词条要等工程加载后才可用，所以这里只建控件，
+        // 列表与选中项统一在 ApplyStartupLanguage() 里刷新（否则下拉永远是空的）。
+        _langSelector = new LanguageSelector(_localizer);
+        LangSelectorHost.Content = _langSelector;
 
-        // 语言切换时重新刷新画面
+        // 语言切换：默认语种记忆 + 增量刷文本（不再无条件整屏重建，避免丢输入焦点/滚动位置）
         _localizer.LanguageChanged += () =>
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                _needsFullRender = true;
-                RefreshScreen();
+                // 只改内存；退出时由 KickOffRepackageAndShutdown 随工程一起写回 .hproj
+                if (_project != null && !string.IsNullOrEmpty(_localizer.CurrentLanguage))
+                    _project.Runtime.LastLanguage = _localizer.CurrentLanguage;
+
+                RefreshLocalizedTextsOnLanguageChange();
             }));
         };
+    }
+
+    /// <summary>
+    /// 语言切换后的重绘：纯文本控件原地改文案，渲染期生成表头的复杂控件按元素替换；
+    /// 只有拿不到父容器或重建抛异常时才退回整屏重建。
+    /// </summary>
+    private void RefreshLocalizedTextsOnLanguageChange()
+    {
+        // 首屏还没渲染（启动时 ApplyStartupLanguage 会触发一次）：交给随后的首次渲染，
+        // 渲染器本来就会按当前语言解析。
+        if (ScreenHost.Children.Count == 0) return;
+
+        // 弹窗里的文案也是渲染期生成的，先关掉（用户切完语言需要时重新打开）
+        CloseAllPopups(PopupCloseReason.LanguageSwitch, rebuildPolling: false);
+
+        // 键盘画面/标题也是渲染期生成的：收起，下次打开按新语言重建
+        CloseNumericInput();
+
+        foreach (var (widget, element) in _renderer.RefreshLocalizedTexts(ScreenHost))
+        {
+            var parent = element.Parent as Panel;
+            var index = parent?.Children.IndexOf(element) ?? -1;
+            if (parent == null || index < 0)
+            {
+                _needsFullRender = true;
+                break;
+            }
+
+            try
+            {
+                var fresh = _renderer.Render(widget, false);
+                parent.Children[index] = fresh;
+                RegisterWidgetEventsFor(fresh, widget);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "[Language] 控件按元素重建失败，回退整屏重建: widget={Widget}",
+                    widget.GetType().Name);
+                _needsFullRender = true;
+                break;
+            }
+        }
+
+        RefreshScreen();
+    }
+
+    /// <summary>
+    /// 启动/加载工程后确定界面语言：上次选择的语种 → 工程默认语言 → 第一个可用语言。
+    /// 同时刷新语言下拉的列表与选中项（词条此时才加载完成）。
+    /// </summary>
+    private void ApplyStartupLanguage()
+    {
+        var available = _localizer.GetLanguages().ToList();
+        if (available.Count == 0)
+        {
+            Logger.Warn("[Language] 工程没有可用语言表，界面语种保持默认（{Lang}）", _localizer.CurrentLanguage);
+            return;
+        }
+
+        var preferred = LanguageResolver.Resolve(available, _project?.Runtime.LastLanguage,
+            _project?.DefaultLanguage);
+        if (preferred == null) return;
+
+        Logger.Info("[Language] 可用={Available} 上次={Last} 工程默认={Default} → 选中={Chosen}",
+            string.Join(",", available), _project?.Runtime.LastLanguage ?? "(无)",
+            _project?.DefaultLanguage ?? "(无)", preferred);
+
+        if (!string.Equals(_localizer.CurrentLanguage, preferred, StringComparison.Ordinal))
+            _localizer.SetLanguage(preferred);
+
+        _langSelector?.RefreshList();
     }
 
     /// <summary>写审计日志（fire-and-forget）：同时推入内存缓冲供 EventDisplay 实时显示，并落库持久化</summary>
@@ -448,7 +538,10 @@ public partial class MainWindow : Window, IDisposable
         // 初始化多语言：内建词条打底 + 工程语言表按 key 覆盖。
         // 不能二选一：老工程的 .hproj 里存着它保存当时的语言表，新增控件文案会查不到而显示出键名
         //（实测：历史报警控件的表头显示 history_col_time）。合并后老工程自动拿到新词条，用户改过的翻译仍然优先。
-        _localizer.Initialize(Hmi.Core.BuiltInLanguagePack.Merge(_project.Languages));
+        _localizer.Initialize(Hmi.Core.BuiltInLanguagePack.Merge(_project.Languages), _project.DefaultLanguage);
+
+        // 词条就绪后才能决定界面语种并刷新下拉（构造期调用时列表还是空的）
+        ApplyStartupLanguage();
 
         // 初始化用户认证（从工程加载用户列表）
         InitializeAuth(_project.Users, _project.Runtime.SessionTimeoutMinutes);
@@ -796,26 +889,11 @@ public partial class MainWindow : Window, IDisposable
 
     // ─── 浮动定位与拖动 ───
 
-
-
-    private void SetKeypadPosition(double left, double top)
-    {
-        var kw = NumericKeypadOverlay.Width;
-        var kh = NumericKeypadOverlay.Height;
-        var maxLeft = Math.Max(8, FloatingKeypadHost.ActualWidth - kw - 8);
-        var maxTop = Math.Max(8, FloatingKeypadHost.ActualHeight - kh - 8);
-        Canvas.SetLeft(NumericKeypadOverlay, Math.Clamp(left, 8, maxLeft));
-        Canvas.SetTop(NumericKeypadOverlay, Math.Clamp(top, 8, maxTop));
-    }
-
-    /// <summary>窗口尺寸变化：未手动拖动过则重新跟随控件，否则仅夹取回可视区。</summary>
+    /// <summary>窗口尺寸变化：委托小键盘宿主重新跟随/夹取。</summary>
     private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (NumericKeypadOverlay.Visibility != Visibility.Visible) return;
-        if (!_keypadUserMoved && _numericOwner != null)
-            PositionKeypadNear(_numericOwner);
-        else
-            SetKeypadPosition(Canvas.GetLeft(NumericKeypadOverlay), Canvas.GetTop(NumericKeypadOverlay));
+        if (_keypad is null) return; // 构造期间 XAML 解析可能先触发一次
+        _keypad.OnHostSizeChanged();
     }
 
 

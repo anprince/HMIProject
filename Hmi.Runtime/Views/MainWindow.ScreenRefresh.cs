@@ -46,7 +46,7 @@ public partial class MainWindow
         if (_needsFullRender)
         {
             // 重建视觉树前先收起数字键盘/就地编辑框：就地编辑框挂在 ScreenHost 上，
-            // 若被 Clear 掉而状态未复位，会残留 _editingWidget 引用导致控件永久隐藏。
+            // 若被 Clear 掉而状态未复位，会残留编辑会话引用导致控件永久隐藏。
             CloseNumericInput();
 
             var layered = _renderer.RenderLayered(_currentBottomScreen, _currentMiddleScreen,
@@ -141,7 +141,7 @@ public partial class MainWindow
             if (child is FrameworkElement fe && fe.Tag is Widget w)
             {
                 // 编辑中的控件暂停刷新：否则 200ms 轮询会用 PLC 值覆盖用户正在输入的内容
-                if (!ReferenceEquals(w, _numericWidget) && !ReferenceEquals(w, _editingWidget))
+                if (!_keypad.IsEditing(w))
                 {
                     var actual = UnwrapBorderRadius(fe);
                     // 权限灰显：用户安全级别低于控件要求时禁用
@@ -252,12 +252,22 @@ public partial class MainWindow
 
         switch (w)
         {
-            case NumericWidget nw when !string.IsNullOrEmpty(bindingKey)
-                && values.TryGetValue(bindingKey, out var ntv):
+            case NumericWidget nw:
                 // 数值控件：AllowInput=false 渲染为 Border+TextBlock；AllowInput=true 渲染为 Button(Content=TextBlock)
-                var numVal = RawValue.ToDouble(ntv.Raw);
-                var numText = numVal.ToString($"F{nw.Decimals}");
-                numText = string.IsNullOrEmpty(nw.Unit) ? numText : $"{numText} {nw.Unit}";
+                double? numVal = null;
+                if (!string.IsNullOrEmpty(bindingKey) && values.TryGetValue(bindingKey, out var ntv))
+                    numVal = RawValue.ToDouble(ntv.Raw);
+                else if (string.IsNullOrEmpty(bindingKey))
+                    // 未绑定变量的数值控件没有缓存可读：显示本地确认值（没有则显示控件默认值）。
+                    // 否则运行端永远是个空框，与设计态（显示默认值）不一致，输入确认后也看不到结果。
+                    numVal = _localNumericValues.TryGetValue(nw.Id, out var localValue)
+                        ? localValue
+                        : nw.DefaultValue;
+                if (numVal is null) break;
+
+                var numText = numVal.Value.ToString($"F{nw.Decimals}");
+                var unit = _renderer.ResolveWidgetText(nw.Unit, nw.UnitKey);
+                numText = string.IsNullOrEmpty(unit) ? numText : $"{numText} {unit}";
                 // AllowInput=false 时渲染成 Border + TextBlock（见 ScreenRenderer.RenderNumeric）：
                 // 这个 Border 不是圆角包裹层、不带 Widget Tag，UnwrapBorderRadius 不会穿透它，
                 // 所以必须在这里认它的 Child。历史实现只判 TextBlock / Button，
@@ -377,8 +387,9 @@ public partial class MainWindow
 
             case ToggleSwitchWidget ts when !string.IsNullOrEmpty(bindingKey)
                 && values.TryGetValue(bindingKey, out var sv):
-                // 视觉状态（轨道色/圆钮侧/文字）与设计态共用同一函数（ScreenRenderer.ApplyToggleState）
-                ScreenRenderer.ApplyToggleState(fe, ts, RawValue.ToBool(sv.Raw));
+                // 视觉状态（轨道色/圆钮侧/文字）与设计态共用同一函数（ScreenRenderer.ApplyToggleState）；
+                // 解析器必须一起传，否则 OnText/OffText 用 Key 时值一变就退回显示键名
+                ScreenRenderer.ApplyToggleState(fe, ts, RawValue.ToBool(sv.Raw), _renderer.Translate);
                 break;
 
             case ClockWidget cw:

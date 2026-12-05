@@ -119,12 +119,14 @@ MCP 客户端配置（stdio）：
 
 ### 工具
 
-Studio（30 个）：
-- 读：`studio_status` / `list_widget_types` / `get_project_info` / `list_screens` / `get_screen` / `list_tags` / `list_devices` / `list_alarms` / `check_project` / `analyze_layout` / `render_screen`
-- 写：`new_project` / `open_project` / `generate_project_from_config` / `add_widget` / `update_widget` / `delete_widget` / `move_widget` / `select_widget` / `undo` / `redo` / `save_project`
+Studio（32 个，含探针）：
+- 读：`studio_status` / `list_widget_types` / `get_project_info` / `list_screens` / `get_screen` / `list_tags` / `list_devices` / `list_alarms` / `check_project` / `analyze_layout` / `render_screen` / `set_preview_language`（切换设计画布预览语种，不改工程数据）
+- 写：`new_project` / `open_project` / `generate_project_from_config` / `add_widget` / `update_widget` / `delete_widget` / `move_widget` / `select_widget` / `undo` / `redo` / `save_project` / `generate_language_keys`（dryRun=true 只预览；false 把原文写入默认语言词条表，其它语言建空条目待翻译；不进撤销栈）
 - 画面：`open_screen`（切换当前编辑画面，之后的写操作都作用于它）/ `add_screen`（新建画面）/ `update_screen`（改画面属性：名称 / 分辨率 / 底层 / 中层 / 顶层引用 / 遮罩 / 最低安全级别，可撤销）
 - 用户：`list_users` / `add_user` / `update_user` / `delete_user`（与 Studio「用户管理」对话框同一套校验：用户名唯一 + 至少一个启用管理员）
 - 探针：`automation_probe`
+
+> `render_screen` 使用 Studio 当前预览语种出图（可用 `set_preview_language` 切换）；CLI/离线出图使用工程 `DefaultLanguage`。
 
 `generate_project_from_config(configPath, outputPath?, openAfterGenerate=true, overwrite=false, profile?)`：
 - 调用共享 `Hmi.ProjectGeneration` 库，从 PLC 变量表 + 配置批量生成完整 `.hproj`；
@@ -136,13 +138,13 @@ Studio（30 个）：
 `open_project(path)`：无对话框打开已有 `.hproj` 或开发目录；当前工程脏时拒绝。
 用户手改保存后，继续用 `get_screen` / `update_widget` / `save_project` 修改当前工程，不要重跑生成器。
 
-Runtime（27 个）：
-- 读：`runtime_status` / `dump_tag_quality` / `read_tag` / `dump_trend` / `dump_history` / `list_screens` / `navigate` / `list_widgets` / `list_popups` / `list_active_alarms` / `screenshot` / `script_status`
-- 写：`write_tag` / `set_sim_value` / `set_sim_behavior` / `ack_alarm` / `open_popup` / `close_popup` / `click_widget` / `click_at`
+Runtime（29 个，含探针）：
+- 读：`runtime_status` / `dump_tag_quality` / `read_tag` / `dump_trend` / `dump_history` / `list_screens` / `navigate` / `list_widgets` / `list_popups` / `list_active_alarms` / `screenshot` / `script_status` / `keypad_info`
+- 写：`write_tag` / `set_sim_value` / `set_sim_behavior` / `ack_alarm` / `open_popup` / `close_popup` / `click_widget` / `click_at` / `set_language`
 - 用户与会话：`list_users` / `current_user` / `check_permission`（读）；`login` / `logout` / `change_password`（需 WriteRuntime——登录改的是操作员会话，不碰变量，但通道上仍按写权限闸门管理；**只读部署下无法远程登录**，被画面安全级别拦住的 navigate 会提示这一点）
 - 探针：`automation_probe`
 
-> 两端各含 1 个 `automation_probe` 探针（Studio 30、Runtime 21 的计数都含它）。
+> 两端各含 1 个 `automation_probe` 探针（Studio 32、Runtime 29 的计数都含它；实测 `tools/list` 与本节一致）。
 >
 > `new_project(name, width?, height?, path?)`：无人值守地新建工程（不弹任何对话框），默认 1024×768，
 > 自动带 Screen1、默认报警组与 admin / eng / operator 三个默认账号。
@@ -180,17 +182,42 @@ Runtime（27 个）：
 
 点击（`list_widgets` / `click_widget` / `click_at`）：点画面元件等价于操作员点一下，两条路各有分工——
 
+- `list_widgets` 对文本类控件（`TextLabel` / `Button` / `ScrollLabel` / `ToggleSwitch`）额外返回 `text` 与 `textKey`：
+  `text` 是**渲染后的实际文案**（已解析多语言、Key 缺失时回退原文），可直接用于断言界面文案，不必截图读图。
 - `click_widget(id)`（默认 `mode:"invoke"`）直接触发元件自己的点击事件：**不动鼠标、不要求前台**，
   验的是"控件接线对不对"（点按钮是否写值/跳画面/开弹窗/触发脚本）。返回点击前后的画面与弹窗差异。
 - `click_widget(id, mode:"input")` 在元件中心发真实鼠标点击：验命中测试、Z 序、遮挡；
   要求运行端在前台，**否则直接拒绝发送**（避免把点击打到别的程序上）。
-- `click_at(x, y)` 先做真实命中测试（弹窗遮罩优先，其次画面）再对命中元素派发：专门验
-  "弹窗遮罩是否吃掉下层点击""层级谁在上"，不移动鼠标。
+- `click_at(x, y)` 先做真实命中测试（**数字小键盘层优先**，其次弹窗遮罩，最后画面）再对命中元素派发：
+  专门验"弹窗遮罩是否吃掉下层点击""层级谁在上"，不移动鼠标。小键盘按钮不是 Widget，用 `keypad_info`
+  取每个按钮的视口中心坐标后再点；命中键盘时返回 `hit.type="Button"`。
+- `keypad_info`：数字小键盘是否打开、视口位置/尺寸、当前输入文本。系统键盘返回带文字按钮的
+  `text/x/y`；自定义键盘额外返回 `isCustom=true`、`screenId/screenName`、`displayText`，以及每个
+  FunctionKey 的 `text/action/value/x/y`。键盘收起时返回 `{ "isOpen": false }`。
+- 自定义键盘打开时，`list_widgets` 会额外返回 `layer="keypad"` 的 `FunctionKey` / `KeypadDisplay`；
+  可直接用 `click_widget` 按名称/Id 点击功能键，或用 `keypad_info` 的坐标 `click_at`。
 
 注意 `invoke` 通过 ≠ 真机能点到（可能被弹窗/遮罩挡住），验遮挡请用 `click_at` 或 `mode:"input"`；
 只读显示类控件（文本/指示灯/趋势等）不支持点击，改用 `write_tag`。
 
 典型验收套路：`list_widgets` 取 Id → `click_widget(id)` → `screenshot` 看图确认 → 需要时再点弹窗里的按钮。
+
+语种切换（`set_language`）：等价于操作员在状态栏语言下拉里选一项。
+
+- 先读 `runtime_status` 的 `language` / `availableLanguages`；`lang` 必须是清单里的值（去首尾空白、忽略大小写，命中后按清单里的写法生效）。
+- 返回 `changed=false` 表示本来就是这个语种（不重绘）；成功切换时画面**立即刷新**（纯文本控件原地改、复杂控件按元素重建）。
+- **切换会关闭已打开的弹窗**：弹窗内的文案是渲染期生成的，没有原地改的路径。
+- 语种只记进内存，**退出时随 `.hproj` 写回**（`runtime.lastLanguage`），不立即落盘；下次启动按「上次选择 → 工程默认语种 → 第一个可用」决定。
+- Demo 模式（未加载工程）没有词条可切，返回 `{ "ok": false, "error": "..." }`。
+- 需 **WriteRuntime**：只读部署下无法远程切语种（与 `navigate` / `login` 同口径）。
+
+典型验收套路：`runtime_status` 读清单 → `set_language("en")` → `screenshot` 看英文文案 → `set_language("zh")` 切回；
+画面里的**字面量文本不会变**，只有带 `文本Key` 的控件跟随语种，验收时以这一点区分「没生效」和「没配置」。
+
+自动化闭环（不需要看图）：`pwsh -File Hmi.Mcp/scripts/smoke-runtime-language.ps1`
+（需运行端在跑、工程 ≥2 个语种、当前画面有带 `文本Key` 的文本控件；可用 `-McpExe` 指向 Debug 构建）。
+脚本逐语种切换后用 `list_widgets.text` 比对文案——**各语种文案相同、文案为空、显示了键名本身、
+重复切换未返回 `changed=false`、未知语种未被拒**，任一条不满足都会失败；结束时自动恢复进入时的语种。
 
 Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 
@@ -223,7 +250,7 @@ Studio 写工具的三条行为约定（都由真机回归脚本覆盖）：
 - **默认关闭**：未开启时端点不存在。
 - **权限分级**：读 / 改工程 / 写运行时变量三级独立开关；越权返回明确中文错误。
 - **脱敏**：工具返回值经白名单投影，不含 `AgentSettings.ApiKey`、`User.PasswordHash`、`DeviceConfig.Options` 的值。
-- **可撤销**：agent 的所有工程改动都进 Undo 栈，用户可 Ctrl+Z 回退。
+- **可撤销**：agent 对控件与画面属性的改动进 Undo 栈，用户可 Ctrl+Z 回退；例外：`add_screen`、`generate_language_keys`、`new_project` / `open_project` / `generate_project_from_config`（工程生命周期/批量操作不进撤销栈）。
 - **审计**：每次调用落 NLog（`Logs/Studio-*.log`），MCP 宿主自身的异常另落 `%LOCALAPPDATA%\HmiStudio\automation.log`。
 
 > ⚠️ Runtime 的写权限等价于把操作员的手伸到画面上。**生产环境建议只开 Read**，需要写时临时开启。

@@ -148,7 +148,10 @@ public partial class MainWindow
         {
             var widget = popup.Source as PopupWindowWidget;
             var screenName = _project?.FindScreen(popup.ScreenId)?.Name ?? "";
-            var title = string.IsNullOrWhiteSpace(widget?.Title) ? screenName : widget!.Title;
+            var title = widget == null
+                ? screenName
+                : _renderer.ResolveWidgetText(widget.Title, widget.TitleKey);
+            if (string.IsNullOrWhiteSpace(title)) title = screenName;
 
             return (popup.ScreenId, screenName, title, popup.OpenedAt,
                 widget?.DimBackground ?? false, popup.FromAutomation, widget?.AutoCloseSeconds ?? 0);
@@ -204,18 +207,21 @@ public partial class MainWindow
     internal IReadOnlyList<ScriptStatusEntry> AutomationScriptStatus()
         => _scriptExecutor.GetMetricsSnapshot();
 
-    /// <summary>供截图使用的画面宿主元素（ScreenHost Canvas）。</summary>
     /// <summary>
-    /// 供截图使用的画面宿主元素：有弹窗时返回"画面 + 弹窗层"的合成元素。
+    /// 供截图使用的画面宿主元素：有弹窗或数字键盘可见时返回"画面 + 弹窗层 + 数字键盘层"的合成元素。
     /// </summary>
     /// <remarks>
     /// 弹窗画在独立的 <c>PopupHost</c> 里（不随 ScreenHost 滚动，Z 序也更高），
     /// 只截 ScreenHost 会导致"点了弹窗、截图里却没有弹窗"——验收时会被误判成点击没生效。
-    /// 合成用 VisualBrush 复制两块已渲染的视觉树，尺寸仍是画面设计尺寸（不含标题栏/状态栏）。
+    /// 数字键盘同理：它浮在 <c>FloatingKeypadHost</c> 里，不截就看不到"键盘是否弹出"。
+    /// 合成用 VisualBrush 复制已渲染的视觉树，尺寸仍是画面设计尺寸（不含标题栏/状态栏）。
     /// </remarks>
     internal System.Windows.FrameworkElement AutomationScreenHostElement
-        => _popups.Count == 0 ? ScreenHost : BuildScreenshotComposite();
+        => _popups.Count == 0 && !_keypad.IsOpen
+            ? ScreenHost
+            : BuildScreenshotComposite();
 
+    /// <summary>合成截图元素 = 画面 + 弹窗层（<c>PopupHost</c>）+ 数字键盘层（<c>FloatingKeypadHost</c>）。</summary>
     private System.Windows.FrameworkElement BuildScreenshotComposite()
     {
         var width = ScreenHost.Width > 0 ? ScreenHost.Width : _currentMainScreen.Width;
@@ -244,6 +250,31 @@ public partial class MainWindow
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                 VerticalAlignment = System.Windows.VerticalAlignment.Top,
                 Fill = new System.Windows.Media.VisualBrush(PopupHost)
+                {
+                    Stretch = System.Windows.Media.Stretch.None,
+                    AlignmentX = System.Windows.Media.AlignmentX.Left,
+                    AlignmentY = System.Windows.Media.AlignmentY.Top,
+                },
+            });
+        }
+
+        if (_keypad.IsOpen
+            && FloatingKeypadHost.ActualWidth > 0 && FloatingKeypadHost.ActualHeight > 0)
+        {
+            // 键盘宿主不在画面坐标系里（它挂在标题栏下方的根 Grid 上），直接铺满会把键盘整体下移一个标题栏高度。
+            // 键盘宿主比画面多出标题栏偏移，所以尺寸要把偏移加回来（否则画面底部/右侧那一条永远画不到键盘），
+            // 再用负 Margin 把原点对齐；溢出的顶部由位图自然裁掉。
+            var keypadOffset = ScreenHost.TransformToVisual(FloatingKeypadHost)
+                .Transform(new System.Windows.Point(0, 0));
+
+            grid.Children.Add(new System.Windows.Shapes.Rectangle
+            {
+                Width = width + keypadOffset.X,
+                Height = height + keypadOffset.Y,
+                Margin = new System.Windows.Thickness(-keypadOffset.X, -keypadOffset.Y, 0, 0),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                VerticalAlignment = System.Windows.VerticalAlignment.Top,
+                Fill = new System.Windows.Media.VisualBrush(FloatingKeypadHost)
                 {
                     Stretch = System.Windows.Media.Stretch.None,
                     AlignmentX = System.Windows.Media.AlignmentX.Left,
@@ -339,5 +370,52 @@ public partial class MainWindow
 
         sim.Register(tag, current, next);
         return true;
+    }
+
+    // ─── 界面语种（MCP set_language）───
+
+    /// <summary>语种切换结果：MCP 需要区分「成功 / 本来就是这个语种 / 失败」，并回传可用清单。</summary>
+    internal readonly record struct AutomationLanguageResult(
+        bool Ok, bool Changed, string Language, IReadOnlyList<string> Available, string? Error);
+
+    /// <summary>当前界面语种。</summary>
+    internal string AutomationCurrentLanguage => _localizer.CurrentLanguage;
+
+    /// <summary>当前可用语种（内建中英词条 + 工程语言表的合并结果）。</summary>
+    internal IReadOnlyList<string> AutomationAvailableLanguages => _localizer.GetLanguages().ToList();
+
+    /// <summary>
+    /// 切换界面语种（等价于操作员在状态栏下拉里选一项）。
+    /// </summary>
+    /// <remarks>
+    /// 复用 <see cref="RefreshLocalizedTextsOnLanguageChange"/>：纯文本控件原地改、复杂控件按元素重建、关闭弹窗。
+    /// 工具内同步刷新一次，保证调用返回时画面已更新；<c>LanguageChanged</c> 回调还会再刷一次（幂等，代价可忽略）。
+    /// 语种只记进内存 <c>RuntimeSettings.LastLanguage</c>，退出时随工程写回 .hproj。
+    /// </remarks>
+    internal AutomationLanguageResult AutomationSetLanguage(string? language)
+    {
+        var available = AutomationAvailableLanguages;
+        var current = _localizer.CurrentLanguage;
+
+        if (_project == null)
+            return new(false, false, current, available, "运行端尚未加载工程（Demo 模式没有词条，无法切换语种）");
+
+        if (available.Count == 0)
+            return new(false, false, current, available, "当前没有可用语种");
+
+        if (!LanguageResolver.TryMatch(available, language, out var applied))
+            return new(false, false, current, available,
+                $"未知语言 \"{language}\"；可用：{string.Join(", ", available)}");
+
+        var changed = !string.Equals(applied, current, StringComparison.Ordinal);
+        if (changed)
+        {
+            _localizer.SetLanguage(applied);
+            RefreshLocalizedTextsOnLanguageChange();
+            _langSelector?.RefreshList();
+            _project.Runtime.LastLanguage = applied;
+        }
+
+        return new(true, changed, _localizer.CurrentLanguage, available, null);
     }
 }

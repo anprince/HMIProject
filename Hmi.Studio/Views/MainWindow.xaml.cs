@@ -118,6 +118,54 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    /// <summary>
+    /// 属性面板 LangKey 编辑器的"＋"：把建议 Key 写进工程每种语言的空词条，再回填控件的 *Key 属性。
+    /// 属性回填走 <c>PropertyItem.Value</c>，与普通属性编辑同一条 Undo/脏标记通道。
+    /// </summary>
+    private void OnLanguageKeyCreateRequested(object sender, LanguageKeyCreateEventArgs e)
+    {
+        var project = _vm.Project;
+        if (project == null) return;
+
+        if (project.Languages == null || project.Languages.Count == 0)
+        {
+            project.Languages = new Dictionary<string, string>
+            {
+                ["zh"] = "{}",
+                ["en"] = "{}",
+            };
+        }
+
+        foreach (var lang in project.Languages.Keys.ToList())
+            project.Languages[lang] = AddTranslationEntry(project.Languages[lang], e.Key);
+
+        _vm.RefreshLanguageOptions();
+        e.Item.Value = e.Key;
+        _vm.MarkDirty();
+        e.Handled = true;
+        _vm.Log($"新建词条: {e.Key}（各语言待填译文）");
+    }
+
+    /// <summary>在语言 JSON 里补一条空词条（已存在则保留原译文）。</summary>
+    private static string AddTranslationEntry(string? json, string key)
+    {
+        Dictionary<string, string> map;
+        try
+        {
+            map = string.IsNullOrWhiteSpace(json)
+                ? new Dictionary<string, string>()
+                : System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json)
+                  ?? new Dictionary<string, string>();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            map = new Dictionary<string, string>();
+        }
+
+        map.TryAdd(key, "");
+        return System.Text.Json.JsonSerializer.Serialize(map);
+    }
+
     // ═══════════════════════════════════════════
     //  工程树事件
     // ═══════════════════════════════════════════

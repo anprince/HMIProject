@@ -1,4 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using System.Collections.ObjectModel;
+using Hmi.Controls;
 using Hmi.Core;
 
 namespace Hmi.Studio.ViewModels;
@@ -13,6 +15,10 @@ public partial class SystemSettingsViewModel : ObservableObject
 
     // ─── 运行时设置 ───
     [ObservableProperty] private string _screenSaverMinutes = "10";
+    [ObservableProperty] private string _defaultKeypadScreenId = "";
+
+    /// <summary>默认键盘画面下拉项：第一项为空 Id（系统小键盘），其余为工程画面。</summary>
+    public ObservableCollection<ScreenDisplayItem> Screens { get; } = new();
 
     // ─── 日志设置 ───
     [ObservableProperty] private int _logLevelIndex; // 0=Trace...5=Fatal
@@ -36,10 +42,19 @@ public partial class SystemSettingsViewModel : ObservableObject
     [ObservableProperty] private bool _agentUseStrictJsonMode;
 
     /// <summary>从 RuntimeSettings 加载值</summary>
-    public void LoadFrom(RuntimeSettings? settings, string? projectName, AgentSettings? agentSettings)
+    public void LoadFrom(RuntimeSettings? settings, string? projectName, AgentSettings? agentSettings,
+        IEnumerable<Screen>? screens = null)
     {
         _source = settings;
         ProjectName = projectName ?? "";
+
+        Screens.Clear();
+        Screens.Add(new ScreenDisplayItem("", "系统小键盘"));
+        if (screens != null)
+        {
+            foreach (var screen in screens.OrderBy(s => s.ScreenNumber))
+                Screens.Add(new ScreenDisplayItem(screen.Id, $"{screen.ScreenNumber}. {screen.Name}"));
+        }
 
         if (settings != null)
         {
@@ -48,6 +63,11 @@ public partial class SystemSettingsViewModel : ObservableObject
             AutoStart = settings.AutoStart;
             PasswordExit = settings.PasswordExit;
             DataDirectory = settings.DataDirectory ?? "";
+            DefaultKeypadScreenId = settings.DefaultKeypadScreenId ?? "";
+        }
+        else
+        {
+            DefaultKeypadScreenId = "";
         }
 
         if (agentSettings != null)
@@ -67,15 +87,29 @@ public partial class SystemSettingsViewModel : ObservableObject
     /// <summary>构建 RuntimeSettings</summary>
     public RuntimeSettings BuildRuntimeSettings()
     {
+        // 以原设置为底整份复制：本对话框只编辑其中少数几项，未编辑的字段
+        // （ModbusPro / AddressMergeGap / SampleRetentionDays / LastLanguage 等）不能丢。
+        var source = _source ?? new RuntimeSettings();
+
         return new RuntimeSettings
         {
-            // 会话超时在「用户管理」对话框编辑，这里透传原值
-            SessionTimeoutMinutes = _source?.SessionTimeoutMinutes ?? 30,
-            ScreenSaverMinutes = int.TryParse(ScreenSaverMinutes, out var ss) ? ss : 10,
+            DefaultScreenId = source.DefaultScreenId,
+            DefaultKeypadScreenId = DefaultKeypadScreenId?.Trim() ?? "",
+            LastLanguage = source.LastLanguage,
+            ScreenSaverMinutes = int.TryParse(ScreenSaverMinutes, out var ss) ? ss : source.ScreenSaverMinutes,
             KioskMode = KioskMode,
             AutoStart = AutoStart,
             PasswordExit = PasswordExit,
-            DataDirectory = DataDirectory
+            HideCursor = source.HideCursor,
+            SessionTimeoutMinutes = source.SessionTimeoutMinutes,
+            LogLevel = source.LogLevel,
+            DataDirectory = DataDirectory,
+            LogDirectory = source.LogDirectory,
+            AddressMergeGap = source.AddressMergeGap,
+            WriteSuppressWindowMs = source.WriteSuppressWindowMs,
+            SampleRetentionDays = source.SampleRetentionDays,
+            AgentSettings = source.AgentSettings,
+            ModbusPro = source.ModbusPro,
         };
     }
 

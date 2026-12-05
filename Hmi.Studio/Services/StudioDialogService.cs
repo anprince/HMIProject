@@ -95,9 +95,10 @@ public class StudioDialogService : IStudioDialogService
     }
 
     public (RuntimeSettings? runtime, string? projectName) ShowSystemSettingsDialog(
-        RuntimeSettings? currentRuntime, string? projectName, AgentSettings? agentSettings)
+        RuntimeSettings? currentRuntime, string? projectName, AgentSettings? agentSettings,
+        IEnumerable<Screen>? screens = null)
     {
-        var dlg = new SystemSettingsDialog(currentRuntime, projectName, agentSettings, _fileDialogService)
+        var dlg = new SystemSettingsDialog(currentRuntime, projectName, agentSettings, _fileDialogService, screens)
         {
             Owner = Application.Current.MainWindow
         };
@@ -143,10 +144,10 @@ public class StudioDialogService : IStudioDialogService
         return dlg.Result;
     }
 
-    public Dictionary<string, string>? ShowTranslationDialog(
-        Dictionary<string, string> currentLanguages)
+    public TranslationDialogResult? ShowTranslationDialog(
+        Dictionary<string, string> currentLanguages, string? defaultLanguage)
     {
-        var dlg = new TranslationDialog(currentLanguages, _messageDialogService, _fileDialogService)
+        var dlg = new TranslationDialog(currentLanguages, defaultLanguage, _messageDialogService, _fileDialogService)
         {
             Owner = Application.Current.MainWindow
         };

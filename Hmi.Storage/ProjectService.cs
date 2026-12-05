@@ -97,8 +97,10 @@ public sealed class ProjectService : IProjectService
 
                 if (FindStructuralProblem(project) is null)
                 {
+                    // 旧工程里的 @lang: 前缀文案搬进显式 *Key 字段（幂等；找不到配对字段的原样保留）
+                    var migrated = WidgetTextKeyMigration.Apply(project);
                     project.FillTagGroupNames();
-                    return new ProjectLoadResult(project, BuildVersionReport(project.SchemaVersion, path));
+                    return new ProjectLoadResult(project, BuildVersionReport(project.SchemaVersion, path), migrated);
                 }
             }
             catch (JsonException)

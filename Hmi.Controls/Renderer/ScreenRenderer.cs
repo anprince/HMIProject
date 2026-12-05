@@ -256,6 +256,125 @@ public sealed class ScreenRenderer : IScreenRenderer
     internal string T(string? text) => _resolveText(text ?? "");
 
     /// <summary>
+    /// 供宿主（运行端刷新路径、语言切换增量刷新）复用的文本解析委托。
+    /// 与 <see cref="T"/> 同一解析器，只是对外可见。
+    /// </summary>
+    public Func<string, string> Translate => _resolveText;
+
+    /// <summary>
+    /// 控件文本解析：显式 key（<c>TextKey</c> 等）优先，其次才是字面量里的 <c>@lang:</c> 前缀。
+    /// </summary>
+    /// <param name="literal">控件上的字面文本（可能带旧的 <c>@lang:</c> 前缀）。</param>
+    /// <param name="key">显式词条 Key；空则走字面量解析。</param>
+    /// <remarks>
+    /// Key 查不到时解析器会原样返回 Key 本身，此时回退字面量——否则画面上会直接显示键名。
+    /// 迁移（<c>WidgetTextKeyMigration</c>）会把旧前缀搬进 Key 并清空字面量，
+    /// 这类"Key 缺失"由工程检查提前报出，不靠显示兜底。
+    /// </remarks>
+    public string ResolveWidgetText(string? literal, string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return T(literal);
+
+        var resolved = _resolveText(key);
+        if (!string.Equals(resolved, key, StringComparison.Ordinal)) return resolved;
+
+        return string.IsNullOrEmpty(literal) ? resolved : T(literal);
+    }
+
+    /// <summary>
+    /// 语言切换时的增量刷新：原地改纯文本控件的文案，返回需要宿主按元素重建的控件及其顶层元素。
+    /// </summary>
+    /// <param name="root">渲染树根（运行端传 ScreenHost）。</param>
+    /// <returns>需要重建的元素列表；空表示全部原地改完。</returns>
+    /// <remarks>
+    /// 只对"文案在渲染时一次性写死"的复杂控件（报警条/报警列表/历史报警/事件/登录/配方/声音/视频）
+    /// 返回重建——它们的表头与内建文案由 <c>T("@lang:...")</c> 生成，改文本节点没有意义。
+    /// 其余控件（灯、数值、趋势等）没有可切换文案，不重建，避免丢运行期状态。
+    /// </remarks>
+    public IReadOnlyList<(Widget Widget, FrameworkElement Element)> RefreshLocalizedTexts(DependencyObject root)
+    {
+        var pending = new List<(Widget, FrameworkElement)>();
+        WalkForLocalizedText(root, pending);
+        return pending;
+    }
+
+    private void WalkForLocalizedText(DependencyObject parent, List<(Widget, FrameworkElement)> pending)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(parent, i) is not FrameworkElement child) continue;
+
+            var actual = UnwrapRadius(child);
+            if (actual.Tag is Widget w)
+            {
+                var handled = ApplyLocalizedText(actual, w);
+                if (!handled && NeedsLocalizedRebuild(w))
+                {
+                    pending.Add((w, child));
+                    continue;
+                }
+
+                // 组容器等：控件内部还挂着独立控件，继续往下走
+                WalkForLocalizedText(actual, pending);
+                continue;
+            }
+
+            WalkForLocalizedText(child, pending);
+        }
+    }
+
+    /// <summary>原地改写控件文案；返回 false 表示该类型没有"可原地改"的文本。</summary>
+    private bool ApplyLocalizedText(FrameworkElement actual, Widget w)
+    {
+        switch (w)
+        {
+            case TextLabelWidget label when actual is Border { Child: TextBlock tbLabel }:
+                tbLabel.Text = ResolveWidgetText(label.Text, label.TextKey);
+                return true;
+
+            case ScrollLabelWidget scroll when actual is TextBlock tbScroll:
+                tbScroll.Text = ResolveWidgetText(scroll.Text, scroll.TextKey);
+                return true;
+
+            case ButtonWidget button when actual is System.Windows.Controls.Button btn && btn.Content is string:
+                btn.Content = ResolveWidgetText(button.Text, button.TextKey);
+                return true;
+
+            case ScreenJumpWidget jump when actual is System.Windows.Controls.Button jumpButton
+                                             && jumpButton.Content is string:
+                jumpButton.Content = ResolveWidgetText(jump.Label, jump.LabelKey);
+                return true;
+
+            case PopupWindowWidget popup when actual is System.Windows.Controls.Button popupButton
+                                              && popupButton.Content is string:
+                popupButton.Content = ResolveWidgetText(popup.Label, popup.LabelKey);
+                return true;
+
+            case ToggleSwitchWidget toggle:
+            {
+                // 当前开/关态直接从视觉树读（圆钮在第 1 列 = 开），避免依赖运行端缓存
+                var thumb = FindTaggedChild<FrameworkElement>(actual, "ToggleThumb");
+                if (thumb == null) return false;   // 模板还没展开，只能整元素重建
+                ApplyToggleState(actual, toggle, Grid.GetColumn(thumb) == 1, _resolveText);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>文案在渲染期一次性生成的控件——语言切换只能整元素重建。</summary>
+    private static bool NeedsLocalizedRebuild(Widget w) => w is AlarmBarWidget or AlarmDisplayWidget
+        or AlarmHistoryWidget or EventDisplayWidget or UserLoginWidget or RecipeCallWidget
+        or SoundPlayerWidget or VideoPlayerWidget or ToggleSwitchWidget or PanelWidget
+        or GaugeWidget or BitStateSetWidget;
+
+    /// <summary>穿透 <see cref="EnsureBorderRadius"/> 产生的圆角包裹 Border。</summary>
+    private static FrameworkElement UnwrapRadius(FrameworkElement fe)
+        => fe is Border { Child: FrameworkElement inner } && inner.Tag is Widget ? inner : fe;
+
+    /// <summary>
     /// 设计模式下禁用交互控件的鼠标命中，使事件穿透到 Canvas（否则设计器里点不中、选不中）。
     /// 对所有含交互的控件（按钮/输入框/下拉…）都应在渲染工厂末尾套一层；
     /// 插件程序集同样可调用，以便第三方控件的表现与内置控件一致。
@@ -266,7 +385,7 @@ public sealed class ScreenRenderer : IScreenRenderer
         return fe;
     }
 
-    private static void ApplyCommon(Widget w, FrameworkElement fe)
+    private void ApplyCommon(Widget w, FrameworkElement fe)
     {
         // 统一几何语义：Width/Height 恒等于顶点内容包围盒，旋转中心 = 包围盒中心 = 内容几何中心。
         // 顶点型渲染器（RenderLine/RenderPolyline/RenderPolygon/RenderArcCurve）已在内部显式
@@ -320,8 +439,10 @@ public sealed class ScreenRenderer : IScreenRenderer
                 ctrl.BorderThickness = new Thickness(bd.BorderThickness);
         }
 
-        // 悬浮提示文本
-        if (!string.IsNullOrEmpty(w.TooltipText))
+        // 悬浮提示文本：显式 TooltipKey 优先（缺失回退 TooltipText）
+        if (!string.IsNullOrWhiteSpace(w.TooltipKey))
+            fe.ToolTip = ResolveWidgetText(w.TooltipText, w.TooltipKey);
+        else if (!string.IsNullOrEmpty(w.TooltipText))
             fe.ToolTip = w.TooltipText;
     }
 
@@ -554,7 +675,7 @@ public sealed class ScreenRenderer : IScreenRenderer
         Background = Brushes.Transparent,
         Child = new TextBlock
         {
-            Text = T(w.Text), Foreground = new SolidColorBrush(ToMediaColor(w.FontColor)),
+            Text = ResolveWidgetText(w.Text, w.TextKey), Foreground = new SolidColorBrush(ToMediaColor(w.FontColor)),
             FontSize = w.FontSize,
             TextAlignment = w.TextAlignment switch
             {
@@ -574,6 +695,86 @@ public sealed class ScreenRenderer : IScreenRenderer
             }
         }
     };
+
+    /// <summary>自定义数字键盘的功能键：运行时是普通 Button，形状/字体与系统小键盘一致。</summary>
+    internal FrameworkElement RenderFunctionKey(FunctionKeyWidget w, bool designMode)
+    {
+        var button = new System.Windows.Controls.Button
+        {
+            Content = ResolveWidgetText(w.Label, w.LabelKey),
+            FontSize = w.FontSize,
+            Foreground = new SolidColorBrush(ToMediaColor(w.FontColor)),
+            Background = w.BackgroundColor.HasValue
+                ? new SolidColorBrush(ToMediaColor(w.BackgroundColor.Value))
+                : null,
+            BorderBrush = w.BorderBrush.HasValue
+                ? new SolidColorBrush(ToMediaColor(w.BorderBrush.Value))
+                : null,
+            BorderThickness = new Thickness(w.BorderThickness),
+            Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            IsEnabled = w.IsEnabled,
+            Focusable = false,
+            IsTabStop = false,
+        };
+
+        return SafeDesign(button, designMode);
+    }
+
+    /// <summary>自定义数字键盘的输入显示区；运行时由键盘宿主写入 TextBlock.Text。</summary>
+    internal FrameworkElement RenderKeypadDisplay(KeypadDisplayWidget w, bool designMode)
+    {
+        var text = new TextBlock
+        {
+            Tag = "KeypadDisplayText",
+            Text = w.Placeholder,
+            FontSize = w.FontSize,
+            Foreground = new SolidColorBrush(ToMediaColor(w.FontColor)),
+            FontWeight = w.FontWeight switch
+            {
+                WidgetFontWeight.Bold => FontWeights.Bold,
+                _ => FontWeights.Normal
+            },
+            FontStyle = w.FontStyle switch
+            {
+                WidgetFontStyle.Italic => FontStyles.Italic,
+                _ => FontStyles.Normal
+            },
+            TextAlignment = w.TextAlignment switch
+            {
+                WidgetTextAlignment.Left => TextAlignment.Left,
+                WidgetTextAlignment.Center => TextAlignment.Center,
+                WidgetTextAlignment.Right => TextAlignment.Right,
+                WidgetTextAlignment.Justify => TextAlignment.Justify,
+                _ => TextAlignment.Right
+            },
+            VerticalAlignment = w.VerticalAlignment switch
+            {
+                WidgetVerticalAlignment.Top => VerticalAlignment.Top,
+                WidgetVerticalAlignment.Bottom => VerticalAlignment.Bottom,
+                WidgetVerticalAlignment.Stretch => VerticalAlignment.Stretch,
+                _ => VerticalAlignment.Center
+            },
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        if (!string.IsNullOrEmpty(w.FontFamily))
+            text.FontFamily = new FontFamily(w.FontFamily);
+
+        return SafeDesign(new Border
+        {
+            Background = w.BackgroundColor.HasValue
+                ? new SolidColorBrush(ToMediaColor(w.BackgroundColor.Value))
+                : Brushes.Transparent,
+            BorderBrush = w.BorderBrush.HasValue
+                ? new SolidColorBrush(ToMediaColor(w.BorderBrush.Value))
+                : null,
+            BorderThickness = new Thickness(w.BorderThickness),
+            CornerRadius = new CornerRadius(w.BorderRadius),
+            Padding = new Thickness(6, 0, 6, 0),
+            Child = text,
+        }, designMode);
+    }
 
     /// <summary>
     /// 构建 Icon 模式的渲染元素（Image 与 StateImage 共用）。
@@ -826,7 +1027,7 @@ public sealed class ScreenRenderer : IScreenRenderer
 
         return SafeDesign(new System.Windows.Controls.Button
         {
-            Content = T(w.Text),
+            Content = ResolveWidgetText(w.Text, w.TextKey),
             Background = baseBrush,
             BorderBrush = w.BorderBrush.HasValue ? new SolidColorBrush(ToMediaColor(w.BorderBrush.Value)) : null,
             BorderThickness = new Thickness(w.BorderThickness),
@@ -945,11 +1146,27 @@ public sealed class ScreenRenderer : IScreenRenderer
         if (FindTaggedChild<System.Windows.Controls.TextBlock>(root, "ToggleText") is { } text)
         {
             Grid.SetColumn(text, isOn ? 0 : 1);
-            var raw = isOn ? w.OnText : w.OffText;
-            text.Text = translate != null ? translate(raw) : raw;
+            text.Text = ResolveToggleText(isOn ? w.OnText : w.OffText,
+                isOn ? w.OnTextKey : w.OffTextKey, translate);
             var luminance = 0.2126 * trackColor.R + 0.7152 * trackColor.G + 0.0722 * trackColor.B;
             text.Foreground = luminance > 140 ? Brushes.DimGray : Brushes.White;
         }
+    }
+
+    /// <summary>
+    /// 开关状态文本：显式 Key 优先，Key 缺失回退字面量；没有解析器时只用字面量（旧刷新路径）。
+    /// </summary>
+    private static string ResolveToggleText(string? literal, string? key, Func<string, string>? translate)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+            return translate != null ? translate(literal ?? "") : literal ?? "";
+
+        if (translate == null) return literal ?? key;
+
+        var resolved = translate(key);
+        return string.Equals(resolved, key, StringComparison.Ordinal) && !string.IsNullOrEmpty(literal)
+            ? literal
+            : resolved;
     }
 
     /// <summary>
@@ -1142,8 +1359,8 @@ public sealed class ScreenRenderer : IScreenRenderer
             ? 0
             : configuredDecimals;
 
-    private static string FormatNumericText(NumericWidget w, double value)
-        => FormatNumericText(value, w.Decimals, w.Unit, " ");
+    private string FormatNumericText(NumericWidget w, double value)
+        => FormatNumericText(value, w.Decimals, ResolveWidgetText(w.Unit, w.UnitKey), " ");
 
     /// <summary>
     /// 解析温度计液柱颜色：正常用 MercuryColor；当 val 越过高/低报警阈值时改用对应报警色。
@@ -1549,12 +1766,13 @@ public sealed class ScreenRenderer : IScreenRenderer
             });
         }
 
-        if (!string.IsNullOrEmpty(w.Unit))
+        var unit = ResolveWidgetText(w.Unit, w.UnitKey);
+        if (!string.IsNullOrEmpty(unit))
         {
             textPanel.Children.Add(new TextBlock
             {
                 Tag = "GaugeUnit",
-                Text = w.Unit,
+                Text = unit,
                 FontSize = g.UnitFontSize,
                 Foreground = new SolidColorBrush(ToMediaColor(w.TitleColor)),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -1562,7 +1780,7 @@ public sealed class ScreenRenderer : IScreenRenderer
             });
         }
 
-        var title = T(w.CenterTitle);
+        var title = ResolveWidgetText(w.CenterTitle, w.CenterTitleKey);
         if (!string.IsNullOrEmpty(title))
         {
             textPanel.Children.Add(new TextBlock
@@ -1879,7 +2097,7 @@ public sealed class ScreenRenderer : IScreenRenderer
     {
         var button = new System.Windows.Controls.Button
         {
-            Content = T(w.Label),
+            Content = ResolveWidgetText(w.Label, w.LabelKey),
             Background = w.BackgroundColor.HasValue
                 ? new SolidColorBrush(ToMediaColor(w.BackgroundColor.Value))
                 : Brushes.LightBlue,
@@ -1908,7 +2126,7 @@ public sealed class ScreenRenderer : IScreenRenderer
     internal FrameworkElement RenderPopupButton(PopupWindowWidget w, bool designMode)
     {
         var label = string.IsNullOrWhiteSpace(w.Label) ? "弹窗" : w.Label;
-        var content = T(label);
+        var content = ResolveWidgetText(label, w.LabelKey);
 
         if (designMode)
         {
@@ -2185,7 +2403,7 @@ public sealed class ScreenRenderer : IScreenRenderer
     {
         var tb = new TextBlock
         {
-            Text = T(w.Text),
+            Text = ResolveWidgetText(w.Text, w.TextKey),
             Foreground = new SolidColorBrush(ToMediaColor(w.FontColor)),
             TextAlignment = w.TextAlignment switch
             {
@@ -3157,7 +3375,7 @@ public sealed class ScreenRenderer : IScreenRenderer
     {
         return SafeDesign(new System.Windows.Controls.Button
         {
-            Content = T(w.Label),
+            Content = ResolveWidgetText(w.Label, w.LabelKey),
             Background = Brushes.LightGoldenrodYellow,
             FontSize = 12
         }, designMode);
@@ -3595,7 +3813,7 @@ public sealed class ScreenRenderer : IScreenRenderer
         grid.Children.Add(body);
 
         // 标题栏 + 内容
-        var hasTitle = !string.IsNullOrEmpty(w.Title);
+        var hasTitle = !string.IsNullOrEmpty(w.Title) || !string.IsNullOrWhiteSpace(w.TitleKey);
         var contentGrid = new Grid();
         if (hasTitle)
         {
@@ -3609,7 +3827,7 @@ public sealed class ScreenRenderer : IScreenRenderer
                 CornerRadius = new CornerRadius(w.BorderRadius, w.BorderRadius, 0, 0),
                 Child = new TextBlock
                 {
-                    Text = T(w.Title),
+                    Text = ResolveWidgetText(w.Title, w.TitleKey),
                     Foreground = new SolidColorBrush(ToMediaColor(w.ForegroundColor)),
                     FontSize = w.FontSize > 0 ? w.FontSize : 14,
                     FontWeight = FontWeights.SemiBold,

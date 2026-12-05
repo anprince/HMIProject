@@ -55,6 +55,7 @@ public static class WidgetClickPlanner
     public static bool IsClickable(Widget? widget) => widget switch
     {
         ButtonWidget => true,
+        FunctionKeyWidget => true,
         ScreenJumpWidget => true,
         PopupWindowWidget => true,
         KnifeSwitchWidget => true,

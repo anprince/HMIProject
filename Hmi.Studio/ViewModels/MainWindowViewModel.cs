@@ -43,6 +43,25 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string? _currentProjectPath;
     [ObservableProperty] private bool _isDirty;
 
+    // ─── 多语言（设计期预览 + 属性面板词条 Key） ───
+
+    /// <summary>设计画布预览语言（只影响显示，不改工程数据）。</summary>
+    [ObservableProperty] private string? _previewLanguage;
+
+    /// <summary>可选预览语言：内建中英包 + 工程语言表的并集（新建/打开工程、翻译管理保存后重建）。</summary>
+    public ObservableCollection<string> LanguageOptions { get; } = new();
+
+    /// <summary>工程可用词条 Key（属性面板 LangKey 下拉的数据源）。</summary>
+    public ObservableCollection<string> LanguageKeys { get; } = new();
+
+    partial void OnPreviewLanguageChanged(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return;
+        _designLocalizer.SetLanguage(value);
+        RefreshCanvas();
+        Log($"设计预览语言: {value}");
+    }
+
     // ─── 最近打开方案（「文件」下拉里的二级子菜单） ───
 
     /// <summary>仓库读出来的原样快照（顺序即最近性）。UI 只看下面投影后的集合。</summary>
@@ -215,10 +234,89 @@ public partial class MainWindowViewModel : ObservableObject
         {
             _designLangSource = languages;
             _designLangStamp = stamp;
-            _designLocalizer.Initialize(BuiltInLanguagePack.Merge(languages));
+            _designLocalizer.Initialize(BuiltInLanguagePack.Merge(languages), Project?.DefaultLanguage);
+            // Initialize 会把当前语言重置成第一个可用语种，这里把用户选的预览语种再放回去，
+            // 否则每次改词条/切工程都会悄悄跳回 zh。
+            ApplyDesignLanguage();
         }
 
         return _designLocalizer.GetString(text);
+    }
+
+    /// <summary>把预览语种（缺省用工程默认语种）应用到设计期解析器。</summary>
+    private void ApplyDesignLanguage()
+    {
+        var lang = PreviewLanguage;
+        if (string.IsNullOrWhiteSpace(lang)) lang = Project?.DefaultLanguage;
+        if (string.IsNullOrWhiteSpace(lang)) return;
+        if (_designLocalizer.GetLanguages().Contains(lang))
+            _designLocalizer.SetLanguage(lang);
+    }
+
+    /// <summary>
+    /// 重建预览语言列表与词条 Key 列表。
+    /// 新建/打开工程、翻译管理保存后调用；预览语种失效时回落到工程默认语言。
+    /// </summary>
+    public void RefreshLanguageOptions()
+    {
+        var merged = BuiltInLanguagePack.Merge(Project?.Languages);
+
+        var languages = merged.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
+        LanguageOptions.Clear();
+        foreach (var lang in languages) LanguageOptions.Add(lang);
+
+        var target = PreviewLanguage;
+        if (string.IsNullOrWhiteSpace(target) || !languages.Contains(target))
+            target = Project?.DefaultLanguage;
+        if (string.IsNullOrWhiteSpace(target) || !languages.Contains(target))
+            target = languages.FirstOrDefault();
+
+        if (target != null)
+        {
+            if (string.Equals(target, PreviewLanguage, StringComparison.Ordinal))
+                _designLocalizer.SetLanguage(target);   // 语言表变了、语种没变：重放一次让词条生效
+            else
+                PreviewLanguage = target;               // setter 里 SetLanguage + RefreshCanvas
+        }
+
+        LanguageKeys.Clear();
+        foreach (var key in BuiltInLanguagePack.AllKeys(Project?.Languages))
+            LanguageKeys.Add(key);
+    }
+
+    /// <summary>强制下次取词条时重载语言表（翻译管理保存后调用，等长改写也能立刻生效）。</summary>
+    public void InvalidateDesignLanguage()
+    {
+        _designLangSource = null;
+        _designLangStamp = -1;
+    }
+
+    /// <summary>属性面板 LangKey 编辑器的建议器（XAML 不能直接绑方法，这里包成委托属性）。</summary>
+    public Func<string, string?> LanguageKeySuggestion => SuggestLanguageKey;
+
+    /// <summary>
+    /// 属性面板 LangKey 编辑器的建议 Key：<c>画面名.控件名.用途</c>，重复时追加序号。
+    /// </summary>
+    /// <param name="propertyName">属性名（如 <c>TextKey</c>）；用途取去掉 Key 后缀的部分。</param>
+    public string? SuggestLanguageKey(string propertyName)
+    {
+        var widget = SelectedWidget;
+        var screen = CurrentScreen;
+        if (widget == null || screen == null) return null;
+
+        var purpose = propertyName.EndsWith("Key", StringComparison.Ordinal)
+            ? propertyName[..^3]
+            : propertyName;
+        var baseKey = $"{screen.Name}.{widget.Name}.{purpose}";
+
+        var existing = new HashSet<string>(BuiltInLanguagePack.AllKeys(Project?.Languages));
+        if (!existing.Contains(baseKey)) return baseKey;
+
+        for (var n = 2; ; n++)
+        {
+            var candidate = $"{baseKey}_{n}";
+            if (!existing.Contains(candidate)) return candidate;
+        }
     }
 
     private static int TotalEntryLength(Dictionary<string, string> languages)
@@ -315,6 +413,7 @@ public partial class MainWindowViewModel : ObservableObject
         ProjectTree.LoadProject(Project);
         BindingPanel.LoadTags(Project.TagGroups);
         AgentPanel.RefreshModelList();
+        RefreshLanguageOptions();
         RefreshCanvas();
         // 欢迎页（最近工程列表）由 ShowDialog 模态打开，UI 路径靠列表 VM 的 RequestClose 关闭；
         // MCP 路径绕过那条链路，必须在这里统一关掉，否则新建完还挡着一个空列表窗口。
@@ -608,6 +707,9 @@ public partial class MainWindowViewModel : ObservableObject
         Mark("ScriptEditor.LoadFromProject");
         AgentPanel.RefreshModelList();
         Mark("AgentPanel.RefreshModelList");
+        // 放在 EditingScreen / 工程树就绪之后：PreviewLanguage 变化会触发 RefreshCanvas，
+        // 提前调用会按上一个工程的画面重绘一次
+        RefreshLanguageOptions();
         RefreshCanvas();
         Mark("RefreshCanvas");
 
@@ -615,6 +717,13 @@ public partial class MainWindowViewModel : ObservableObject
         await RecordRecentProjectAsync(filePath);
         Mark("RecentProject 写入");
         Log($"工程已打开: {filePath}");
+
+        // 旧工程 @lang: 文案在加载时已迁移到显式 *Key 字段（只改内存，保存后才落盘）
+        if (loadResult.MigratedTextKeys > 0)
+        {
+            StatusText = $"已打开: {System.IO.Path.GetFileName(filePath)}（迁移 {loadResult.MigratedTextKeys} 处 @lang: 文案）";
+            Log($"已把 {loadResult.MigratedTextKeys} 处 @lang: 文案迁移为显式文本Key，保存工程后落盘");
+        }
 
         // 就绪信号：自动化端点是在 OnStartup 里先于本方法启动的，连接信息文件早就存在，
         // 只靠「文件出现」无法区分「端点起来了」和「工程真的打开了」——CLI 的
@@ -1275,7 +1384,7 @@ public partial class MainWindowViewModel : ObservableObject
     private void OpenSystemSettings()
     {
         var (runtime, projectName) = _studioDialogService.ShowSystemSettingsDialog(
-            Project?.Runtime, Project?.Name, Project?.Runtime?.AgentSettings);
+            Project?.Runtime, Project?.Name, Project?.Runtime?.AgentSettings, Project?.Screens);
 
         if (runtime != null && Project != null)
         {
@@ -1478,6 +1587,75 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 扫描画面字面量，批量生成显式词条 Key（只填空 Key；原文写入默认语言）。
+    /// 生成后仍需在翻译管理里补其它语言的译文，切换语言才会看到变化。
+    /// </summary>
+    [RelayCommand]
+    private void GenerateLanguageKeys()
+    {
+        if (Project == null) return;
+
+        var preview = GenerateLanguageKeysForAutomation(dryRun: true);
+        if (preview.Total == 0)
+        {
+            _dialogService.ShowInfo(
+                "没有发现可以生成词条的文本（Key 已配置、文本为空或已使用 @lang: 前缀）。",
+                "扫描文本生成词条");
+            return;
+        }
+
+        if (!_dialogService.ShowQuestion(preview.Summary, "扫描文本生成词条")) return;
+
+        try
+        {
+            GenerateLanguageKeysForAutomation(dryRun: false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // 默认语言词条表损坏时生成器会中止写入，避免把用户可手工修复的 JSON 覆盖成空表
+            _dialogService.ShowError(ex.Message, "扫描文本生成词条");
+        }
+    }
+
+    internal sealed record LanguageKeyPreview(
+        string Screen, string Widget, string Property, string Key, string Text);
+
+    internal sealed record LanguageKeyGenerationResult(
+        int Total, int Written, string Language, bool DryRun,
+        string Summary, IReadOnlyList<LanguageKeyPreview> Sample);
+
+    internal LanguageKeyGenerationResult GenerateLanguageKeysForAutomation(bool dryRun)
+    {
+        if (Project == null) throw new InvalidOperationException("当前没有打开工程");
+
+        var plan = WidgetTextKeyGenerator.Scan(Project);
+        var language = string.IsNullOrWhiteSpace(Project.DefaultLanguage) ? "zh" : Project.DefaultLanguage;
+        var summary = WidgetTextKeyGenerator.BuildSummary(plan, language);
+        var sample = plan.Entries.Take(20)
+            .Select(e => new LanguageKeyPreview(e.ScreenName, e.WidgetName, e.PropertyName, e.Key, e.Text))
+            .ToList();
+
+        if (dryRun || plan.Total == 0)
+            return new(plan.Total, 0, language, dryRun, summary, sample);
+
+        var written = ApplyLanguageKeys(plan);
+        return new(plan.Total, written, language, false, summary, sample);
+    }
+
+    /// <summary>批量生成词条的写入口（菜单命令与 MCP 共用）。</summary>
+    private int ApplyLanguageKeys(WidgetTextKeyPlan plan)
+    {
+        var count = WidgetTextKeyGenerator.Apply(Project!, plan);
+        InvalidateDesignLanguage();
+        RefreshLanguageOptions();
+        UpdatePropertyPanel();
+        MarkDirty();
+        RefreshCanvas();
+        Log($"已生成 {count} 个词条 Key（原文写入 {Project!.DefaultLanguage}，其它语言建空词条待翻译）");
+        return count;
+    }
+
     [RelayCommand]
     private void OpenTranslationManager()
     {
@@ -1493,15 +1671,24 @@ public partial class MainWindowViewModel : ObservableObject
             };
         }
 
-        var result = _studioDialogService.ShowTranslationDialog(Project.Languages);
+        var result = _studioDialogService.ShowTranslationDialog(Project.Languages, Project.DefaultLanguage);
         if (result != null)
         {
             Project.Languages.Clear();
-            foreach (var (lang, json) in result)
+            foreach (var (lang, json) in result.Languages)
                 Project.Languages[lang] = json;
+
+            if (!string.IsNullOrWhiteSpace(result.DefaultLanguage))
+                Project.DefaultLanguage = result.DefaultLanguage;
+
+            // 翻译确定后强制重新取词条：等长改写（无报警 → 设备正常）靠"条数+总长度"签名识别不到，
+            // 不显式作废就仍是旧文案（TODO §6.3）
+            InvalidateDesignLanguage();
+            RefreshLanguageOptions();
             ProjectTree.LoadProject(Project);
             MarkDirty();
-            Log($"翻译管理已更新 ({Project.Languages.Count} 个语言)");
+            RefreshCanvas();
+            Log($"翻译管理已更新 ({Project.Languages.Count} 个语言，默认 {Project.DefaultLanguage})");
         }
     }
 
@@ -1702,6 +1889,28 @@ public partial class MainWindowViewModel : ObservableObject
         EditingScreen = newScreen;
         MarkDirty();
         Log($"新建窗口: {newScreen.Name} (编号 {newScreen.ScreenNumber})");
+    }
+
+    /// <summary>生成一张与系统小键盘同布局的 300×358 自定义数字键盘画面。</summary>
+    [RelayCommand]
+    private void CreateStandardKeypad()
+    {
+        if (Project == null) return;
+
+        var maxNum = Project.Screens.Any() ? Project.Screens.Max(s => s.ScreenNumber) : 0;
+        var screen = StandardKeypadTemplate.CreateScreen();
+        var baseName = screen.Name;
+        var suffix = 2;
+        while (Project.Screens.Any(s => string.Equals(s.Name, screen.Name, StringComparison.Ordinal)))
+            screen.Name = $"{baseName}{suffix++}";
+        screen.ScreenNumber = maxNum + 1;
+
+        Project.Screens.Add(screen);
+        ProjectTree.AddScreenNode(screen);
+        OnPropertyChanged(nameof(ScreenDisplayItems));
+        EditingScreen = screen;
+        MarkDirty();
+        Log($"新建标准数字键盘画面: {screen.Name} (编号 {screen.ScreenNumber})");
     }
 
     [RelayCommand]

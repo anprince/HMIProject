@@ -77,12 +77,20 @@ public static class ScreenImageRenderer
     /// 这里复用 <c>LocalizationService</c> 而不是自己剥 <c>@lang:</c> 前缀，
     /// 保证该规则只有一处实现。
     /// </remarks>
-    public static Func<string, string> BuildTextResolver(Project project)
+    public static Func<string, string> BuildTextResolver(Project project, string? language = null)
     {
         var localization = new Hmi.Engine.LocalizationService(new ResourceManager());
         // 内建词条打底 + 工程语言表覆盖：老工程里查不到的新键（如历史报警控件的 history_*）也能正常解析，
         // 否则出图上会直接画出键名。
-        localization.Initialize(BuiltInLanguagePack.Merge(project.Languages));
+        localization.Initialize(BuiltInLanguagePack.Merge(project.Languages), project.DefaultLanguage);
+
+        // 显式语种优先；未指定时跟随工程默认语种。语种不存在时保持 Initialize 的结果。
+        var target = string.IsNullOrWhiteSpace(language) ? project.DefaultLanguage : language;
+        if (!string.IsNullOrWhiteSpace(target)
+            && localization.GetLanguages().Contains(target, StringComparer.Ordinal))
+        {
+            localization.SetLanguage(target);
+        }
 
         return text => localization.GetString(text);
     }

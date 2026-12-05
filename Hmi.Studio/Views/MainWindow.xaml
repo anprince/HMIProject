@@ -361,6 +361,7 @@
                             <MenuItem Header="变量表(_T)" Command="{Binding OpenTagTableCommand}" Click="ClosePopup"/>
                             <MenuItem Header="设备配置(_D)" Command="{Binding OpenDeviceConfigCommand}" Click="ClosePopup"/>
                             <MenuItem Header="画面管理(_S)" Command="{Binding OpenScreenManagerCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="新建数字键盘画面(_K)" Command="{Binding CreateStandardKeypadCommand}" Click="ClosePopup"/>
                             <Separator/>
                             <MenuItem Header="方案列表(_P)" Command="{Binding OpenSolutionListCommand}" Click="ClosePopup"/>
                             <Separator/>
@@ -368,6 +369,7 @@
                             <MenuItem Header="报警定义(_A)" Command="{Binding OpenAlarmEditorCommand}" Click="ClosePopup"/>
                             <MenuItem Header="用户管理(_U)" Command="{Binding OpenUserManagerCommand}" Click="ClosePopup"/>
                             <MenuItem Header="翻译管理(_L)" Command="{Binding OpenTranslationManagerCommand}" Click="ClosePopup"/>
+                            <MenuItem Header="扫描文本生成词条(_K)" Command="{Binding GenerateLanguageKeysCommand}" Click="ClosePopup"/>
                             <Separator/>
                             <MenuItem Header="脚本编辑(_H)" Click="Menu_ScriptEditor_Click"/>
                             <Separator/>
@@ -459,6 +461,20 @@
 
             <!-- 弹性空白区（可拖拽） -->
             <!-- Column 6: Width="*" -->
+
+            <!-- 设计预览语言：只影响画布渲染，不改工程数据 -->
+            <StackPanel Grid.Column="6" Orientation="Horizontal" HorizontalAlignment="Right"
+                        VerticalAlignment="Center" Margin="0,0,8,0">
+                <TextBlock Text="预览语言" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"
+                           Foreground="{DynamicResource ThemeSecondaryText}"/>
+                <ComboBox Width="86" Height="22" FontSize="11"
+                          ItemsSource="{Binding LanguageOptions}"
+                          SelectedItem="{Binding PreviewLanguage, Mode=TwoWay}"
+                          Background="{DynamicResource ThemePanelBackground}"
+                          Foreground="{DynamicResource ThemePrimaryText}"
+                          BorderBrush="{DynamicResource ThemeBorderColor}"
+                          ToolTip="设计画布预览语言（只影响显示，不改工程数据）"/>
+            </StackPanel>
 
             <!-- 主题切换 + 窗口控制按钮 -->
             <StackPanel Grid.Column="7" Orientation="Horizontal" VerticalAlignment="Center">
@@ -901,9 +917,12 @@
                                                            DeviceListSource="{Binding DeviceIds}"
                                                            ScreenListSource="{Binding ScreenDisplayItems}"
                                                            TagListSource="{Binding TagItems}"
+                                                           LanguageKeysSource="{Binding LanguageKeys}"
+                                                           LanguageKeySuggestion="{Binding LanguageKeySuggestion}"
                                                            ShowDescriptionBar="True"
                                                            ctrl:PropertyGrid.FileBrowseRequested="OnFileBrowseRequested"
-                                                           ctrl:PropertyGrid.TagPickerRequested="OnTagPickerRequested"/>
+                                                           ctrl:PropertyGrid.TagPickerRequested="OnTagPickerRequested"
+                                                           ctrl:PropertyGrid.LanguageKeyCreateRequested="OnLanguageKeyCreateRequested"/>
                                     </Grid>
                                 </avalonDockLayout:LayoutAnchorable>
                                 <avalonDockLayout:LayoutAnchorable ContentId="BindingPanel" Title="变量绑定" CanHide="True">

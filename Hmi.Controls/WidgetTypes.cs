@@ -21,6 +21,8 @@ public enum WidgetType
     Lamp, NumStateLamp, DynamicText, TextLabel,
     // 输入类 (4)
     Button, Numeric, TextInput, ToggleSwitch,
+    // 自定义数字键盘
+    FunctionKey, KeypadDisplay,
     // 数据显示 (3)
     BarGraph, Clock, AnalogClock,
     // 系统 (1)
@@ -67,6 +69,9 @@ public static class WidgetTypeRegistration
         WidgetJsonConverter.Register(nameof(WidgetType.Numeric), typeof(NumericWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.TextInput), typeof(TextInputWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.ToggleSwitch), typeof(ToggleSwitchWidget));
+        // 自定义数字键盘
+        WidgetJsonConverter.Register(nameof(WidgetType.FunctionKey), typeof(FunctionKeyWidget));
+        WidgetJsonConverter.Register(nameof(WidgetType.KeypadDisplay), typeof(KeypadDisplayWidget));
         // 数据显示
         WidgetJsonConverter.Register(nameof(WidgetType.BarGraph), typeof(BarGraphWidget));
         WidgetJsonConverter.Register(nameof(WidgetType.Clock), typeof(ClockWidget));

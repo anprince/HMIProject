@@ -76,8 +76,10 @@ public sealed class GaugeWidget : DataBoundWidget, IHasBorder
 
     [Category("中央显示"), DisplayName("显示数值"), Description("是否在表盘中央显示当前值")]
     public bool ShowValue { get; set; } = true;
-    [Category("中央显示"), DisplayName("单位"), Description("单位文本（如 km/h、℃、MPa），显示在数值下方")]
+    [Category("中央显示"), DisplayName("单位"), Description("单位文本（如 km/h、℃、MPa），显示在数值下方（单位Key 为空时使用）")]
     public string Unit { get; set; } = "";
+    [Category("多语言"), DisplayName("单位Key"), Description("单位的多语言词条 Key；留空则直接显示单位"), WidgetEditor("LangKey")]
+    public string? UnitKey { get; set; }
     [Category("中央显示"), DisplayName("小数位"), Description("数值文本小数位数（0=仅整数）"), WidgetEditor("Numeric", Min = 0, Max = 6)]
     public int DecimalPlaces { get; set; } = 1;
     [Category("中央显示"), DisplayName("数值字号"), Description("中央数值字号（0=按控件尺寸自动推算）"), WidgetEditor("Numeric", Min = 0, Max = 200)]
@@ -85,8 +87,10 @@ public sealed class GaugeWidget : DataBoundWidget, IHasBorder
     [Category("中央显示"), DisplayName("数值色"), Description("中央数值颜色（报警时自动切换为报警色）"), WidgetEditor("ColorPicker")]
     public ColorArgb ValueColor { get; set; } = new(255, 40, 40, 40);
 
-    [Category("中央显示"), DisplayName("底部标题"), Description("表盘底部标题文本（如\"当前车速\"），留空则不显示")]
+    [Category("中央显示"), DisplayName("底部标题"), Description("表盘底部标题文本（如\"当前车速\"），留空则不显示（标题Key 为空时使用）")]
     public string CenterTitle { get; set; } = "";
+    [Category("多语言"), DisplayName("标题Key"), Description("底部标题的多语言词条 Key；留空则直接显示标题"), WidgetEditor("LangKey")]
+    public string? CenterTitleKey { get; set; }
     [Category("中央显示"), DisplayName("标题字号"), Description("底部标题字号（0=按控件尺寸自动推算）"), WidgetEditor("Numeric", Min = 0, Max = 200)]
     public double TitleFontSize { get; set; }
     [Category("中央显示"), DisplayName("标题色"), Description("底部标题颜色"), WidgetEditor("ColorPicker")]
@@ -538,8 +542,10 @@ public sealed class ScreenJumpWidget : Widget, IHasBorder
     [Category("内容"), DisplayName("目标画面"), Description("目标画面ID"),
      WidgetEditor("ScreenSelector")]
     public string TargetScreenId { get; set; } = "";
-    [Category("内容"), DisplayName("按钮标签"), Description("按钮显示文本")]
+    [Category("内容"), DisplayName("按钮标签"), Description("按钮显示文本（标签Key 为空时使用）")]
     public string Label { get; set; } = ">>";
+    [Category("多语言"), DisplayName("标签Key"), Description("按钮文字的多语言词条 Key；留空则直接显示按钮标签"), WidgetEditor("LangKey")]
+    public string? LabelKey { get; set; }
 
     /// <summary>
     /// 按钮字号。**默认 0 = 不设置**，沿用 WPF Button 的既有默认值——
@@ -639,11 +645,15 @@ public sealed class PopupWindowWidget : DataBoundWidget
      WidgetEditor("ScreenSelector")]
     public string TargetScreenId { get; set; } = "";
 
-    [Category("内容"), DisplayName("窗口标题"), Description("标题栏文字（空=目标画面名）")]
+    [Category("内容"), DisplayName("窗口标题"), Description("标题栏文字（标题Key 为空时使用；都为空则显示目标画面名）")]
     public string Title { get; set; } = "";
+    [Category("多语言"), DisplayName("标题Key"), Description("窗口标题的多语言词条 Key；留空则直接显示窗口标题"), WidgetEditor("LangKey")]
+    public string? TitleKey { get; set; }
 
-    [Category("外观"), DisplayName("元件文字"), Description("触发元件上显示的文字")]
+    [Category("外观"), DisplayName("元件文字"), Description("触发元件上显示的文字（元件文字Key 为空时使用）")]
     public string Label { get; set; }
+    [Category("多语言"), DisplayName("元件文字Key"), Description("触发元件文字的多语言词条 Key；留空则直接显示元件文字"), WidgetEditor("LangKey")]
+    public string? LabelKey { get; set; }
 
     // ─── 触发 ───
 

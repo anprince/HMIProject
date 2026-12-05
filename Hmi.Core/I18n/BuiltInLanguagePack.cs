@@ -33,7 +33,9 @@ public static class BuiltInLanguagePack
         "\"alarm_ack\":\"确认\",\"alarm_jump\":\"跳转\",\"alarm_ack_all\":\"全部确认\"," +
         "\"alarm_ack_selected\":\"确认选中\",\"alarm_empty\":\"无报警\",\"alarm_unacked\":\"未确认\"," +
         "\"alarm_total\":\"共\",\"not_logged_in\":\"未登录\",\"logout\":\"登出\"," +
-        "\"current_user\":\"当前用户\"}";
+        "\"current_user\":\"当前用户\",\"numeric_input_title\":\"数值输入\"," +
+        "\"numeric_input_cancel\":\"取消\",\"numeric_input_commit\":\"确认\"," +
+        "\"numeric_input_close\":\"关闭（放弃修改）\"}";
 
     public const string English =
         "{\"title\":\"HMI Runtime\",\"alarm_title\":\"Alarm\",\"no_alarm\":\"No Alarm\",\"alarm_time\":\"Time\"," +
@@ -54,7 +56,9 @@ public static class BuiltInLanguagePack
         "\"alarm_ack\":\"Ack\",\"alarm_jump\":\"Go\",\"alarm_ack_all\":\"Ack all\"," +
         "\"alarm_ack_selected\":\"Ack selected\",\"alarm_empty\":\"No alarms\",\"alarm_unacked\":\"Unacked\"," +
         "\"alarm_total\":\"Total\",\"not_logged_in\":\"Not logged in\",\"logout\":\"Logout\"," +
-        "\"current_user\":\"Current user\"}";
+        "\"current_user\":\"Current user\",\"numeric_input_title\":\"Numeric Input\"," +
+        "\"numeric_input_cancel\":\"Cancel\",\"numeric_input_commit\":\"OK\"," +
+        "\"numeric_input_close\":\"Close (discard)\"}";
 
     /// <summary>默认语言表（zh / en），可直接交给 <c>ILocalizationService.Initialize</c>。</summary>
     public static Dictionary<string, string> Default() => new()
@@ -86,13 +90,48 @@ public static class BuiltInLanguagePack
         return merged;
     }
 
-    /// <summary>工程 JSON 覆盖内建 JSON（同 key 取工程值），损坏的工程语言表退回内建、不抛异常。</summary>
+    /// <summary>
+    /// 工程 JSON 覆盖内建 JSON（同 key 取工程值），损坏的工程语言表退回内建、不抛异常。
+    /// 空译文视为"未翻译"（批量生成会给其它语言建空词条），不覆盖内建值——否则内建词条会被空串抹掉。
+    /// </summary>
     private static string MergeJson(string builtInJson, string projectJson)
     {
         var map = Parse(builtInJson);
         foreach (var (key, value) in Parse(projectJson))
+        {
+            if (string.IsNullOrEmpty(value)) continue;
             map[key] = value;
+        }
         return JsonSerializer.Serialize(map);
+    }
+
+    /// <summary>
+    /// 所有语言出现过的 key 并集（内建词条 + 工程词条，含只有空条目的 Key），去重、按序数排序。
+    /// 词条下拉、工程检查共用这一份口径，避免各自解析 JSON。
+    /// </summary>
+    /// <remarks>
+    /// 这里直接取工程原始表而不是 <see cref="Merge"/> 的结果：空条目被 Merge 忽略，
+    /// 但它仍然是"已定义、待翻译"的 Key，属性面板下拉与引用检查都要能看到。
+    /// </remarks>
+    public static IReadOnlyList<string> AllKeys(Dictionary<string, string>? projectLanguages)
+    {
+        var set = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var json in Default().Values)
+        {
+            foreach (var key in Parse(json).Keys)
+                set.Add(key);
+        }
+
+        if (projectLanguages != null)
+        {
+            foreach (var json in projectLanguages.Values)
+            {
+                foreach (var key in Parse(json).Keys)
+                    set.Add(key);
+            }
+        }
+
+        return set.ToList();
     }
 
     private static Dictionary<string, string> Parse(string json)

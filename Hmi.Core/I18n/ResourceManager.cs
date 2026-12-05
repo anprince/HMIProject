@@ -41,6 +41,18 @@ public sealed class ResourceManager : IResourceManager
         return fallback ?? key;
     }
 
+    public bool TryGet(string lang, string key, out string value)
+    {
+        if (_languages.TryGetValue(lang, out var dict) && dict.TryGetValue(key, out var raw))
+        {
+            value = raw;
+            return true;
+        }
+
+        value = "";
+        return false;
+    }
+
     public void Set(string lang, string key, string value)
     {
         var dict = _languages.GetOrAdd(lang, _ => new ConcurrentDictionary<string, string>());

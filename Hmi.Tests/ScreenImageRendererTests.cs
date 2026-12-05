@@ -108,4 +108,53 @@ public class ScreenImageRendererTests
 
         Assert.Equal("启动按钮", resolve("启动按钮"));
     }
+
+    [Fact]
+    public void BuildTextResolver_UsesProjectDefaultLanguage()
+    {
+        var project = new Project { DefaultLanguage = "en" };
+        project.Languages["en"] = "{\"no_alarm\":\"No Alarm\"}";
+        project.Languages["zh"] = "{\"no_alarm\":\"无报警\"}";
+
+        var resolve = ScreenImageRenderer.BuildTextResolver(project);
+
+        Assert.Equal("No Alarm", resolve("@lang:no_alarm"));
+    }
+
+    [Fact]
+    public void BuildTextResolver_ExplicitLanguageOverridesDefault()
+    {
+        var project = new Project { DefaultLanguage = "zh" };
+        project.Languages["en"] = "{\"no_alarm\":\"No Alarm\"}";
+        project.Languages["zh"] = "{\"no_alarm\":\"无报警\"}";
+
+        var resolve = ScreenImageRenderer.BuildTextResolver(project, "en");
+
+        Assert.Equal("No Alarm", resolve("@lang:no_alarm"));
+    }
+
+    [Fact]
+    public void BuildTextResolver_EmptyTranslation_FallsBackToDefaultLanguage()
+    {
+        // 批量生成只写默认语言原文，其它语言是空条目：出图/预览必须回退默认语言，不能画成空白
+        var project = new Project { DefaultLanguage = "zh" };
+        project.Languages["zh"] = "{\"主画面.Title.Text\":\"标题\"}";
+        project.Languages["en"] = "{\"主画面.Title.Text\":\"\"}";
+
+        var resolve = ScreenImageRenderer.BuildTextResolver(project, "en");
+
+        Assert.Equal("标题", resolve("主画面.Title.Text"));
+        Assert.Equal("missing.key", resolve("missing.key"));   // 哪儿都没有 → 返回 Key，渲染层再回退控件原文
+    }
+
+    [Fact]
+    public void BuildTextResolver_UnknownLanguage_FallsBackToDefault()
+    {
+        var project = new Project { DefaultLanguage = "zh" };
+        project.Languages["zh"] = "{\"no_alarm\":\"设备正常\"}";
+
+        var resolve = ScreenImageRenderer.BuildTextResolver(project, "xx");
+
+        Assert.Equal("设备正常", resolve("@lang:no_alarm"));
+    }
 }

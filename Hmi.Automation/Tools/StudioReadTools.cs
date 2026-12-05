@@ -93,7 +93,9 @@ public static class StudioReadTools
     }
 
     /// <summary>把画面渲染成 PNG（设计模式渲染，不含选中手柄）。</summary>
-    public static string render_screen(Project project, string screen, string? outputPath = null, double scale = 1.0)
+    /// <param name="language">出图语种；缺省用工程默认语种，不存在时回落到初始化语种。</param>
+    public static string render_screen(Project project, string screen, string? outputPath = null,
+        double scale = 1.0, string? language = null)
     {
         if (!ProjectProjection.TryResolveScreen(project, screen, out var target, out var error))
             return ScreenKeyError(error!);
@@ -110,7 +112,7 @@ public static class StudioReadTools
         // 传解析器：否则预览图上会把 @lang:key 原样画出来（见 BuildTextResolver 注释）
         // 传分层画面：与运行端/设计画布同口径（引用谁就垫谁），出图上能看到底部导航条
         return AutomationJson.Serialize(ScreenImageRenderer.RenderToPng(
-            target!, outPath, scale, ScreenImageRenderer.BuildTextResolver(project),
+            target!, outPath, scale, ScreenImageRenderer.BuildTextResolver(project, language),
             ScreenLayerResolver.Resolve(project, target!, ScreenLayerKind.Bottom, out _),
             ScreenLayerResolver.Resolve(project, target!, ScreenLayerKind.Top, out _),
             ScreenLayerResolver.Resolve(project, target!, ScreenLayerKind.Middle, out _),
